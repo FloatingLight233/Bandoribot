@@ -1,0 +1,667 @@
+{
+  "type": "object",
+  "properties": {
+    "identity": {
+      "type": "object",
+      "properties": {
+        "link_mode": {
+          "enum": [
+            "separate",
+            "hybrid",
+            "same"
+          ]
+        },
+        "person_overrides": {
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "separate",
+              "hybrid",
+              "same"
+            ]
+          }
+        },
+        "conversation_overrides": {
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "separate",
+              "hybrid",
+              "same"
+            ]
+          }
+        }
+      },
+      "required": [
+        "link_mode",
+        "person_overrides",
+        "conversation_overrides"
+      ],
+      "additionalProperties": false
+    },
+    "persona": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "default"
+      ],
+      "additionalProperties": false
+    },
+    "memory": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "enum": [
+            "builtin",
+            "provider"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "extract_after_turns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "max_items": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "top_k": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "min_confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "backend",
+        "enabled",
+        "provider",
+        "extract_after_turns",
+        "max_items",
+        "top_k",
+        "min_confidence"
+      ],
+      "additionalProperties": false
+    },
+    "trigger": {
+      "type": "object",
+      "properties": {
+        "judge": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "enum": [
+                "off",
+                "shadow",
+                "on"
+              ]
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "additionalProperties": false
+        },
+        "prefixes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "random_probability": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "whitelist": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "silent": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "judge",
+        "prefixes",
+        "names",
+        "random_probability",
+        "whitelist",
+        "silent"
+      ],
+      "additionalProperties": false
+    },
+    "proactive": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "mode": {
+          "enum": [
+            "rules",
+            "planner"
+          ]
+        },
+        "daily_cap": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "cooldown_min": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "quiet_hours": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "poll_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "backoff_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        }
+      },
+      "required": [
+        "enabled",
+        "mode",
+        "daily_cap",
+        "cooldown_min",
+        "quiet_hours",
+        "timezone",
+        "poll_s",
+        "backoff_s"
+      ],
+      "additionalProperties": false
+    },
+    "budget": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "persona": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "history": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "dynamic": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "tools": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "reserved_output": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "history_rounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "minimum_rounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        }
+      },
+      "required": [
+        "total",
+        "persona",
+        "history",
+        "dynamic",
+        "tools",
+        "reserved_output",
+        "history_rounds",
+        "minimum_rounds"
+      ],
+      "additionalProperties": false
+    },
+    "llm": {
+      "type": "object",
+      "properties": {
+        "providers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "base_url": {
+                "type": "string",
+                "pattern": "^https?://[^/\\s]+"
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1
+              },
+              "key_env": {
+                "type": "string",
+                "pattern": "^(?:[A-Za-z_][A-Za-z0-9_]*)?$"
+              },
+              "api_key": {
+                "type": "string",
+                "maxLength": 4096,
+                "not": {
+                  "pattern": "[\\r\\n]"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "base_url",
+              "model"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "timeout": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 120
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "fake_delay": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 30
+        }
+      },
+      "required": [
+        "providers",
+        "timeout",
+        "attempts",
+        "fake_delay"
+      ],
+      "additionalProperties": false
+    },
+    "delivery": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "single",
+            "split",
+            "regex"
+          ]
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "delay_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "quote": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mode",
+        "pattern",
+        "delay_ms",
+        "quote"
+      ],
+      "additionalProperties": false
+    },
+    "validation": {
+      "type": "object",
+      "properties": {
+        "blocked_terms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "length_warning": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        }
+      },
+      "required": [
+        "blocked_terms",
+        "length_warning"
+      ],
+      "additionalProperties": false
+    },
+    "concurrency": {
+      "type": "object",
+      "properties": {
+        "private": {
+          "enum": [
+            "interrupt",
+            "queue"
+          ]
+        },
+        "group": {
+          "enum": [
+            "queue"
+          ]
+        }
+      },
+      "required": [
+        "private",
+        "group"
+      ],
+      "additionalProperties": false
+    },
+    "bot_user_id": {
+      "type": "string"
+    },
+    "plugins": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "enabled",
+          "config"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "config_version": {
+      "const": 2
+    },
+    "aux": {
+      "type": "object",
+      "properties": {
+        "extract": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "judge": {
+          "type": "string"
+        },
+        "planner": {
+          "type": "string"
+        },
+        "proactive": {
+          "type": "string"
+        },
+        "relation": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "extract",
+        "summary",
+        "judge",
+        "planner",
+        "proactive",
+        "relation"
+      ],
+      "additionalProperties": false
+    },
+    "compression": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "after_rounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "keep_recent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "minimum_rounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "interval_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "model_window": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        }
+      },
+      "required": [
+        "enabled",
+        "after_rounds",
+        "keep_recent",
+        "minimum_rounds",
+        "interval_s",
+        "model_window"
+      ],
+      "additionalProperties": false
+    },
+    "relationship": {
+      "type": "object",
+      "properties": {
+        "preset": {
+          "enum": [
+            "generic",
+            "lover"
+          ]
+        },
+        "enforce_floor": {
+          "type": "boolean"
+        },
+        "floors": {
+          "type": "object",
+          "properties": {
+            "affection": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "trust": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "familiarity": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            }
+          },
+          "required": [
+            "affection",
+            "trust",
+            "familiarity"
+          ],
+          "additionalProperties": false
+        },
+        "model_extract": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "preset",
+        "enforce_floor",
+        "floors",
+        "model_extract"
+      ],
+      "additionalProperties": false
+    },
+    "tools": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_rounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "timeout_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        },
+        "result_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8000
+        },
+        "approval_timeout_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120
+        },
+        "user_allowlist": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "enabled",
+        "max_rounds",
+        "timeout_s",
+        "result_limit",
+        "approval_timeout_s",
+        "user_allowlist"
+      ],
+      "additionalProperties": false
+    },
+    "mcp": {
+      "type": "object",
+      "properties": {
+        "servers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "command": {
+                "type": "string"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "env_names": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "enabled",
+              "command",
+              "args",
+              "env_names"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "servers"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "identity",
+    "persona",
+    "memory",
+    "trigger",
+    "proactive",
+    "budget",
+    "llm",
+    "delivery",
+    "validation",
+    "concurrency",
+    "bot_user_id",
+    "plugins",
+    "config_version",
+    "aux",
+    "compression",
+    "relationship",
+    "tools",
+    "mcp"
+  ],
+  "additionalProperties": false
+}

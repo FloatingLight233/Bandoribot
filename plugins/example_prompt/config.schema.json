@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "title": "Prompt 风格示例设置",
+  "properties": {
+    "tone": {
+      "type": "string",
+      "title": "语气",
+      "description": "soft 会追加温和语气提示；neutral 保持原文。",
+      "enum": ["soft", "neutral"],
+      "default": "soft"
+    },
+    "enabled": {
+      "type": "boolean",
+      "title": "启用附加提示",
+      "description": "关闭后只保留原始 Prompt。",
+      "default": true
+    },
+    "addition": {
+      "type": "string",
+      "title": "附加 Prompt",
+      "description": "追加到 system 和 style 段；默认使用温和语气。",
+      "default": "\n请使用温和语气。",
+      "maxLength": 1000
+    }
+  },
+  "required": ["tone", "enabled", "addition"],
+  "additionalProperties": false
+}

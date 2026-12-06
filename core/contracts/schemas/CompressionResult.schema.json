@@ -1,0 +1,31 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "summary": {
+      "type": "string"
+    },
+    "compressed_rounds": {
+      "type": "integer"
+    },
+    "kept_rounds": {
+      "type": "integer"
+    },
+    "source_range": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "summary",
+    "compressed_rounds",
+    "kept_rounds",
+    "source_range"
+  ],
+  "additionalProperties": false
+}

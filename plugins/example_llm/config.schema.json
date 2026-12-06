@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "title": "替换模型示例设置",
+  "properties": {
+    "model": {
+      "type": "string",
+      "title": "模型标签",
+      "description": "写入 LLMResponse.model，用于追踪展示。",
+      "default": "example",
+      "maxLength": 100
+    },
+    "reply": {
+      "type": "string",
+      "title": "固定回复",
+      "description": "该示例不调用真实模型，直接返回此文本。",
+      "default": "示例插件已替换 S6。",
+      "maxLength": 4000
+    }
+  },
+  "required": ["model", "reply"],
+  "additionalProperties": false
+}

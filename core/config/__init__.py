@@ -1,0 +1,159 @@
+from __future__ import annotations
+import copy
+import json
+import os
+from pathlib import Path
+import yaml
+from jsonschema import Draft202012Validator
+from core.contracts import ConfigSnapshot, digest
+from core.observability import register_secrets
+
+DEFAULTS = {
+    'identity': {'link_mode': 'separate'},
+    'persona': {'default': 'mashiro'},
+    'memory': {'backend': 'builtin'},
+    'trigger': {'judge': {'mode': 'off'}, 'prefixes': ['!'], 'names': ['真白'],
+                'random_probability': 0.0, 'whitelist': [], 'silent': False},
+    'proactive': {'enabled': False, 'mode': 'rules'},
+    'budget': {'total': 14000, 'persona': 12000, 'history': 3000, 'dynamic': 3000,
+               'tools': 1000, 'reserved_output': 1000, 'history_rounds': 60, 'minimum_rounds': 6},
+    'llm': {'providers': [], 'timeout': 120, 'attempts': 3, 'fake_delay': 0.0},
+    'delivery': {'mode': 'split', 'pattern': '\\n\\n+', 'delay_ms': 0, 'quote': False},
+    'validation': {'blocked_terms': [], 'length_warning': 4000},
+    'concurrency': {'private': 'interrupt', 'group': 'queue'},
+    'bot_user_id': 'bandoribot', 'plugins': {},
+}
+
+
+def obj(properties):
+    return {'type': 'object', 'properties': properties, 'required': list(properties), 'additionalProperties': False}
+
+
+def enum(*values):
+    return {'enum': list(values)}
+
+
+def number(low, high, integer=True):
+    return {'type': 'integer' if integer else 'number', 'minimum': low, 'maximum': high}
+
+
+STR = {'type': 'string'}
+STRINGS = {'type': 'array', 'items': STR}
+SCHEMA = obj({
+    'identity': obj({'link_mode': enum('separate')}),
+    'persona': obj({'default': {'type': 'string', 'minLength': 1}}),
+    'memory': obj({'backend': enum('builtin')}),
+    'trigger': obj({'judge': obj({'mode': enum('off')}), 'prefixes': STRINGS, 'names': STRINGS,
+                    'random_probability': number(0, 1, False), 'whitelist': STRINGS, 'silent': {'type': 'boolean'}}),
+    'proactive': obj({'enabled': enum(False), 'mode': enum('rules')}),
+    'budget': obj({key: number(1, 1000000) for key in DEFAULTS['budget']}),
+    'llm': obj({'providers': {'type': 'array', 'items': obj({
+        'id': {'type': 'string', 'minLength': 1},
+        'base_url': {'type': 'string', 'pattern': '^https?://[^/\\s]+'},
+        'model': {'type': 'string', 'minLength': 1},
+        'key_env': {'type': 'string', 'pattern': '^(?:[A-Za-z_][A-Za-z0-9_]*)?$'},
+        'api_key': {'type': 'string', 'maxLength': 4096, 'not': {'pattern': '[\\r\\n]'}},
+    })}, 'timeout': number(1, 120, False), 'attempts': number(1, 3), 'fake_delay': number(0, 30, False)}),
+    'delivery': obj({'mode': enum('single', 'split', 'regex'), 'pattern': STR,
+                     'delay_ms': number(0, 10000), 'quote': {'type': 'boolean'}}),
+    'validation': obj({'blocked_terms': STRINGS, 'length_warning': number(1, 1000000)}),
+    'concurrency': obj({'private': enum('interrupt', 'queue'), 'group': enum('queue')}),
+    'bot_user_id': STR,
+    'plugins': {'type': 'object', 'additionalProperties': obj({
+        'enabled': {'type': 'boolean'}, 'config': {'type': 'object'}})},
+})
+SCHEMA['properties']['llm']['properties']['providers']['items']['required'] = ['id', 'base_url', 'model']
+from .m2 import extend
+extend(DEFAULTS, SCHEMA)
+
+
+def merge(base, override):
+    result = copy.deepcopy(base)
+    for k, v in override.items():
+        result[k] = merge(result[k], v) if isinstance(v, dict) and isinstance(result.get(k), dict) else v
+    return result
+
+
+class ConfigManager:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.generation = 1
+        loaded=yaml.safe_load(self.path.read_text('utf-8')) or {} if self.path.exists() else {}
+        if not isinstance(loaded,dict):raise ValueError('Configuration must be an object')
+        if loaded.get('config_version',1) not in (1,2):raise ValueError('Unsupported configuration version')
+        if self.path.exists() and loaded.get('config_version',1)==1:
+            import shutil
+            backup=Path(str(self.path)+'.pre-m2.bak')
+            if not backup.exists():shutil.copy2(self.path,backup)
+        loaded['config_version']=2
+        self.values = self.validate(merge(DEFAULTS,loaded))
+        self._register_keys()
+
+    def _register_keys(self):
+        register_secrets(p.get('api_key', '') for p in self.values['llm']['providers'])
+
+    def public_values(self):
+        values = copy.deepcopy(self.values)
+        for provider in values['llm']['providers']:
+            provider['api_key_configured'] = bool(provider.pop('api_key', ''))
+        return values
+
+    def prepare_update(self, values):
+        """Write-only key: omitted/empty preserves it; explicit clear removes it."""
+        values = copy.deepcopy(values)
+        old = {p['id']: p.get('api_key', '') for p in self.values['llm']['providers']}
+        for provider in values.get('llm', {}).get('providers', []):
+            provider.pop('api_key_configured', None)
+            clear = provider.pop('clear_api_key', False)
+            if not isinstance(clear, bool):
+                raise ValueError('clear_api_key must be boolean')
+            if clear:
+                provider.pop('api_key', None)
+            elif provider.get('api_key') == '' or 'api_key' not in provider:
+                if old.get(provider.get('id')):
+                    provider['api_key'] = old[provider['id']]
+        return values
+
+    def validate(self, values):
+        import re
+        Draft202012Validator(SCHEMA).validate(values)
+        if values['budget']['reserved_output'] >= values['budget']['total']:
+            raise ValueError('输出预留必须小于总预算')
+        if values['budget']['minimum_rounds'] > values['budget']['history_rounds']:
+            raise ValueError('保底轮数不能超过历史轮数')
+        re.compile(values['delivery']['pattern'])
+        ids = [p['id'] for p in values['llm']['providers']]
+        from urllib.parse import urlsplit
+        for provider in values['llm']['providers']:
+            parsed = urlsplit(provider['base_url'])
+            if not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+                raise ValueError('Base URL 不能包含凭据、查询参数或片段')
+        if len(ids) != len(set(ids)):
+            raise ValueError('模型提供商 id 重复')
+        from zoneinfo import ZoneInfo
+        ZoneInfo(values['proactive']['timezone'])
+        c = values['compression']
+        if c['keep_recent'] >= values['budget']['history_rounds']:
+            raise ValueError('压缩保留轮数必须小于历史窗口')
+        if any(pid and pid not in ids for pid in values['aux'].values()):
+            raise ValueError('辅助模型必须引用已有提供商 id')
+        servers=values['mcp']['servers']
+        if len({s['id'] for s in servers}) != len(servers):
+            raise ValueError('MCP 服务 id 重复')
+        return copy.deepcopy(values)
+
+    def save(self, values):
+        checked = self.validate(values)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix('.tmp')
+        # Restrictive permissions on POSIX; Windows uses the workspace's ACL.
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.close(descriptor)
+        temporary.write_text(yaml.safe_dump(checked, allow_unicode=True, sort_keys=False), 'utf-8')
+        os.replace(temporary, self.path)
+        self.values = checked
+        self._register_keys()
+        self.generation += 1
+
+    def snapshot(self):
+        return ConfigSnapshot(1, self.generation, self.values, digest(SCHEMA))

@@ -1,0 +1,40 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "parameters": {
+      "type": "object",
+      "additionalProperties": {}
+    },
+    "level": {
+      "enum": [
+        "user",
+        "admin"
+      ]
+    },
+    "timeout": {
+      "type": "number"
+    },
+    "result_limit": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "name",
+    "description",
+    "parameters",
+    "level",
+    "timeout",
+    "result_limit"
+  ],
+  "additionalProperties": false
+}

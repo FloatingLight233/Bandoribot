@@ -1,0 +1,32 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "affection": {
+      "type": "integer"
+    },
+    "trust": {
+      "type": "integer"
+    },
+    "familiarity": {
+      "type": "integer"
+    },
+    "mood": {
+      "type": "string"
+    },
+    "mood_intensity": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "affection",
+    "trust",
+    "familiarity",
+    "mood",
+    "mood_intensity"
+  ],
+  "additionalProperties": false
+}

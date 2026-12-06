@@ -1,0 +1,9 @@
+id: example.memory
+name: 独立 SQLite 记忆后端
+version: 1.0.0
+api_version: 1
+runtime: in_process
+entry: plugin.py:register
+description: 演示外部 MemoryStore 能力；数据独立保存在插件目录。
+permissions: [register:capability]
+attach: []

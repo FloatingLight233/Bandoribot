@@ -1,0 +1,102 @@
+identity:
+  link_mode: separate
+  person_overrides: {}
+  conversation_overrides: {}
+persona:
+  default: mashiro
+memory:
+  backend: builtin
+  enabled: true
+  provider: ''
+  extract_after_turns: 5
+  max_items: 300
+  top_k: 12  # 旧字段兼容；新检索使用 total_top_k
+  total_top_k: 12
+  layer_limits:
+    world: 4
+    persona: 4
+    persona_person: 4
+    persona_session: 6
+  persona_person_enabled: true
+  auto_persona_person: false  # 本期只自动抽取 persona_session
+  min_confidence: 0.6
+trigger:
+  judge:
+    mode: 'off'
+  prefixes:
+  - '!'
+  names:
+  - 真白
+  random_probability: 0.0
+  whitelist: []
+  silent: false
+proactive:
+  enabled: false
+  mode: rules
+  daily_cap: 8
+  cooldown_min: 30
+  quiet_hours:
+  - 00:30
+  - 08:00
+  timezone: Asia/Shanghai
+  poll_s: 30
+  backoff_s: 300
+budget:
+  total: 14000
+  persona: 12000
+  history: 3000
+  dynamic: 3000
+  tools: 1000
+  reserved_output: 1000
+  history_rounds: 60
+  minimum_rounds: 6
+llm:
+  providers: []
+  timeout: 120
+  attempts: 3
+  fake_delay: 0.0
+delivery:
+  mode: split
+  pattern: \n\n+
+  delay_ms: 0
+  quote: false
+validation:
+  blocked_terms: []
+  length_warning: 4000
+concurrency:
+  private: interrupt
+  group: queue
+bot_user_id: bandoribot
+plugins: {}
+config_version: 2
+aux:
+  extract: ''
+  summary: ''
+  judge: ''
+  planner: ''
+  proactive: ''
+  relation: ''
+compression:
+  enabled: true
+  after_rounds: 40
+  keep_recent: 20
+  minimum_rounds: 3
+  interval_s: 180
+  model_window: 32768
+relationship:
+  preset: generic
+  enforce_floor: false
+  floors:
+    affection: 0
+    trust: 0
+    familiarity: 0
+  model_extract: false
+tools:
+  enabled: true
+  max_rounds: 30
+  timeout_s: 60
+  result_limit: 8000
+  approval_timeout_s: 120
+  user_allowlist: []
+mcp:
+  servers: []

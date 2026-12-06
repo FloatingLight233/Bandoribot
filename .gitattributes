@@ -1,0 +1,2 @@
+# Persona files are loaded byte-for-byte; never apply line-ending conversion.
+personas/** -text

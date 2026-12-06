@@ -1,0 +1,121 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "channel": {
+      "type": "string"
+    },
+    "message_id": {
+      "type": "string"
+    },
+    "conversation_type": {
+      "enum": [
+        "group",
+        "private"
+      ]
+    },
+    "conversation_id": {
+      "type": "string"
+    },
+    "user_id": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    },
+    "attachments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "const": 1
+          },
+          "type": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "schema_version",
+          "type",
+          "id",
+          "url",
+          "summary",
+          "mime",
+          "size"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "reply_to": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "received_at": {
+      "type": "number"
+    },
+    "raw_meta": {
+      "type": "object",
+      "additionalProperties": {}
+    },
+    "tenant_id": {
+      "type": "string"
+    },
+    "thread_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "source": {
+      "enum": [
+        "user",
+        "proactive"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "channel",
+    "message_id",
+    "conversation_type",
+    "conversation_id",
+    "user_id",
+    "text",
+    "attachments",
+    "reply_to",
+    "received_at",
+    "raw_meta",
+    "tenant_id",
+    "thread_id",
+    "source"
+  ],
+  "additionalProperties": false
+}

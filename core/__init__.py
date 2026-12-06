@@ -1,0 +1,1 @@
+"""Bandoribot modular chat core."""

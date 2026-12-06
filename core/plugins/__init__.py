@@ -1,0 +1,138 @@
+from __future__ import annotations
+import ast
+from dataclasses import replace
+import inspect
+import json
+from pathlib import Path
+import types
+import yaml
+from jsonschema import Draft202012Validator
+from core.sdk import PluginContext
+
+STAGES = ('ingress', 'normalize', 'session', 'trigger', 'context', 'prompt.compile',
+          'llm.invoke', 'validate', 'delivery', 'send', 'commit')
+SUBSTEPS = ('commit.memory', 'commit.relation', 'commit.audit')
+
+
+class PluginManager:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.hooks = ()
+        self.capabilities = {}
+        self.items = []
+        self.generation = 0
+
+    def reload(self, settings):
+        candidates, manifests = [], {}
+        for path in sorted(self.root.glob('*/manifest.yaml')):
+            meta = yaml.safe_load(path.read_text('utf-8'))
+            pid = meta['id']
+            if pid in manifests:
+                raise ValueError('Duplicate plugin id')
+            manifests[pid] = (path, meta)
+        ordered, visiting = [], set()
+        def visit(pid):
+            if pid in ordered:
+                return
+            if pid in visiting:
+                raise ValueError('Plugin dependency cycle')
+            if pid not in manifests:
+                raise ValueError('Missing plugin dependency')
+            visiting.add(pid)
+            for dep in manifests[pid][1].get('requires', {}).get('plugins', []):
+                if not settings.get(dep, {}).get('enabled', False):
+                    raise ValueError('Plugin dependency disabled')
+                visit(dep)
+            visiting.remove(pid)
+            ordered.append(pid)
+        for pid in manifests:
+            if settings.get(pid, {}).get('enabled', False):
+                visit(pid)
+        capabilities, hooks = {}, []
+        items = []
+        for pid, (path, meta) in manifests.items():
+            attach = []
+            if meta.get('api_version') != 1 or meta.get('runtime', 'in_process') != 'in_process':
+                raise ValueError('Unsupported plugin API/runtime')
+            if meta.get('requires', {}).get('contracts', '>=1.0,<2.0') != '>=1.0,<2.0':
+                raise ValueError('Unsupported contract version range')
+            if meta.get('error_policy', 'skip') not in ('skip', 'abort', 'fallback'):
+                raise ValueError('Invalid error policy')
+            allowed_permissions = {'read:context', 'read:config', 'write:prompt', 'write:output', 'register:capability', 'send:channel'}
+            if not set(meta.get('permissions', [])).issubset(allowed_permissions):
+                raise ValueError('Unknown plugin permission')
+            for item in meta.get('attach', []):
+                declaration = {'phase': 'pre', 'priority': 100, **item}
+                stage, op = declaration['stage'], declaration['op']
+                if stage not in STAGES + SUBSTEPS or op not in ('observe', 'transform', 'around', 'replace', 'provide'):
+                    raise ValueError('Invalid hook')
+                if (stage == 'commit') or (stage in SUBSTEPS and op not in ('observe', 'transform')):
+                    raise ValueError('S10 allows only observe/transform substeps')
+                if declaration['phase'] not in ('pre', 'post') or not isinstance(declaration['priority'], int):
+                    raise ValueError('Invalid hook order')
+                attach.append(declaration)
+            schema = None
+            schema_name = meta.get('config_schema')
+            if schema_name:
+                schema_path = (path.parent / schema_name).resolve()
+                if not schema_path.is_relative_to(path.parent.resolve()):
+                    raise ValueError('Plugin schema path escaped')
+                schema = json.loads(schema_path.read_text('utf-8'))
+                Draft202012Validator.check_schema(schema)
+            config = dict(settings.get(pid, {}).get('config', {}))
+            if schema:
+                for key, definition in schema.get('properties', {}).items():
+                    if 'default' in definition:
+                        config.setdefault(key, definition['default'])
+            meta['_attach'] = attach
+            meta['_schema'] = schema
+            items.append({'id': pid, 'name': meta.get('name', pid), 'version': meta['version'],
+                          'state': 'disabled', 'error': '', 'description': meta.get('description', ''),
+                          'runtime': meta.get('runtime', 'in_process'), 'error_policy': meta.get('error_policy', 'skip'),
+                          'permissions': list(meta.get('permissions', [])), 'attach': attach,
+                          'config_schema': schema, 'config': config})
+        states = {i['id']: i for i in items}
+        for pid in ordered:
+            path, meta = manifests[pid]
+            config = dict(states[pid]['config'])
+            schema = meta.get('_schema')
+            if schema:
+                Draft202012Validator(schema).validate(config)
+            entry, function = meta.get('entry', 'plugin.py:register').split(':')
+            source = (path.parent / entry).resolve()
+            if not source.is_relative_to(path.parent.resolve()):
+                raise ValueError('Plugin entry path escaped')
+            code = source.read_text('utf-8')
+            # Dependency contract for trusted plugins, not a security sandbox.
+            for node in ast.walk(ast.parse(code)):
+                imports = [n.name for n in node.names] if isinstance(node, ast.Import) else ([node.module or ''] if isinstance(node, ast.ImportFrom) else [])
+                if isinstance(node, ast.ImportFrom) and node.level:
+                    raise ValueError('Relative plugin imports not supported')
+                for name in imports:
+                    if name == 'core' or (name.startswith('core.') and not name.startswith(('core.sdk', 'core.contracts'))):
+                        raise ValueError('Plugin imports implementation')
+            context = PluginContext(pid, config, meta['_attach'], capabilities,
+                                    float(meta.get('timeout', 5)), meta.get('error_policy', 'skip'))
+            module = types.ModuleType('bandoribot_plugin_' + pid)
+            module.__file__ = str(source)
+            exec(compile(code, str(source), 'exec'), module.__dict__)
+            getattr(module, function)(context)
+            if len(context.hooks) != len(meta['_attach']):
+                raise ValueError('Manifest hook registration mismatch')
+            for hook in context.hooks:
+                if not inspect.iscoroutinefunction(hook.fn):
+                    raise ValueError('Hooks must be async for cancellation/timeouts')
+                inspect.signature(hook.fn).bind(*([None] * (3 if hook.op == 'around' else 2)))
+                if hook.timeout <= 0 or hook.timeout > 120:
+                    raise ValueError('Invalid plugin timeout')
+            hooks.extend(context.hooks)
+            states[pid]['state'] = 'enabled'
+        replacements = [h.stage for h in hooks if h.op == 'replace']
+        if len(replacements) != len(set(replacements)):
+            raise ValueError('Conflicting stage replacements')
+        self.hooks = tuple(sorted(hooks, key=lambda h: (0 if h.phase == 'pre' else 1, h.priority, h.plugin_id)))
+        self.capabilities, self.items = capabilities, items
+        self.generation += 1
+
+    def snapshot(self):
+        return self.generation, self.hooks

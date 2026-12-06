@@ -1,0 +1,14 @@
+id: example.prompt
+name: Prompt 风格示例
+version: 1.0.0
+api_version: 1
+runtime: in_process
+entry: plugin.py:register
+error_policy: abort
+description: 在 Prompt 编译后追加语气提示，演示可配置的 transform 钩子。
+config_schema: config.schema.json
+attach:
+  - stage: prompt.compile
+    op: transform
+    phase: post
+    priority: 100

@@ -1,0 +1,6 @@
+id: mashiro
+name: 仓田真白
+aliases: [真白]
+trigger_names: [真白, 仓田真白, mashiro]
+version: 1.0.0
+files: [A_仓田真白.md, soul.md, user.md]

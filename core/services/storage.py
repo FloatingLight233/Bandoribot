@@ -1,0 +1,297 @@
+from __future__ import annotations
+import json
+from pathlib import Path
+import sqlite3
+import time
+from core.contracts import *
+from .m2_storage import M2Storage
+
+
+class SQLiteStore(M2Storage):
+    def __init__(self, path):
+        existing=Path(path).exists()
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute('PRAGMA journal_mode=WAL')
+        self.db.execute('PRAGMA foreign_keys=ON')
+        self.db.executescript('''
+        CREATE TABLE IF NOT EXISTS conversations(key TEXT PRIMARY KEY, title TEXT, created_at REAL);
+        CREATE TABLE IF NOT EXISTS turns(turn_id TEXT PRIMARY KEY, conversation_key TEXT, input_key TEXT UNIQUE,
+          outcome TEXT, result TEXT, trace TEXT, created_at REAL);
+        CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, conversation_key TEXT, turn_id TEXT,
+          role TEXT, content TEXT, actor TEXT, persona TEXT, receipt TEXT, created_at REAL);
+        CREATE INDEX IF NOT EXISTS messages_conversation ON messages(conversation_key, created_at);
+        CREATE TABLE IF NOT EXISTS persona_bindings(scope TEXT, scope_key TEXT, persona_id TEXT,
+          version TEXT, PRIMARY KEY(scope, scope_key));
+        CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, action TEXT, detail TEXT, at REAL);
+        ''')
+        self.migrate_m2(path,existing)
+        self.migrate_memory_v3(path,existing)
+
+    def close(self):
+        self.db.close()
+
+    def seen(self, raw):
+        return self.db.execute('SELECT 1 FROM turns WHERE input_key=?', (self.input_key(raw),)).fetchone() is not None
+
+    @staticmethod
+    def input_key(raw):
+        # Include tenant to avoid cross-tenant message-id collisions.
+        return json.dumps([raw.tenant_id, raw.channel, raw.message_id])
+
+    def create_conversation(self, conv, title='新会话'):
+        self.db.execute('INSERT OR IGNORE INTO conversations VALUES(?,?,?)', (conv.key, title, time.time()))
+
+    def conversations(self):
+        return [dict(r) for r in self.db.execute('SELECT * FROM conversations ORDER BY created_at DESC')]
+
+    def messages(self, conv_key):
+        result = []
+        for r in self.db.execute('''SELECT m.*,COALESCE(s.source,'user') AS source,t.result AS turn_result FROM messages m
+            LEFT JOIN turn_sources s ON s.turn_id=m.turn_id LEFT JOIN turns t ON t.turn_id=m.turn_id
+            WHERE m.conversation_key=? ORDER BY m.created_at,m.rowid''', (conv_key,)):
+            row = dict(r)
+            row['receipt'] = json.loads(row['receipt']) if row['receipt'] else None
+            turn_result=json.loads(row.pop('turn_result') or '{}')
+            row['emotion']=(turn_result.get('accepted') or {}).get('emotion','') if row['role']=='assistant' else ''
+            result.append(row)
+        return result
+
+    def history(self, conv, rounds):
+        rows = self.db.execute('''SELECT * FROM messages WHERE conversation_key=? AND turn_id IN
+          (SELECT turn_id FROM turns WHERE conversation_key=? ORDER BY created_at DESC,rowid DESC LIMIT ?)
+          ORDER BY created_at,rowid''', (conv.key, conv.key, rounds)).fetchall()
+        result=[];injected=set()
+        for r in rows:
+            actor=ActorKey(**json.loads(r['actor']))
+            def inject():
+                if r['turn_id'] in injected:return
+                injected.add(r['turn_id'])
+                transcript=self.read_json('tool_history','turn_id',r['turn_id'],[])
+                for i,message in enumerate(transcript):
+                    result.append(Message(r['turn_id']+':tool:'+str(i),conv,actor,message.get('content') or '',source=message['role'],
+                        received_at=r['created_at'],turn_id=r['turn_id'],tool_calls=tuple(message.get('tool_calls',())),tool_call_id=message.get('tool_call_id','')))
+            if r['role']=='assistant':inject()
+            result.append(Message(r['id'],conv,actor,r['content'],source=r['role'],received_at=r['created_at'],turn_id=r['turn_id']))
+        return tuple(result)
+
+    def binding(self, scope, key):
+        r = self.db.execute('SELECT persona_id FROM persona_bindings WHERE scope=? AND scope_key=?', (scope, key)).fetchone()
+        return r[0] if r else None
+
+    def bind(self, scope, key, persona):
+        with self.transaction():
+            if persona is None:
+                self.db.execute('DELETE FROM persona_bindings WHERE scope=? AND scope_key=?', (scope, key))
+            else:
+                self.db.execute('INSERT OR REPLACE INTO persona_bindings VALUES(?,?,?,?)', (scope, key, persona.id, persona.version))
+            self.audit('persona.bind', {'scope': scope, 'scope_hash': digest(key), 'persona': persona.id if persona else None})
+
+    def rename_conversation(self, conv, title):
+        if not isinstance(title, str) or not title.strip() or len(title) > 100:
+            raise ValueError('Invalid conversation title')
+        title = title.strip()
+        with self.transaction():
+            changed = self.db.execute('UPDATE conversations SET title=? WHERE key=?', (title, conv.key)).rowcount
+            if not changed:
+                raise ValueError('Unknown conversation')
+            self.audit('conversation.rename', {'key_hash': digest(conv.key), 'title': title})
+
+    def delete_conversation(self, conv, external_memory_deletes=()):
+        with self.transaction():
+            if not self.db.execute('SELECT 1 FROM conversations WHERE key=?', (conv.key,)).fetchone():
+                raise ValueError('Unknown conversation')
+            turn_ids = [r[0] for r in self.db.execute(
+                'SELECT turn_id FROM turns WHERE conversation_key=?', (conv.key,))]
+            self.db.execute('DELETE FROM messages WHERE conversation_key=?', (conv.key,))
+            self.db.execute('DELETE FROM tool_history WHERE conversation_key=?', (conv.key,))
+            for offset in range(0, len(turn_ids), 500):
+                chunk = turn_ids[offset:offset + 500]
+                marks = ','.join('?' for _ in chunk)
+                self.db.execute(f'DELETE FROM turn_sources WHERE turn_id IN ({marks})', chunk)
+                self.db.execute(f'DELETE FROM approvals WHERE turn_id IN ({marks})', chunk)
+            self.db.execute('DELETE FROM turns WHERE conversation_key=?', (conv.key,))
+            self.db.execute('DELETE FROM summaries WHERE conversation_key=?', (conv.key,))
+            self.db.execute('DELETE FROM proactive WHERE conversation_key=?', (conv.key,))
+            self.db.execute('DELETE FROM moods WHERE conversation_key=?', (conv.key,))
+            self.db.execute("DELETE FROM persona_bindings WHERE scope='conversation' AND scope_key=?", (conv.key,))
+            self.db.execute("DELETE FROM identity_overrides WHERE scope='conversation' AND scope_key=?", (conv.key,))
+            self.db.execute("DELETE FROM memories WHERE layer='persona_session' AND conversation_key=?", (conv.key,))
+            turn_set = set(turn_ids)
+            for row in self.db.execute('SELECT id,payload FROM jobs').fetchall():
+                try:
+                    payload = json.loads(row['payload'])
+                except (TypeError, ValueError):
+                    continue
+                associated = payload.get('conversation', {})
+                associated_key = ConversationKey(**associated).key if associated else ''
+                memory_items = payload.get('items', [])
+                if payload.get('source_turn') in turn_set or associated_key == conv.key:
+                    self.db.execute('DELETE FROM jobs WHERE id=?', (row['id'],))
+                elif memory_items:
+                    retained = [i for i in memory_items if not (i.get('layer') == 'persona_session' and i.get('conversation_key') == conv.key)]
+                    if len(retained) != len(memory_items):
+                        if retained:
+                            payload['items'] = retained
+                            self.db.execute('UPDATE jobs SET payload=? WHERE id=?', (json.dumps(payload), row['id']))
+                        else:
+                            self.db.execute('DELETE FROM jobs WHERE id=?', (row['id'],))
+            for settings, item_id in external_memory_deletes:
+                self.enqueue('external_delete', {'settings': settings, 'id': item_id})
+            self.db.execute('DELETE FROM conversations WHERE key=?', (conv.key,))
+            self.audit('conversation.delete', {'key_hash': digest(conv.key), 'turns': len(turn_ids)})
+
+    def audit(self, action, detail):
+        self.db.execute('INSERT INTO audit(action,detail,at) VALUES(?,?,?)', (action, json.dumps(plain(detail)), time.time()))
+
+    def transaction(self):
+        from contextlib import contextmanager
+        @contextmanager
+        def run():
+            self.db.execute('BEGIN IMMEDIATE')
+            try:
+                yield
+                self.db.execute('COMMIT')
+            except BaseException:
+                self.db.execute('ROLLBACK')
+                raise
+        return run()
+
+    async def commit(self, ctx, accepted, receipts):
+        old = self.db.execute('SELECT result FROM turns WHERE turn_id=?', (ctx.turn_id,)).fetchone()
+        if old:
+            value = json.loads(old[0])
+            return CommittedTurn(value['turn_id'], AcceptedOutput(**value['accepted']) if value['accepted'] else None,
+                                 tuple(Receipt(**r) for r in value['receipts']), value['outcome'],tuple(value.get('memory_refs',())))
+        result = CommittedTurn(ctx.turn_id, accepted, receipts, ctx.outcome,tuple(ctx.state.get('memory_ids',())))
+        now = time.time()
+        started = time.monotonic()
+        with self.transaction():
+            self.create_conversation(ctx.conversation)
+            actor = json.dumps(plain(ctx.actor))
+            persona = ctx.persona.id + '@' + ctx.persona.version if ctx.persona else ''
+            if ctx.state.get('source','user')=='user':
+                self.db.execute('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?)', (
+                    ctx.turn_id + ':user', ctx.conversation.key, ctx.turn_id, 'user', ctx.raw.text,
+                    actor, persona, None, now))
+            # Only sent/attempted segments become assistant history; failed segments remain visible via receipts.
+            if ctx.plan:
+                for i, (part, receipt) in enumerate(zip(ctx.plan.parts, receipts)):
+                    if receipt.status == 'delivered':
+                        self.db.execute('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?)', (
+                            ctx.turn_id + ':' + str(i), ctx.conversation.key, ctx.turn_id, 'assistant', part.text,
+                            actor, persona, json.dumps(plain(receipt)), now))
+            pending_binding = ctx.state.get('persona_binding')
+            if pending_binding is not None:
+                value = pending_binding
+                if value == 'reset':
+                    self.db.execute("DELETE FROM persona_bindings WHERE scope='conversation' AND scope_key=?", (ctx.conversation.key,))
+                else:
+                    self.db.execute('INSERT OR REPLACE INTO persona_bindings VALUES(?,?,?,?)', (
+                        'conversation', ctx.conversation.key, value.id, value.version))
+            self.commit_m2_turn(ctx)
+            self.audit('turn.commit', {'turn_id': ctx.turn_id, 'outcome': ctx.outcome,
+                                      'substeps': ctx.state.get('commit_substeps', {})})
+            for event in reversed(ctx.trace):
+                if event.get('stage') == 'commit' and event.get('event') == 'stage':
+                    event.update(status='transaction.prepared', latency_ms=int((time.monotonic()-started)*1000))
+                    break
+            self.db.execute('INSERT INTO turns VALUES(?,?,?,?,?,?,?)', (
+                ctx.turn_id, ctx.conversation.key, self.input_key(ctx.raw), ctx.outcome,
+                json.dumps(plain(result), ensure_ascii=False), json.dumps(ctx.trace, ensure_ascii=False), now))
+        return result
+
+    def traces(self):
+        return [dict(r) for r in self.db.execute('SELECT turn_id,outcome,created_at FROM turns ORDER BY created_at DESC LIMIT 200')]
+
+    def _trace_rows(self, limit=200):
+        return self.db.execute('''SELECT t.turn_id,t.conversation_key,t.outcome,t.trace,t.created_at,
+            c.title AS conversation_title FROM turns t LEFT JOIN conversations c ON c.key=t.conversation_key
+            ORDER BY t.created_at DESC LIMIT ?''', (limit,)).fetchall()
+
+    @staticmethod
+    def _trace_usage(trace):
+        prompt = completion = total = 0
+        calls = []
+        # Agent rounds already contain one usage event per model call; the
+        # llm.invoke guard repeats the final call, so do not count both.
+        has_agent_usage = any(isinstance(event, dict) and event.get('event') == 'agent.model' and event.get('usage')
+                              for event in trace)
+        for event in trace:
+            usage = event.get('usage') if isinstance(event, dict) else None
+            if not isinstance(usage, dict):
+                continue
+            if has_agent_usage and event.get('event') == 'usage':
+                continue
+            p = int(usage.get('prompt_tokens', 0) or 0)
+            c = int(usage.get('completion_tokens', 0) or 0)
+            t = int(usage.get('total_tokens', 0) or (p + c))
+            prompt += p
+            completion += c
+            total += t
+            calls.append({'kind': event.get('event', 'usage'), 'task': event.get('task', ''),
+                          'prompt': p, 'completion': c, 'total': t})
+        return prompt, completion, total, calls
+
+    def usage_summary(self, limit=500):
+        total = {'prompt': 0, 'completion': 0, 'total': 0}
+        by_conversation = {}
+        calls = []
+        rows = self._trace_rows(limit)
+        for row in rows:
+            try:
+                trace = json.loads(row['trace'] or '[]')
+            except (TypeError, ValueError):
+                trace = []
+            prompt, completion, tokens, turn_calls = self._trace_usage(trace)
+            total['prompt'] += prompt
+            total['completion'] += completion
+            total['total'] += tokens
+            key = row['conversation_key']
+            bucket = by_conversation.setdefault(key, {'conversation_key': key,
+                                                      'conversation_title': row['conversation_title'] or '',
+                                                      'prompt': 0, 'completion': 0, 'total': 0, 'turns': 0})
+            bucket['prompt'] += prompt
+            bucket['completion'] += completion
+            bucket['total'] += tokens
+            bucket['turns'] += 1
+            for call in turn_calls:
+                calls.append({'turn_id': row['turn_id'], 'conversation_key': key,
+                              'conversation_title': row['conversation_title'] or '',
+                              'created_at': row['created_at'], **call})
+        return {'total': total,
+                'by_conversation': sorted(by_conversation.values(), key=lambda item: item['total'], reverse=True),
+                'calls': calls[:100]}
+
+    def trace_overview(self, limit=200):
+        result = []
+        for row in self._trace_rows(limit):
+            try:
+                trace = json.loads(row['trace'] or '[]')
+            except (TypeError, ValueError):
+                trace = []
+            prompt, completion, tokens, calls = self._trace_usage(trace)
+            user = self.db.execute("SELECT content FROM messages WHERE turn_id=? AND role='user' ORDER BY rowid LIMIT 1",
+                                   (row['turn_id'],)).fetchone()
+            stages = [event.get('stage') for event in trace
+                      if isinstance(event, dict) and event.get('event') == 'stage' and event.get('stage')]
+            plugins = sorted({event.get('plugin_id') for event in trace
+                              if isinstance(event, dict) and event.get('plugin_id')})
+            result.append({'turn_id': row['turn_id'], 'conversation_key': row['conversation_key'],
+                           'conversation_title': row['conversation_title'] or '',
+                           'outcome': row['outcome'], 'created_at': row['created_at'],
+                           'user_text': (user[0] if user else '')[:160],
+                           'tokens': {'prompt': prompt, 'completion': completion, 'total': tokens},
+                           'calls': calls, 'stages': [stage for stage in stages if stage],
+                           'plugins': plugins})
+        return result
+
+    def trace(self, turn_id):
+        r = self.db.execute('SELECT trace FROM turns WHERE turn_id=?', (turn_id,)).fetchone()
+        return json.loads(r[0]) if r else None
+
+    def stats(self):
+        return {'turns': self.db.execute('SELECT count(*) FROM turns').fetchone()[0],
+                'conversations': self.db.execute('SELECT count(*) FROM conversations').fetchone()[0],
+                'recent_errors': [dict(r) for r in self.db.execute("SELECT turn_id,outcome,created_at FROM turns WHERE outcome IN ('error','commit_failed') ORDER BY created_at DESC LIMIT 10")]}

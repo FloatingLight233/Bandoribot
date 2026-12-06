@@ -1,0 +1,6 @@
+id: tomori
+name: 高松灯
+aliases: [灯, tomori]
+trigger_names: [灯, 高松灯, tomori]
+version: 1.0.0
+files: [A_高松灯.md, soul.md, user.md]
