@@ -1,0 +1,479 @@
+r"""Focused tests for the standalone gptsovits_voice plugin.
+
+Run from the Bandoribot project root:
+
+    $env:PYTHONDONTWRITEBYTECODE = "1"
+    .\.venv\Scripts\python.exe -m pytest plugins/gptsovits_voice/tests -q -p no:cacheprovider
+
+The DSH shell sandbox denies writes below Bandoribot/, so the tests use
+GSV_TEST_ROOT (or the plugin directory's .test-tmp) instead of pytest's
+tmp_path for all runtime output.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+from types import SimpleNamespace
+import uuid
+import wave
+
+import httpx
+import pytest
+import yaml
+
+from core.plugins import PluginManager
+from core.sdk import PluginContext
+
+
+PLUGIN_DIR = Path(__file__).resolve().parents[1]
+PLUGIN_FILE = PLUGIN_DIR / "plugin.py"
+MANIFEST = yaml.safe_load((PLUGIN_DIR / "manifest.yaml").read_text("utf-8"))
+SCHEMA = json.loads((PLUGIN_DIR / "config.schema.json").read_text("utf-8"))
+TEST_ROOT = Path(
+    os.environ.get(
+        "GSV_TEST_ROOT",
+        str(PLUGIN_DIR.parent / ".test-tmp" / "gptsovits_voice"),
+    )
+)
+TEST_ROOT.mkdir(parents=True, exist_ok=True)
+
+
+def load_plugin_module():
+    spec = importlib.util.spec_from_file_location(
+        "gptsovits_voice_plugin_under_test", PLUGIN_FILE
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+PLUGIN = load_plugin_module()
+
+
+def default_config(**overrides):
+    config = {
+        key: definition.get("default")
+        for key, definition in SCHEMA["properties"].items()
+    }
+    config.update(
+        auto_start_gsv=False,
+        channels="qq",
+        whitelist_groups="123",
+        output_dir=str(TEST_ROOT / uuid.uuid4().hex),
+    )
+    config.update(overrides)
+    return config
+
+
+def make_plugin(**overrides):
+    config = default_config(**overrides)
+    ctx = PluginContext("gptsovits_voice", config, MANIFEST["attach"], {})
+    plugin = PLUGIN.register(ctx)
+    return plugin, ctx
+
+
+def wav_bytes(seconds: float = 0.1, rate: int = 16000) -> bytes:
+    output = io.BytesIO()
+    with wave.open(output, "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes(b"\x00\x00" * int(rate * seconds))
+    return output.getvalue()
+
+
+AUDIO = wav_bytes()
+
+
+def raw_message(
+    *,
+    channel="qq",
+    conversation_type="group",
+    conversation_id="123",
+    user_id="42",
+    tenant_id="default",
+    message_id="m1",
+):
+    return SimpleNamespace(
+        tenant_id=tenant_id,
+        channel=channel,
+        conversation_type=conversation_type,
+        conversation_id=conversation_id,
+        user_id=user_id,
+        message_id=message_id,
+    )
+
+
+def frame(turn_id="t1", trace_id="trace-1"):
+    return SimpleNamespace(turn_id=turn_id, trace_id=trace_id)
+
+
+def delivery_plan(text="今天一起玩吧。"):
+    return SimpleNamespace(parts=(SimpleNamespace(text=text, channel="qq"),))
+
+
+def install_transport(monkeypatch, handler):
+    real_client = httpx.AsyncClient
+
+    def factory(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(PLUGIN.httpx, "AsyncClient", factory)
+
+
+async def run_hooks(plugin, ctx, *, text="今天一起玩吧。", raw=None, turn_id="t1"):
+    hooks = {hook.stage: hook for hook in ctx.hooks}
+    await hooks["ingress"].fn(raw or raw_message(), frame(turn_id))
+    await hooks["delivery"].fn(delivery_plan(text), frame(turn_id))
+    await plugin.wait_idle()
+
+
+def read_latest(plugin):
+    return json.loads(plugin.settings.latest_json.read_text("utf-8"))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def cleanup_test_root():
+    yield
+    shutil.rmtree(TEST_ROOT, ignore_errors=True)
+
+
+@pytest.mark.asyncio
+async def test_generates_wav_and_writes_consumer_index(monkeypatch):
+    captured = {}
+
+    async def handler(request):
+        if request.url.path.endswith("/chat/completions"):
+            raise AssertionError("translation must be off")
+        captured["url"] = str(request.url)
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(200, content=AUDIO)
+
+    install_transport(monkeypatch, handler)
+    plugin, ctx = make_plugin()
+
+    await run_hooks(plugin, ctx, text="今天一起玩吧。")
+
+    record = read_latest(plugin)
+    assert captured["url"].endswith("/tts")
+    assert captured["payload"]["text"] == "今天一起玩吧。"
+    assert captured["payload"]["text_lang"] == "all_zh"
+    assert captured["payload"]["streaming_mode"] is False
+    assert "gpt_weights_path" not in captured["payload"]
+    assert Path(record["absolute_file"]).read_bytes() == AUDIO
+    assert not Path(record["file"]).is_absolute()
+    assert record["conversation_id"] == "123"
+    assert record["conversation_key"] == "default:qq:group:123"
+    assert record["translated"] is False
+    assert record["text_lang"] == "all_zh"
+    assert record["wav"]["duration_seconds"] == pytest.approx(0.1, abs=0.01)
+    assert (plugin.settings.output_dir / "index.jsonl").is_file()
+    assert plugin.settings.latest_txt.read_text("utf-8") == record["file"]
+    assert plugin.settings.latest_absolute_txt.read_text("utf-8") == record["absolute_file"]
+    assert record["project_relative_file"].endswith(".wav")
+    assert plugin.settings.latest_relative_txt.read_text("utf-8") == record["project_relative_file"]
+    conversation_txt = [
+        path
+        for path in plugin.settings.by_conversation_dir.glob("*.txt")
+        if not path.name.endswith(".absolute.txt")
+    ]
+    assert conversation_txt and conversation_txt[0].read_text("utf-8") == record["file"]
+    conversation_absolute_txt = list(plugin.settings.by_conversation_dir.glob("*.absolute.txt"))
+    assert conversation_absolute_txt and conversation_absolute_txt[0].read_text("utf-8") == record["absolute_file"]
+    conversations = json.loads(
+        (plugin.settings.output_dir / "conversations.json").read_text("utf-8")
+    )
+    assert "default:qq:group:123" in conversations
+    assert Path(conversations["default:qq:group:123"]["absolute_record_file"]).is_file()
+
+
+@pytest.mark.asyncio
+async def test_model_selection_uses_xcbot_endpoint(monkeypatch):
+    captured = {}
+
+    async def handler(request):
+        captured["path"] = request.url.path
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(200, content=AUDIO)
+
+    install_transport(monkeypatch, handler)
+    plugin, ctx = make_plugin(
+        gpt_weights_path="GPT_weights/voice.ckpt",
+        sovits_weights_path="SoVITS_weights/voice.pth",
+    )
+
+    await run_hooks(plugin, ctx, text="测试")
+
+    assert captured["path"] == "/xcbot/tts"
+    assert captured["payload"]["gpt_weights_path"] == "GPT_weights/voice.ckpt"
+    assert captured["payload"]["sovits_weights_path"] == "SoVITS_weights/voice.pth"
+    assert captured["payload"]["text_lang"] == "all_zh"
+
+
+@pytest.mark.asyncio
+async def test_single_model_path_is_rejected_without_http(monkeypatch):
+    calls = []
+
+    async def handler(request):
+        calls.append(request)
+        return httpx.Response(200, content=AUDIO)
+
+    install_transport(monkeypatch, handler)
+    plugin, ctx = make_plugin(gpt_weights_path="GPT_weights/voice.ckpt")
+
+    await run_hooks(plugin, ctx)
+
+    assert calls == []
+    assert not plugin.settings.latest_json.exists()
+
+
+@pytest.mark.asyncio
+async def test_whitelist_skips_unlisted_group(monkeypatch):
+    calls = []
+
+    async def handler(request):
+        calls.append(request)
+        return httpx.Response(200, content=AUDIO)
+
+    install_transport(monkeypatch, handler)
+    plugin, ctx = make_plugin()
+
+    await run_hooks(plugin, ctx, raw=raw_message(conversation_id="999"))
+
+    assert calls == []
+    assert not plugin.settings.latest_json.exists()
+
+
+@pytest.mark.asyncio
+async def test_private_whitelist(monkeypatch):
+    calls = []
+
+    async def handler(request):
+        calls.append(request)
+        return httpx.Response(200, content=AUDIO)
+
+    install_transport(monkeypatch, handler)
+    plugin, ctx = make_plugin(whitelist_groups="", whitelist_users="42")
+
+    await run_hooks(
+        plugin,
+        ctx,
+        raw=raw_message(conversation_type="private", conversation_id="private:42", user_id="42"),
+    )
+
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_translation_uses_target_language(monkeypatch):
+    captured = {}
+
+    async def handler(request):
+        if request.url.path.endswith("/chat/completions"):
+            captured["translate_payload"] = json.loads(request.content)
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": "「こんにちは」"}}]},
+            )
+        captured["tts_payload"] = json.loads(request.content)
+        return httpx.Response(200, content=AUDIO)
+
+    install_transport(monkeypatch, handler)
+    plugin, ctx = make_plugin(
+        translate_enabled=True,
+        translate_language="日语",
+        translate_api_base="http://translate.test/v1",
+        translate_model="translator",
+        translate_api_key="test-key",
+    )
+
+    await run_hooks(plugin, ctx, text="今天一起玩吧。")
+
+    assert captured["translate_payload"]["model"] == "translator"
+    assert captured["translate_payload"]["messages"][1]["content"] == "今天一起玩吧。"
+    assert captured["tts_payload"]["text"] == "こんにちは"
+    assert captured["tts_payload"]["text_lang"] == "all_ja"
+    record = read_latest(plugin)
+    assert record["translated"] is True
+    assert record["translate_note"] == "日语"
+
+
+@pytest.mark.asyncio
+async def test_translation_failure_falls_back_to_original(monkeypatch):
+    captured = {}
+
+    async def handler(request):
+        if request.url.path.endswith("/chat/completions"):
+            return httpx.Response(500, text="upstream error")
+        captured["tts_payload"] = json.loads(request.content)
+        return httpx.Response(200, content=AUDIO)
+
+    install_transport(monkeypatch, handler)
+    plugin, ctx = make_plugin(
+        translate_enabled=True,
+        translate_language="日语",
+        translate_api_base="http://translate.test/v1",
+        translate_model="translator",
+        translate_api_key="test-key",
+    )
+
+    await run_hooks(plugin, ctx, text="今天一起玩吧。")
+
+    assert captured["tts_payload"]["text"] == "今天一起玩吧。"
+    assert captured["tts_payload"]["text_lang"] == "all_zh"
+    assert read_latest(plugin)["translated"] is False
+
+
+@pytest.mark.asyncio
+async def test_translation_skipped_when_text_already_target(monkeypatch):
+    calls = []
+
+    async def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, content=AUDIO)
+
+    install_transport(monkeypatch, handler)
+    plugin, ctx = make_plugin(
+        translate_enabled=True,
+        translate_language="日语",
+        translate_api_base="http://translate.test/v1",
+        translate_model="translator",
+        translate_api_key="test-key",
+    )
+
+    await run_hooks(plugin, ctx, text="今日はいい天気ですね。")
+
+    assert all(not path.endswith("/chat/completions") for path in calls)
+    record = read_latest(plugin)
+    assert record["text_lang"] == "all_ja"
+    assert record["translate_note"] == "already_all_ja"
+
+
+@pytest.mark.asyncio
+async def test_oversized_text_is_skipped(monkeypatch):
+    calls = []
+
+    async def handler(request):
+        calls.append(request)
+        return httpx.Response(200, content=AUDIO)
+
+    install_transport(monkeypatch, handler)
+    plugin, ctx = make_plugin(max_text_chars=50)
+
+    await run_hooks(plugin, ctx, text="文" * 51)
+
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_invalid_wav_is_not_indexed(monkeypatch):
+    async def handler(request):
+        return httpx.Response(200, content=b"not a wav")
+
+    install_transport(monkeypatch, handler)
+    plugin, ctx = make_plugin()
+
+    await run_hooks(plugin, ctx)
+
+    assert not plugin.settings.latest_json.exists()
+
+
+def test_detect_text_language_cases():
+    cases = (
+        ("今天一起玩吧。", "all_zh"),
+        ("今日はいい天気ですね。", "all_ja"),
+        ("Hello world!", "en"),
+        ("오늘 날씨 좋네요!", "all_ko"),
+        ("中文「ありがとう」中文中文", "all_zh"),
+        ("中文 hello", "all_zh"),
+        ("日本語", "all_zh"),
+        ("中文\nありがとう\nありがとう", "all_ja"),
+        ("😀 123 ! \t\n", "all_zh"),
+        ("ｶﾀｶﾅ", "all_ja"),
+    )
+    for text, expected in cases:
+        assert PLUGIN.detect_text_language(text)[0] == expected
+
+
+def test_clean_reply_text():
+    text = "**你好** `code` https://example.test/a <split> 再见"
+    cleaned = PLUGIN.clean_reply_text(text)
+    assert "**" not in cleaned
+    assert "`" not in cleaned
+    assert "https://" not in cleaned
+    assert "<split>" not in cleaned
+    assert "你好" in cleaned and "再见" in cleaned
+
+
+def test_tts_endpoint_normalisation():
+    assert PLUGIN.tts_endpoint("http://127.0.0.1:9880/tts", True).endswith("/xcbot/tts")
+    assert PLUGIN.tts_endpoint("http://127.0.0.1:9880/xcbot/tts", False).endswith("/tts")
+    assert PLUGIN.tts_endpoint("http://127.0.0.1:9880", False).endswith("/tts")
+    assert PLUGIN.tts_endpoint("http://proxy.test/tts?key=demo", True).endswith(
+        "/xcbot/tts?key=demo"
+    )
+
+
+def test_bundled_gsv_server_exists():
+    assert (PLUGIN_DIR / "gsv_server.py").is_file()
+
+
+def test_relative_gsv_command_and_config_copy():
+    plugin, _ = make_plugin()
+    gsv_root = plugin.settings.output_dir / "fake-gsv"
+    (gsv_root / "runtime").mkdir(parents=True)
+    python_path = gsv_root / "runtime" / "python.exe"
+    python_path.write_bytes(b"")
+    (gsv_root / "api_v2.py").write_text("# fake\n", encoding="utf-8")
+    source_config = gsv_root / "tts_xcbot.yaml"
+    source_config.write_text("custom:\n  version: v2ProPlus\n", encoding="utf-8")
+
+    relative_gsv = os.path.relpath(gsv_root, plugin.settings.root)
+    plugin, _ = make_plugin(
+        gsv_path=relative_gsv,
+        gsv_config_path="tts_xcbot.yaml",
+        output_dir=str(plugin.settings.output_dir),
+    )
+
+    built = plugin._server_command()
+    assert built is not None
+    command, cwd = built
+    assert cwd == gsv_root.resolve()
+    assert command[0] == str(python_path.resolve())
+    assert command[1] == str((PLUGIN_DIR / "gsv_server.py").resolve())
+    assert command[2:4] == ["-a", "127.0.0.1"]
+    assert command[4:6] == ["-p", "9880"]
+    copied_config = Path(command[-1])
+    assert copied_config == plugin.settings.server_dir / "tts_infer.yaml"
+    assert copied_config.read_text("utf-8") == source_config.read_text("utf-8")
+
+
+def test_relative_ref_audio_resolves_against_bot_root():
+    plugin, _ = make_plugin()
+    template = plugin.settings.output_dir / "template.mp3"
+    template.write_bytes(b"fake audio")
+    relative_template = os.path.relpath(template, plugin.settings.root)
+
+    plugin, _ = make_plugin(ref_audio_path=relative_template)
+    assert plugin.settings.ref_audio_path == template.resolve()
+
+
+def test_plugin_manager_loads_manifest():
+    config = default_config()
+    manager_root = TEST_ROOT / f"manager-{uuid.uuid4().hex}"
+    shutil.copytree(PLUGIN_DIR, manager_root / "gptsovits_voice")
+    manager = PluginManager(manager_root)
+    manager.reload({"gptsovits_voice": {"enabled": True, "config": config}})
+    item = next(item for item in manager.items if item["id"] == "gptsovits_voice")
+    assert item["state"] == "enabled"
+    assert [(hook.stage, hook.op) for hook in manager.hooks] == [
+        ("ingress", "observe"),
+        ("delivery", "observe"),
+    ]

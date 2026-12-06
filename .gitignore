@@ -27,12 +27,7 @@ pytest-cache-files-*
 *.log
 logs/
 
-# Plugins: only the three reference examples are versioned.
-# Any other plugin directory is local and must not be pushed.
-plugins/*
-!plugins/example_llm/
-!plugins/example_prompt/
-!plugins/example_memory/
+# Plugins: all plugin directories are versioned; runtime data stays local.
 plugins/*/data/
 plugins/*/__pycache__/
 plugins/*/*.sqlite3

@@ -1,0 +1,125 @@
+{
+  "type": "object",
+  "title": "NapCatQQ 设置",
+  "properties": {
+    "ws_url": {
+      "type": "string",
+      "title": "NapCat 正向 WebSocket 地址",
+      "default": "ws://127.0.0.1:3001",
+      "pattern": "^wss?://"
+    },
+    "token_env": {
+      "type": "string",
+      "title": "Token 环境变量名",
+      "default": "NAPCAT_TOKEN"
+    },
+    "trigger_words": {
+      "type": "array",
+      "title": "额外唤醒词（同时保留核心人格触发词）",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "groups": {
+      "title": "允许的群号（每行一个，空为全部）",
+      "default": "",
+      "maxLength": 20000,
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^\\s*(?:[0-9]+[ \\t]*(?:\\r?\\n\\s*[0-9]+[ \\t]*)*)?\\s*$"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          }
+        }
+      ]
+    },
+    "users": {
+      "title": "允许的私聊 QQ 号（每行一个，空为全部）",
+      "default": "",
+      "maxLength": 20000,
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^\\s*(?:[0-9]+[ \\t]*(?:\\r?\\n\\s*[0-9]+[ \\t]*)*)?\\s*$"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          }
+        }
+      ]
+    },
+    "at_wake": {
+      "type": "boolean",
+      "title": "被 @ 唤醒",
+      "default": true
+    },
+    "poke_wake": {
+      "type": "boolean",
+      "title": "被戳唤醒",
+      "default": true
+    },
+    "quote_reply": {
+      "type": "boolean",
+      "title": "引用触发消息",
+      "default": true
+    },
+    "at_reply": {
+      "type": "boolean",
+      "title": "回复时 @ 对方",
+      "default": false
+    },
+    "poke_reply": {
+      "type": "boolean",
+      "title": "回复时戳对方",
+      "default": false
+    },
+    "image_limit": {
+      "type": "integer",
+      "title": "从唤醒位置起解析的图片数",
+      "default": 1,
+      "minimum": 0,
+      "maximum": 20
+    },
+    "vision_provider": {
+      "type": "string",
+      "title": "多模态模型提供商 ID（来自核心模型配置）",
+      "default": ""
+    },
+    "api_timeout": {
+      "type": "number",
+      "title": "OneBot API 超时秒数",
+      "default": 15,
+      "minimum": 1,
+      "maximum": 60
+    },
+    "reconnect_seconds": {
+      "type": "number",
+      "title": "断线重连间隔秒数",
+      "default": 3,
+      "minimum": 1,
+      "maximum": 60
+    },
+    "poke_cooldown": {
+      "type": "number",
+      "title": "同一用户戳一戳冷却秒数",
+      "default": 8,
+      "minimum": 0,
+      "maximum": 3600
+    },
+    "persona": {
+      "type": "string",
+      "title": "QQ 使用的人格（默认人格跟随核心默认设置）",
+      "default": "默认人格"
+    }
+  },
+  "additionalProperties": false
+}
