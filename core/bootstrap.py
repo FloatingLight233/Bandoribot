@@ -18,6 +18,7 @@ from core.services.tools import Agent, ToolRegistry, ApprovalManager
 from core.services.mcp import MCPManager
 from core.services.proactive import InitiativeScheduler
 from core.services.management import Management
+from core.hosts import PluginHosts
 
 
 async def local_sender(part, ctx, index):
@@ -49,6 +50,7 @@ class Application:
         self.initiative=InitiativeScheduler(self)
         self.started=False
         self.management=Management(self)
+        self.hosts = PluginHosts(self)
 
     async def start(self):
         if self.started:return
@@ -57,8 +59,14 @@ class Application:
         self.store.expire_approvals()
         await self.mcp.refresh(self.config.values['mcp']['servers'])
         self.worker.start();self.initiative.start()
+        try:
+            await self.hosts.start()
+        except BaseException:
+            await self.stop()
+            raise
 
     async def stop(self):
+        await self.hosts.stop()
         await self.initiative.stop();await self.worker.stop();await self.mcp.close();self.started=False
 
     def update_config(self, values):

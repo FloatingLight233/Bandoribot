@@ -82,7 +82,7 @@ def create_app(runtime):
         if not any(r['key'] == cid for r in runtime.store.conversations()):
             raise web.HTTPNotFound()
         data = json.loads(cid)
-        if len(data) != 5 or data[0] != 'default' or data[1] != 'web':
+        if len(data) != 5 or data[0] != 'default':
             raise web.HTTPForbidden()
         return ConversationKey(*data)
 
@@ -122,6 +122,12 @@ def create_app(runtime):
         return json_response({'generation': runtime.config.generation})
 
     async def personas(request):
+        if request.method=='POST':
+            body=await request.json()
+            if not isinstance(body,dict):raise ValueError('人格数据格式无效')
+            detail=runtime.personas.create(body.get('name'),body.get('files'),body.get('trigger_names'),body.get('id'))
+            runtime.store.audit('persona.create',{'id':detail['id'],'files':[f['name'] for f in detail['files']]})
+            return json_response(detail,201)
         runtime.personas.reload()
         return json_response(runtime.personas.listing())
 
@@ -166,11 +172,53 @@ def create_app(runtime):
         runtime.store.bind('conversation', conv.key, persona)
         return json_response({'ok': True})
 
+    async def input_channels(request):
+        channels = {'web', 'cli'}
+        channels.update(runtime.defaults.senders)
+        channels.update(name[8:] for name in runtime.plugins.capabilities if name.startswith('channel:'))
+        for row in runtime.store.conversations():
+            key = json.loads(row['key'])
+            if key[0] == 'default':
+                channels.add(key[1])
+        return json_response(sorted(channels))
+
+    async def plugin_editor(request):
+        factory = runtime.plugins.capabilities.get('expression:' + request.match_info['pid'] + '_editor')
+        body = await request.json()
+        spec = getattr(runtime.plugins, 'editor_specs', {}).get(request.match_info['pid'])
+        if spec:
+            import importlib.util
+            module_spec = importlib.util.spec_from_file_location('plugin_config_editor', spec[0])
+            module = importlib.util.module_from_spec(module_spec)
+            module_spec.loader.exec_module(module)
+            editor = getattr(module, spec[1])(runtime)
+            try:
+                return json_response(await editor(body['operation'], body))
+            except ValueError as exc:
+                message = getattr(exc, 'public_message', '插件编辑请求无效，请检查设置。')
+                return json_response({'error': message}, status=400)
+        if factory is None and body.get('operation') in ('catalog', 'package_models', 'test', 'test_connection', 'load_model', 'unpack'):
+            # Configuration inspection/testing must work while reply mirroring is disabled.
+            # Build an isolated registry; never start hosts or persist enablement.
+            from core.plugins import PluginManager
+            pid = request.match_info['pid']
+            if not any(item['id'] == pid for item in runtime.plugins.items):
+                raise web.HTTPNotFound()
+            settings = copy.deepcopy(runtime.config.values['plugins'])
+            settings.setdefault(pid, {})['enabled'] = True
+            preview = PluginManager(runtime.root / 'plugins')
+            preview.reload(settings)
+            factory = preview.capabilities.get('expression:' + pid + '_editor')
+        if factory is None:
+            raise web.HTTPBadRequest(text='自然语言生成需要先启用插件；读取模型和测试无需启用。')
+        return json_response(await factory()(body['operation'], body))
+
     async def plugins(request):
         if request.method == 'GET':
             items = []
             for item in runtime.plugins.items:
                 value = dict(item)
+                value['host'] = runtime.hosts.status.get(item['id'])
                 value['failures'] = runtime.kernel.failures[(runtime.plugins.generation, item['id'])]
                 if value['failures'] >= 3:
                     value['state'], value['error'] = 'failed', '熔断：连续失败三次，请重载'
@@ -190,7 +238,14 @@ def create_app(runtime):
             for key, definition in schema.get('properties', {}).items():
                 if 'default' in definition:
                     config.setdefault(key, definition['default'])
-            Draft202012Validator(schema).validate(config)
+            try:
+                Draft202012Validator(schema).validate(config)
+            except ValidationError as exc:
+                label = exc.schema.get('title', '插件配置字段') if isinstance(exc.schema, dict) else '插件配置字段'
+                reason = {'maxLength': f'长度超过 {exc.validator_value} 字符',
+                          'minLength': '内容过短', 'type': '类型不正确',
+                          'additionalProperties': '包含不支持的字段', 'oneOf': 'JSON 结构不符合要求'}.get(exc.validator, '格式或取值不符合要求')
+                return json_response({'error': f'「{label}」{reason}，请检查后重试。'}, status=400)
         values['plugins'][pid] = {'enabled': body['enabled'], 'config': config}
         runtime.update_config(values)
         runtime.store.audit('plugin.update', {'id': pid, 'enabled': body['enabled']})
@@ -202,8 +257,10 @@ def create_app(runtime):
 
     async def conversations(request):
         if request.method == 'GET':
-            return json_response([{**r, 'persona': runtime.store.binding('conversation', r['key']) or ''}
-                                  for r in runtime.store.conversations() if json.loads(r['key'])[1] == 'web'])
+            return json_response([{**r, 'persona': runtime.store.binding('conversation', r['key']) or '',
+                                   'channel': json.loads(r['key'])[1], 'conversation_type': json.loads(r['key'])[2],
+                                   'can_send': json.loads(r['key'])[1] == 'web'}
+                                  for r in runtime.store.conversations() if json.loads(r['key'])[0] == 'default'])
         body = await request.json()
         title = body.get('title', '新会话')
         kind = body.get('type', 'private')
@@ -249,6 +306,8 @@ def create_app(runtime):
     async def submit(request):
         body = await request.json()
         conv = conversation(body['conversation_key'])
+        if conv.channel_id != 'web':
+            raise web.HTTPForbidden(text='外部通道会话仅供查看，请从原通道发送消息')
         text = body['text']
         if not isinstance(text, str) or not text.strip() or len(text) > 50000:
             raise ValueError('Invalid message')
@@ -305,10 +364,10 @@ def create_app(runtime):
 
     routes = [('GET', '/status', status), ('GET', '/flow', flow), ('GET', '/usage', usage),
               ('GET', '/config', config), ('PUT', '/config', config),
-              ('GET', '/personas', personas), ('GET', '/personas/default', persona_default),
+              ('GET', '/personas', personas), ('POST', '/personas', personas), ('GET', '/personas/default', persona_default),
               ('PUT', '/personas/default', persona_default), ('PUT', '/personas/binding', bind),
               ('GET', '/personas/{pid}', persona_item), ('PUT', '/personas/{pid}', persona_item),
-              ('GET', '/plugins', plugins), ('PUT', '/plugins', plugins), ('POST', '/plugins/reload', reload_plugins),
+              ('POST', '/plugins/{pid}/editor', plugin_editor), ('GET', '/channels', input_channels), ('GET', '/plugins', plugins), ('PUT', '/plugins', plugins), ('POST', '/plugins/reload', reload_plugins),
               ('GET', '/conversations', conversations), ('POST', '/conversations', conversations),
               ('PUT', '/conversations/{key}', conversation_item), ('DELETE', '/conversations/{key}', conversation_item),
               ('GET', '/messages', messages), ('POST', '/turns', submit), ('GET', '/turns/{tid}', turn),

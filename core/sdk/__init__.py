@@ -1,7 +1,13 @@
 """Public plugin SDK. Trusted plugins must import only this and contracts."""
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 from core.contracts import freeze
+
+
+class PluginHost(Protocol):
+    """Trusted manifest host_entry factory returns this lifecycle object."""
+    async def start(self) -> None: ...
+    async def stop(self) -> None: ...
 
 
 @dataclass(frozen=True)

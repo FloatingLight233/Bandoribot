@@ -1,0 +1,273 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "judge_model_id": {
+      "type": "string",
+      "title": "判断模型 ID",
+      "default": "",
+      "description": "选择核心模型提供商 ID；留空跟随核心 planner 配置。正文仍使用核心主动回复模型。",
+      "x-options-source": "models"
+    },
+    "group": {
+      "type": "object",
+      "title": "群聊",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "启用主动回复",
+          "default": false
+        },
+        "trigger_probability": {
+          "type": "number",
+          "title": "触发概率",
+          "default": 0.02,
+          "minimum": 0,
+          "maximum": 1
+        },
+        "check_interval_seconds": {
+          "type": "number",
+          "title": "检查间隔秒数",
+          "default": 60,
+          "minimum": 5,
+          "maximum": 86400
+        },
+        "idle_threshold_seconds": {
+          "type": "number",
+          "title": "空闲阈值秒数",
+          "default": 900,
+          "minimum": 0,
+          "maximum": 86400
+        },
+        "min_interval_between_proactive_seconds": {
+          "type": "number",
+          "title": "最小主动间隔秒数",
+          "default": 1800,
+          "minimum": 0,
+          "maximum": 86400
+        },
+        "max_consecutive_bot_messages": {
+          "type": "integer",
+          "title": "无人接话连发熔断",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 100
+        },
+        "whitelist": {
+          "type": "array",
+          "title": "白名单",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": [],
+          "x-line-separated": true
+        },
+        "blacklist": {
+          "type": "array",
+          "title": "黑名单",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": [],
+          "x-line-separated": true
+        },
+        "observation": {
+          "type": "object",
+          "title": "发言后继续观察",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "title": "发完后继续观察",
+              "default": true
+            },
+            "trigger_probability": {
+              "type": "number",
+              "title": "发言后继续观察概率",
+              "default": 0.3,
+              "minimum": 0,
+              "maximum": 1
+            },
+            "min_wait_seconds": {
+              "type": "number",
+              "title": "最少等待秒数",
+              "default": 10,
+              "minimum": 1,
+              "maximum": 3600
+            },
+            "default_wait_seconds": {
+              "type": "number",
+              "title": "默认等待秒数",
+              "default": 60,
+              "minimum": 1,
+              "maximum": 3600
+            },
+            "max_wait_seconds": {
+              "type": "number",
+              "title": "最多等待秒数",
+              "default": 600,
+              "minimum": 1,
+              "maximum": 3600
+            },
+            "debounce_seconds": {
+              "type": "number",
+              "title": "接话后合并秒数",
+              "default": 8,
+              "minimum": 0,
+              "maximum": 300
+            },
+            "max_debounce_seconds": {
+              "type": "number",
+              "title": "最多合并等待秒数",
+              "default": 20,
+              "minimum": 0,
+              "maximum": 300
+            },
+            "min_continuation_interval_seconds": {
+              "type": "number",
+              "title": "续聊最小间隔秒数",
+              "default": 30,
+              "minimum": 1,
+              "maximum": 3600
+            }
+          },
+          "additionalProperties": false,
+          "default": {}
+        }
+      },
+      "additionalProperties": false,
+      "default": {}
+    },
+    "private": {
+      "type": "object",
+      "title": "私聊",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "启用主动回复",
+          "default": false
+        },
+        "trigger_probability": {
+          "type": "number",
+          "title": "触发概率",
+          "default": 0.1,
+          "minimum": 0,
+          "maximum": 1
+        },
+        "check_interval_seconds": {
+          "type": "number",
+          "title": "检查间隔秒数",
+          "default": 60,
+          "minimum": 5,
+          "maximum": 86400
+        },
+        "idle_threshold_seconds": {
+          "type": "number",
+          "title": "空闲阈值秒数",
+          "default": 43200,
+          "minimum": 0,
+          "maximum": 86400
+        },
+        "min_interval_between_proactive_seconds": {
+          "type": "number",
+          "title": "最小主动间隔秒数",
+          "default": 86400,
+          "minimum": 0,
+          "maximum": 86400
+        },
+        "max_consecutive_bot_messages": {
+          "type": "integer",
+          "title": "无人接话连发熔断",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 100
+        },
+        "whitelist": {
+          "type": "array",
+          "title": "白名单",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": [],
+          "x-line-separated": true
+        },
+        "blacklist": {
+          "type": "array",
+          "title": "黑名单",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": [],
+          "x-line-separated": true
+        },
+        "observation": {
+          "type": "object",
+          "title": "发言后继续观察",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "title": "发完后继续观察",
+              "default": true
+            },
+            "trigger_probability": {
+              "type": "number",
+              "title": "发言后继续观察概率",
+              "default": 0.3,
+              "minimum": 0,
+              "maximum": 1
+            },
+            "min_wait_seconds": {
+              "type": "number",
+              "title": "最少等待秒数",
+              "default": 10,
+              "minimum": 1,
+              "maximum": 3600
+            },
+            "default_wait_seconds": {
+              "type": "number",
+              "title": "默认等待秒数",
+              "default": 60,
+              "minimum": 1,
+              "maximum": 3600
+            },
+            "max_wait_seconds": {
+              "type": "number",
+              "title": "最多等待秒数",
+              "default": 600,
+              "minimum": 1,
+              "maximum": 3600
+            },
+            "debounce_seconds": {
+              "type": "number",
+              "title": "接话后合并秒数",
+              "default": 8,
+              "minimum": 0,
+              "maximum": 300
+            },
+            "max_debounce_seconds": {
+              "type": "number",
+              "title": "最多合并等待秒数",
+              "default": 20,
+              "minimum": 0,
+              "maximum": 300
+            },
+            "min_continuation_interval_seconds": {
+              "type": "number",
+              "title": "续聊最小间隔秒数",
+              "default": 30,
+              "minimum": 1,
+              "maximum": 3600
+            }
+          },
+          "additionalProperties": false,
+          "default": {}
+        }
+      },
+      "additionalProperties": false,
+      "default": {}
+    }
+  }
+}

@@ -1,0 +1,24 @@
+id: luvpet
+name: LuvPet 角色联动
+version: V1.0
+api_version: 1
+runtime: in_process
+entry: plugin.py:register
+host_entry: host.py:create_host
+editor_entry: host.py:create_editor
+description: 将成功发送的回复及对应 GSV 音频发送至 LuvPet，支持 LPK/WPK/JSON 服装分类、独立模型控制和心情映射。
+error_policy: skip
+timeout: 10
+requires:
+  contracts: ">=1.0,<2.0"
+  plugins: []
+permissions: [read:context, read:config, write:prompt, write:output, register:capability, send:channel]
+config_schema: config.schema.json
+attach:
+  - {stage: prompt.compile, op: transform, phase: post, priority: 950}
+  - {stage: llm.invoke, op: transform, phase: post, priority: 950}
+  - {stage: send, op: observe, phase: post, priority: 10000}
+  - {stage: ingress, op: observe, phase: post, priority: 10000}
+  - {stage: validate, op: observe, phase: post, priority: 10000}
+  - {stage: delivery, op: observe, phase: post, priority: 10000}
+  - {stage: commit.audit, op: observe, phase: post, priority: 10000}

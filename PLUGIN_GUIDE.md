@@ -7,7 +7,7 @@
 ## 0. 先理解边界
 
 - 插件是**同进程可信 Python 代码**，不是沙箱。
-- 插件只能导入 `core.sdk` 与 `core.contracts`；不能导入 `core.kernel`、`core.stages`、`core.services`、`core.bootstrap`、`core.http`、`core.cli` 等实现模块。
+- 普通插件 `entry` 只能导入 `core.sdk` 与 `core.contracts`；不能导入 `core.kernel`、`core.stages`、`core.services`、`core.bootstrap`、`core.http`、`core.cli` 等实现模块。需要长连接或后台服务时，使用独立的 `host_entry` 可信宿主入口；其权限边界与生命周期见第 10.1 节。
 - 插件不得直接写聊天数据库、配置、S10 事务或伪造消息；持久化只通过能力接口与服务端提交。
 - 插件错误按 manifest 的 `error_policy` 处理；契约违规总是中断回合。
 - 插件在加载时校验声明、依赖、导入边界、异步签名、配置 Schema；启用后才执行真实载荷。
@@ -21,6 +21,7 @@ plugins/
     manifest.yaml
     plugin.py
     config.schema.json      # 可选
+    host.py                 # 可选；host_entry 声明的宿主
 ```
 
 `plugins/<目录>/manifest.yaml` 和 `plugin.py` 是最小要求。目录名建议与 `id` 一致，但以 manifest 的 `id` 为准。
@@ -28,7 +29,7 @@ plugins/
 ```yaml
 id: my.style
 name: 我的风格插件
-version: 1.0.0
+version: V1.0
 api_version: 1
 runtime: in_process
 entry: plugin.py:register
@@ -77,6 +78,8 @@ def register(ctx):
 | `api_version` | 是 | 当前固定为 `1` |
 | `runtime` | 是 | 当前固定为 `in_process` |
 | `entry` | 是 | `文件:函数`，默认示例 `plugin.py:register` |
+| `replaces_services` | 否 | 替换内置后台服务，例如 `[proactive]`；必须同时声明 `host_entry`，见第 10.2 节 |
+| `host_entry` | 否 | `文件:工厂`，如 `host.py:create_host`；启用后由核心自动管理宿主生命周期，见第 10.1 节 |
 | `description` | 否 | WebUI 插件卡片说明 |
 | `error_policy` | 否 | `skip` / `abort` / `fallback`，默认 `skip` |
 | `timeout` | 否 | 单 Hook 超时秒数，默认 5，必须 `>0` 且 `<=120` |
@@ -404,7 +407,92 @@ def register(ctx):
 - `Receipt.status` 只能是 `delivered/failed/unknown`；`unknown` 不会被当作成功重发；
 - 发送是外部副作用；不要在事务内调用，且要配合取消。
 
-输入侧（如 QQ）通常由外部通道适配器在调用 `Kernel.handle` 前完成；插件可挂 `ingress` 做观察/过滤，或后续实现独立适配器。当前插件能力只覆盖发送通道，不提供输入适配器注册。
+输入侧（如 QQ）由通道适配器在调用 `Kernel.handle` 前完成。需要长连接、监听服务或后台宿主的插件可以使用下面的 `host_entry` 生命周期接口，随正常核心入口自动启动。
+
+### 10.1 通用宿主生命周期（host_entry）
+
+适用于 QQ/其他 IM 输入适配器、WebSocket 长连接、监听服务及需要后台任务的插件。安装插件目录并启用后，沿用 `python -m core.http` 启动即可，不需要手动运行宿主脚本或为每个插件增加核心分支。首次升级到支持该接口的核心时，需要重启旧进程。
+
+manifest 增加可选字段：
+
+```yaml
+host_entry: host.py:create_host
+```
+
+`host.py` 是可信的应用组合入口，与普通 SDK Hook 入口分开加载。工厂为同步 `create_host(application)`，返回实现 `core.sdk.PluginHost` 协议的对象：
+
+```python
+import asyncio
+
+class Host:
+    def __init__(self, application):
+        self.application = application
+        self.task = None
+
+    async def start(self):
+        self.task = asyncio.create_task(self.listen())
+
+    async def listen(self):
+        # 在这里建立连接并接收事件；适配为 RawInput 后调用
+        # await self.application.kernel.handle(raw, invocation=TrustedInvocation('user', 'deny'))
+        # 为你的通道安装 sender，回复经过核心发送与提交。
+        await asyncio.Event().wait()
+
+    async def stop(self):
+        if self.task is not None:
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+            self.task = None
+
+def create_host(application):
+    return Host(application)
+```
+
+- 普通 `entry` 仍须遵守仅导入 SDK/contracts 的边界；`host_entry` 是明确的例外，可使用传入的完整应用对象进行通道、模型和人格集成。它拥有同进程可信代码权限，不能作为不可信插件沙箱。
+- 核心不包含插件 ID 或连接协议的专用逻辑。宿主文件必须位于插件目录内，入口格式及路径在启用/保存配置时校验。
+- `Application.start()`（包括 `python -m core.http` 和 CLI）按插件依赖顺序启动已启用宿主；`start()` 只负责创建后台任务并及时返回，不要直接等待长连接循环。启动超时 15 秒。
+- 每次 registry generation 更新（保存设置、启停、重载）先按反向顺序停止旧宿主，再按依赖顺序创建新实例。当前实现重建全部已启用宿主，即使只修改了其他插件；宿主需支持安全取消在途任务。
+- 核心退出时先停止宿主，再停止其他服务。`stop()` 必须清理连接、后台任务及安装到应用对象的包装器或 sender，允许部分启动失败后的清理，超时 10 秒。旧实例不保证跨重载复用。
+- 一个宿主启动失败不会阻止其他宿主和 WebUI 运行。日志记录插件 ID 与错误类型；`GET /api/v1/plugins` 的 `host` 字段显示 `running/stopped/failed`。启动失败修复后可点击“重载全部插件”重试。
+- 网络断线重连、队列上限、消息去重和任务异常监控由宿主实现。`running` 表示生命周期启动成功，不表示远端连接一定已建立。输入应携带真实会话/用户 ID；不能绕过安全检查或自动授予远端用户管理员权限。
+- 参考 `plugins/napcatqq/host.py` 的 `RuntimeAdapter` 和 manifest。后续插件只需添加自己的 `host_entry`，不需要改核心或另外启动进程。
+
+#### 宿主接入应用的常用位置
+
+| 接口 | 用途与约束 |
+|---|---|
+| `application.config.values['plugins'][plugin_id]` | 读取当前启停状态与用户配置；不要直接写核心配置文件 |
+| `application.kernel.handle(raw, invocation=TrustedInvocation('user', 'deny'))` | 将真实外部事件适配为 `RawInput` 后交给完整处理流程；`RawInput`、`TrustedInvocation` 从 `core.contracts` 导入 |
+| `application.defaults.senders[channel]` | 注册 `async (part, turn_ctx, index) -> Receipt` 输出函数；停止时恢复旧值或移除自己注册的项 |
+| `application.personas` | 读取人格列表与解析已选人格；不要修改全局默认来影响其他通道 |
+| `application.kernel.stages` | 可信宿主确需包装阶段时使用；必须保留核心约束，停止时撤销自己的包装 |
+
+不要在 `plugin.py:register` 或宿主模块的顶层执行网络连接、创建监听端口或启动任务：配置校验和重载会加载代码，应把这些副作用放在宿主 `start()` 中，把清理放在 `stop()` 中。宿主接入使用的是完整应用对象，属于可信组合接口；普通插件应继续优先通过 SDK Hook 与 capability 扩展。
+
+### 10.2 外部通道会话与标题元数据（通用接口）
+
+外部通道不需要自行写数据库或注册 WebUI 路由。向核心提交真实 `RawInput` 时，通过 `raw_meta['conversation_title']` 提供可选的显示标题：
+
+```python
+from core.contracts import RawInput, TrustedInvocation
+
+raw = RawInput(
+    channel='my_im', message_id=platform_message_id,
+    conversation_type='group', conversation_id=platform_group_id,
+    user_id=platform_user_id, text=text,
+    raw_meta={'conversation_title': f'MyIM · 群聊 {group_name}（{platform_group_id}）'},
+)
+await application.kernel.handle(raw, invocation=TrustedInvocation('user', 'deny'))
+```
+
+- 会话键由 `tenant_id + channel + conversation_type + conversation_id + thread_id` 确定。群聊应始终用群号作为 `conversation_id`，私聊用稳定的对端用户 ID；`message_id` 每条消息变化，不能当作会话 ID。仅当平台确实存在独立话题时设置 `thread_id`。
+- `conversation_title` 只影响显示，不改变会话键、人格归属或记忆范围。核心在提交阶段自动创建会话，规范化标题空白并最多保留 100 字；无标题时回退为“通道 · 群聊/私聊 ID”。
+- 兼容旧会话的“新会话”标题，列表和记忆来源会显示可辨识的通道与平台 ID；收到带标题的新事件后可升级自动名称。用户手动改过的标题会保留。
+- `GET /api/v1/conversations` 列出当前本地租户的全部通道会话，包含 `channel`、`conversation_type`、`can_send`；`GET /api/v1/messages?conversation_key=...` 可查看外部通道历史。会话列表、记忆所属会话和来源会话共用同一标题。
+- 外部通道在聊天室中仅供查看。当前 `can_send` 仅对 `web` 通道为 true，核心拒绝把浏览器输入伪装成外部用户事件；应在原通道发言。这样后续 IM 插件可直接显示历史，而无需修改核心。
+- 回合 ID、消息 ID 和记忆 evidence 是单次交互的来源记录，不代表创建了新的会话。不同群或私聊对象分别隔离，同一会话的多次回合共用一个稳定会话键。
+
+人格预算 `budget.persona` 现在可在 WebUI“核心配置”的常用参数中调整。它是固定的提示阈值，不会自动增大或截断人格；`budget.total` 与输出预留仍决定整个回合的可用预算。增加人格预算不会自动增加总预算。
 
 ## 11. 插件示例
 
@@ -432,6 +520,16 @@ def register(ctx):
 - manifest：`attach: []`、`permissions: [register:capability]`；
 - `ctx.provide('memory:example', IndependentMemory)`；
 - 数据保存在插件目录自己的 SQLite 中，不直接写核心数据库。
+
+### 11.4 NapCatQQ（通用宿主与输入适配器）
+
+见 [plugins/napcatqq/README.md](plugins/napcatqq/README.md)：
+
+- `entry: plugin.py:register` 注册唤醒 Hook，`host_entry: host.py:create_adapter` 注册通用生命周期宿主。
+- 正常启动核心后自动管理 WebSocket 连接、消息接入和回复发送；无需单独启动 `host.py`。
+- 支持触发词、@、戳一戳唤醒；群号、QQ 号和额外唤醒词每行一项；QQ 人格通过下拉框选择，默认跟随核心默认人格。
+- 所选多模态模型解析图片，默认从最近唤醒位置起取 1 张；回复支持引用、@及戳一戳，并预留音频、图片和表情图片发送接口。
+- Token 可直接填写或从环境变量读取；控制台打印收发消息、连接关闭与鉴权错误。使用前请核对 NapCat 的正向 WebSocket 地址和 Token。
 
 ## 12. 本地开发与测试
 
@@ -503,3 +601,43 @@ node --check core/web/app.js
 - [ ] 在 WebUI 启用、保存、重载、禁用均正常
 - [ ] 运行流程页能看到挂载点，运行追踪能看到插件事件
 - [ ] `pytest`、`lint-imports`、`node --check` 通过
+
+
+### 配置编辑器入口 editor_entry
+
+manifest 可声明 `editor_entry: host.py:create_editor`。这是与 host_entry 同等级的可信入口，工厂 `create_editor(application)` 返回 `async (operation, data) -> JSON value`，由本机 `/api/v1/plugins/{pid}/editor` 调用。插件停用时也可用于读取资源、生成配置；不得在工厂启动宿主或修改启停状态。路径必须位于插件目录，注册时验证。可信编辑器可抛出带固定 `public_message` 的 ValueError，接口返回 400 和该提示；不要将密钥或未经清理的提供商响应放入提示。
+
+
+## 10.2 替换内置后台服务（replaces_services）
+
+仅需后台任务时使用 `host_entry`；需要独占替换核心后台服务时，额外声明：
+
+```yaml
+id: my_scheduler
+entry: plugin.py:register
+host_entry: host.py:create_host
+replaces_services: [proactive]
+attach: []
+```
+
+普通入口仍可只写 `def register(ctx): pass`。宿主按第 10.1 节实现 `start()` / `stop()`，拥有自己的调度任务。当前可替换服务名只有 `proactive`（内置主动回复调度器）；其他核心服务尚未开放替换。此声明不替换普通消息响应、LLM、发送或 S10。
+
+- 加载器验证字段为不重复的服务名数组，拒绝未知服务名；必须同时声明 `host_entry`。
+- 启用的声明写入 `application.plugins.service_owners`，形式为 `{'proactive': 'my_scheduler'}`；核心按服务名让出调度，不依赖具体插件 ID。
+- 同一服务只能有一个启用的所有者，冲突拒绝整个候选配置，现有 registry 保持不变。禁用插件不占用服务。
+- 注册表切换后核心立即停止发起该服务工作；宿主按现有生命周期启动。停用或卸载并重载后所有权释放，核心在下一次轮询恢复。
+- 宿主启动失败时仍保留所有权，不自动恢复核心，以免两套策略意外同时运行。检查宿主状态/日志，修复或停用插件即可恢复。
+- 自定义宿主应记录创建时的 `application.plugins.generation`，每次检查以及模型判断后、发送前验证 generation 未改变，并确认仍为服务所有者；旧宿主不得在重载期间继续发起新发送。已经进入核心发送链的在途回合遵循原有回合生命周期。
+- 所有权仅代表调度接管，不授予额外发送权限。主动回合通过可信宿主调用 `kernel.handle(raw, invocation=TrustedInvocation('proactive', 'deny', expected_activity))`，保留核心校验、发送和 S10 事务。`expected_activity` 应取自核心主动状态的 `last_input`，避免判断期间用户活动变化后仍发言。总开关、会话许可、静默时段、每日上限等调度规则须由替代宿主落实。
+
+参考 `plugins/proactive_reply`。后续替代主动调度插件只需增加插件目录，无需修改核心服务判断。
+
+### 配置界面的通用模型选择器
+
+字符串字段可声明 `x-options-source: models`，插件页自动读取核心 LLM 提供商，显示 ID 与模型名称：
+
+```json
+{"type":"string","title":"判断模型 ID","default":"","x-options-source":"models"}
+```
+
+保存值是 provider 的 `id`，不是远端模型名称，不包含 API Key。空值、模型用途和失效 ID 的处理语义由插件定义；界面会保留已失效的选项以便用户修正。当前空选项文案为“跟随核心 planner 配置”，适用于判断模型；其他用途请在字段说明中明确空值语义。数组字段配合 `x-line-separated: true` 则按每行一项读取并保存为数组。

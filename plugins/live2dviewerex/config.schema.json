@@ -1,0 +1,342 @@
+{
+  "type": "object",
+  "properties": {
+    "ex_url": {
+      "type": "string",
+      "title": "EX WebSocket 地址",
+      "default": "ws://127.0.0.1:10086/api",
+      "pattern": "^wss?://",
+      "description": "直连 EX 默认用 10086；经过 connect.cmd 中继用 ws://127.0.0.1:10087/api。启动中继不会自动修改此地址。"
+    },
+    "model_path": {
+      "type": "string",
+      "title": "模型 JSON 路径（相对 Bandoribot 工作目录或绝对路径）",
+      "default": ""
+    },
+    "model_id": {
+      "type": "integer",
+      "title": "ExAPI 模型编号（EX 第 3 槽请填 2）",
+      "default": 0,
+      "minimum": 0,
+      "maximum": 7,
+      "description": "从 0 开始：EX #1→0、#2→1、#3→2、#4→3。测试使用保存应用后的编号。"
+    },
+    "send_audio": {
+      "type": "boolean",
+      "title": "发送对应 GSV 语音",
+      "default": false
+    },
+    "audio_timeout": {
+      "type": "integer",
+      "title": "等待语音秒数",
+      "default": 600,
+      "minimum": 1,
+      "maximum": 1800
+    },
+    "selection_mode": {
+      "type": "string",
+      "title": "动作表情选择方式",
+      "default": "mapping",
+      "enum": [
+        "mapping",
+        "llm"
+      ]
+    },
+    "mappings": {
+      "type": "object",
+      "title": "心情或行为 → 动作表情映射",
+      "default": {
+        "default": {}
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "motion": {
+                "type": "string"
+              },
+              "expression": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "motion": {
+                  "type": "string"
+                },
+                "expression": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 100
+          }
+        ]
+      },
+      "description": "兼容旧配置；使用配置方案后以所选方案为准。 每个心情可填一个对象或候选对象数组；数组触发时随机抽取一组动作与表情。"
+    },
+    "channels": {
+      "type": [
+        "string",
+        "array"
+      ],
+      "title": "触发镜像的输入频道（逗号分隔，* 为全部）",
+      "default": "web,cli",
+      "x-options-source": "channels",
+      "description": "仅镜像这些输入频道已成功发送的回复；不是 EX 的声音频道。",
+      "items": {
+        "type": "string"
+      }
+    },
+    "duration_ms": {
+      "type": "integer",
+      "title": "气泡显示毫秒",
+      "default": 8000,
+      "minimum": 1000,
+      "maximum": 120000
+    },
+    "volume": {
+      "type": "number",
+      "title": "音量",
+      "default": 1,
+      "minimum": 0,
+      "maximum": 1
+    },
+    "clear_expression": {
+      "type": "boolean",
+      "title": "未指定表情时清除旧表情",
+      "default": true
+    },
+    "max_pending": {
+      "type": "integer",
+      "title": "最大等待回合数",
+      "default": 8,
+      "minimum": 1,
+      "maximum": 64
+    },
+    "mapping_profiles": {
+      "type": "object",
+      "title": "动作表情配置方案",
+      "x-profile-selector": "active_mapping_profile",
+      "x-legacy-fields": [
+        "mappings",
+        "model_path"
+      ],
+      "default": {
+        "四宫宁月常服": {
+          "model_path": "../l2d model/四宫宁月/001_costume.model3.json",
+          "mappings": {
+            "default": {
+              "motion": "ui_motion_body:motion_005",
+              "expression": "exp_idle01"
+            },
+            "happy": {
+              "motion": "ui_motion_body:motion_012",
+              "expression": "exp_smile01"
+            },
+            "excited": {
+              "motion": "ui_motion_body:motion_006",
+              "expression": "exp_kirakira01"
+            },
+            "soft": {
+              "motion": "ui_motion_body:motion_013",
+              "expression": "exp_smile02"
+            },
+            "concerned": {
+              "motion": "ui_motion_body:motion_015",
+              "expression": "exp_question01"
+            },
+            "sad": {
+              "motion": "ui_motion_body:motion_010",
+              "expression": "exp_sad01"
+            },
+            "hurt": {
+              "motion": "ui_motion_body:motion_003",
+              "expression": "exp_cry01"
+            },
+            "annoyed": {
+              "motion": "ui_motion_body:motion_000",
+              "expression": "exp_angry01"
+            },
+            "angry": {
+              "motion": "ui_motion_body:motion_000",
+              "expression": "exp_angry02"
+            },
+            "shy": {
+              "motion": "ui_motion_body:motion_011",
+              "expression": "exp_shy01"
+            },
+            "thoughtful": {
+              "motion": "ui_motion_body:motion_015",
+              "expression": "exp_thinking01"
+            },
+            "surprised": {
+              "motion": "ui_motion_body:motion_014",
+              "expression": "exp_surprised01"
+            },
+            "tired": {
+              "motion": "ui_motion_body:motion_005",
+              "expression": "exp_idle02"
+            },
+            "calm": {
+              "motion": "ui_motion_body:motion_005",
+              "expression": "exp_idle01"
+            }
+          }
+        }
+      },
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "model_path": {
+            "type": "string",
+            "title": "模型 JSON 路径（相对 Bandoribot 工作目录或绝对路径）",
+            "default": ""
+          },
+          "mappings": {
+            "type": "object",
+            "title": "心情或行为 → 动作表情映射",
+            "default": {
+              "default": {
+                "motion": "ui_motion_body:motion_005",
+                "expression": "exp_idle01"
+              },
+              "happy": {
+                "motion": "ui_motion_body:motion_012",
+                "expression": "exp_smile01"
+              },
+              "excited": {
+                "motion": "ui_motion_body:motion_006",
+                "expression": "exp_kirakira01"
+              },
+              "soft": {
+                "motion": "ui_motion_body:motion_013",
+                "expression": "exp_smile02"
+              },
+              "concerned": {
+                "motion": "ui_motion_body:motion_015",
+                "expression": "exp_question01"
+              },
+              "sad": {
+                "motion": "ui_motion_body:motion_010",
+                "expression": "exp_sad01"
+              },
+              "hurt": {
+                "motion": "ui_motion_body:motion_003",
+                "expression": "exp_cry01"
+              },
+              "annoyed": {
+                "motion": "ui_motion_body:motion_000",
+                "expression": "exp_angry01"
+              },
+              "angry": {
+                "motion": "ui_motion_body:motion_000",
+                "expression": "exp_angry02"
+              },
+              "shy": {
+                "motion": "ui_motion_body:motion_011",
+                "expression": "exp_shy01"
+              },
+              "thoughtful": {
+                "motion": "ui_motion_body:motion_015",
+                "expression": "exp_thinking01"
+              },
+              "surprised": {
+                "motion": "ui_motion_body:motion_014",
+                "expression": "exp_surprised01"
+              },
+              "tired": {
+                "motion": "ui_motion_body:motion_005",
+                "expression": "exp_idle02"
+              },
+              "calm": {
+                "motion": "ui_motion_body:motion_005",
+                "expression": "exp_idle01"
+              }
+            },
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "motion": {
+                      "type": "string"
+                    },
+                    "expression": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "motion": {
+                        "type": "string"
+                      },
+                      "expression": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "minItems": 1,
+                  "maxItems": 100
+                }
+              ]
+            },
+            "description": "可读取的心情名称：happy, excited, soft, concerned, sad, hurt, annoyed, angry, shy, thoughtful, surprised, tired, calm。default 为回退。当前核心会清空 actions，无内置行为名称；自定义行为键仅供扩展核心使用。 每个心情可填一个对象或候选对象数组；数组触发时随机抽取一组动作与表情。"
+          },
+          "lpk_path": {
+            "type": "string",
+            "title": "LPK 文件路径",
+            "default": ""
+          },
+          "workshop_config": {
+            "type": "string",
+            "title": "对应的创意工坊 config.json 路径",
+            "default": ""
+          },
+          "resource_meanings": {
+            "type": "string",
+            "title": "给 LLM 的动作与表情含义（一行一个，名称后填写含义）",
+            "default": "",
+            "maxLength": 1000000,
+            "description": "读取模型后自动补齐全部名称和冒号；填写含义后保存。用于运行时 LLM 判断和自然语言生成映射，不改变 ExAPI 名称。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "x-model-editor": true
+    },
+    "active_mapping_profile": {
+      "type": "string",
+      "title": "启用的动作表情方案",
+      "default": "四宫宁月常服"
+    },
+    "ex_auto_port": {
+      "type": "boolean",
+      "title": "自动读取 EX 当前端口",
+      "default": true,
+      "description": "默认直连地址为 10086 时，优先读取 EX 安装目录 bin/app_port。自定义端口或中继地址仍按填写值连接。"
+    },
+    "ex_install_path": {
+      "type": "string",
+      "title": "EX 安装目录（自动发现失败时填写）",
+      "default": "",
+      "description": "填写含 bin/app_port 的 Live2DViewerEX 安装目录，也可填 bin 目录；留空通过 Steam 注册表和库目录查找。"
+    }
+  },
+  "additionalProperties": false
+}

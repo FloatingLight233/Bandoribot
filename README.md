@@ -1,6 +1,6 @@
 # Bandoribot
 
-基于 `chatbot_core_design_20261205` 的 M1 + M2 聊天核心、四层记忆 v3 与中文 WebUI。Python 3.12+，默认本地 SQLite；前端无需 Node 构建。QQ、Live2D、语音及不可信插件沙箱尚未实现；**目前不包含连接至 Live2DViewerEX 和 NapCatQQ 的插件**。
+基于 `chatbot_core_design_20261205` 的 M1 + M2 聊天核心、四层记忆 v3 与中文 WebUI。Python 3.12+，默认本地 SQLite；前端无需 Node 构建。当前集成 GPT-SoVITS 语音、Live2DViewerEX/LuvPet 角色联动、NapCatQQ WebSocket 与主动回复扩展；插件通过通用宿主接口加载，可替换主动调度等核心服务。不可信插件沙箱尚未实现。
 
 ## 启动
 

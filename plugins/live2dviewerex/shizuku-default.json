@@ -1,0 +1,61 @@
+{
+  "model_path": "../l2d model/四宫宁月/001_costume.model3.json",
+  "mappings": {
+    "default": {
+      "motion": "ui_motion_body:motion_005",
+      "expression": "exp_idle01"
+    },
+    "happy": {
+      "motion": "ui_motion_body:motion_012",
+      "expression": "exp_smile01"
+    },
+    "excited": {
+      "motion": "ui_motion_body:motion_006",
+      "expression": "exp_kirakira01"
+    },
+    "soft": {
+      "motion": "ui_motion_body:motion_013",
+      "expression": "exp_smile02"
+    },
+    "concerned": {
+      "motion": "ui_motion_body:motion_015",
+      "expression": "exp_question01"
+    },
+    "sad": {
+      "motion": "ui_motion_body:motion_010",
+      "expression": "exp_sad01"
+    },
+    "hurt": {
+      "motion": "ui_motion_body:motion_003",
+      "expression": "exp_cry01"
+    },
+    "annoyed": {
+      "motion": "ui_motion_body:motion_000",
+      "expression": "exp_angry01"
+    },
+    "angry": {
+      "motion": "ui_motion_body:motion_000",
+      "expression": "exp_angry02"
+    },
+    "shy": {
+      "motion": "ui_motion_body:motion_011",
+      "expression": "exp_shy01"
+    },
+    "thoughtful": {
+      "motion": "ui_motion_body:motion_015",
+      "expression": "exp_thinking01"
+    },
+    "surprised": {
+      "motion": "ui_motion_body:motion_014",
+      "expression": "exp_surprised01"
+    },
+    "tired": {
+      "motion": "ui_motion_body:motion_005",
+      "expression": "exp_idle02"
+    },
+    "calm": {
+      "motion": "ui_motion_body:motion_005",
+      "expression": "exp_idle01"
+    }
+  }
+}

@@ -1,6 +1,6 @@
 id: example.llm
 name: 替换模型示例
-version: 1.0.0
+version: V1.0
 api_version: 1
 runtime: in_process
 entry: plugin.py:register

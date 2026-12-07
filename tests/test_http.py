@@ -158,6 +158,20 @@ async def test_persona_default_details_and_edit(client,app):
     assert invalid.status==400
 
 
+async def test_create_persona_import_http_and_length_warning(client,app):
+    content='测试人格'*4000
+    response=await client.post('/api/v1/personas',json={'id':'import_demo','name':'导入测试人格','trigger_names':['导入测试'],
+        'files':{'设定.md':content,'user.md':'u'*3000}})
+    assert response.status==201
+    detail=await response.json()
+    assert detail['over_recommended'] and detail['max_user_chars'] is None
+    assert app.personas.resolve('import_demo').text==content
+    assert len(app.personas.resolve('import_demo').user)==3000
+    assert (await client.post('/api/v1/personas',json={'id':'import_demo','name':'重复','files':{'a.md':'duplicate'}})).status==400
+    assert (await client.post('/api/v1/personas',json={'name':'恶意路径','files':{'../../escape.md':'x'}})).status==400
+    assert app.personas.resolve('import_demo').text==content
+
+
 async def test_plugin_schema_flow_usage_and_trace_overview(client,app):
     plugins=await (await client.get('/api/v1/plugins')).json()
     prompt=next(p for p in plugins if p['id']=='example.prompt')

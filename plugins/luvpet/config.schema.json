@@ -1,0 +1,228 @@
+{
+  "type": "object",
+  "properties": {
+    "ex_url": {
+      "type": "string",
+      "title": "LuvPet ExAPI 地址",
+      "default": "ws://127.0.0.1:10086/api",
+      "pattern": "^wss?://",
+      "description": "在 LuvPet 设置中启用 ExAPI，填写显示的地址。"
+    },
+    "model_id": {
+      "type": "integer",
+      "title": "LuvPet 模型槽位（0 主角色，1–7 独立子槽）",
+      "default": 0,
+      "minimum": 0,
+      "maximum": 7,
+      "description": "加载与测试均使用此槽位。"
+    },
+    "send_audio": {
+      "type": "boolean",
+      "title": "发送对应 GSV 语音",
+      "default": false
+    },
+    "audio_timeout": {
+      "type": "integer",
+      "title": "等待语音秒数",
+      "default": 600,
+      "minimum": 1,
+      "maximum": 1800
+    },
+    "selection_mode": {
+      "type": "string",
+      "title": "动作表情选择方式",
+      "default": "mapping",
+      "enum": [
+        "mapping",
+        "llm"
+      ]
+    },
+    "channels": {
+      "type": [
+        "string",
+        "array"
+      ],
+      "title": "触发镜像的输入频道（逗号分隔，* 为全部）",
+      "default": "web,cli",
+      "x-options-source": "channels",
+      "description": "仅镜像这些输入频道已成功发送的回复；不是 EX 的声音频道。",
+      "items": {
+        "type": "string"
+      }
+    },
+    "duration_ms": {
+      "type": "integer",
+      "title": "气泡显示毫秒",
+      "default": 8000,
+      "minimum": 1000,
+      "maximum": 120000
+    },
+    "volume": {
+      "type": "number",
+      "title": "音量",
+      "default": 1,
+      "minimum": 0,
+      "maximum": 1
+    },
+    "clear_expression": {
+      "type": "boolean",
+      "title": "未指定表情时清除旧表情",
+      "default": true
+    },
+    "max_pending": {
+      "type": "integer",
+      "title": "最大等待回合数",
+      "default": 8,
+      "minimum": 1,
+      "maximum": 64
+    },
+    "active_profile": {
+      "type": "string",
+      "default": ""
+    },
+    "active_costume": {
+      "type": "string",
+      "default": ""
+    },
+    "profiles": {
+      "type": "object",
+      "default": {},
+      "x-luvpet-editor": true,
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "source_path": {
+            "type": "string",
+            "default": ""
+          },
+          "workshop_config": {
+            "type": "string",
+            "default": ""
+          },
+          "costumes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "model_path": {
+                  "type": "string",
+                  "title": "模型 JSON 路径（相对 Bandoribot 工作目录或绝对路径）",
+                  "default": ""
+                },
+                "mappings": {
+                  "type": "object",
+                  "title": "心情或行为 → 动作表情映射",
+                  "default": {
+                    "default": {
+                      "motion": "ui_motion_body:motion_005",
+                      "expression": "exp_idle01"
+                    },
+                    "happy": {
+                      "motion": "ui_motion_body:motion_012",
+                      "expression": "exp_smile01"
+                    },
+                    "excited": {
+                      "motion": "ui_motion_body:motion_006",
+                      "expression": "exp_kirakira01"
+                    },
+                    "soft": {
+                      "motion": "ui_motion_body:motion_013",
+                      "expression": "exp_smile02"
+                    },
+                    "concerned": {
+                      "motion": "ui_motion_body:motion_015",
+                      "expression": "exp_question01"
+                    },
+                    "sad": {
+                      "motion": "ui_motion_body:motion_010",
+                      "expression": "exp_sad01"
+                    },
+                    "hurt": {
+                      "motion": "ui_motion_body:motion_003",
+                      "expression": "exp_cry01"
+                    },
+                    "annoyed": {
+                      "motion": "ui_motion_body:motion_000",
+                      "expression": "exp_angry01"
+                    },
+                    "angry": {
+                      "motion": "ui_motion_body:motion_000",
+                      "expression": "exp_angry02"
+                    },
+                    "shy": {
+                      "motion": "ui_motion_body:motion_011",
+                      "expression": "exp_shy01"
+                    },
+                    "thoughtful": {
+                      "motion": "ui_motion_body:motion_015",
+                      "expression": "exp_thinking01"
+                    },
+                    "surprised": {
+                      "motion": "ui_motion_body:motion_014",
+                      "expression": "exp_surprised01"
+                    },
+                    "tired": {
+                      "motion": "ui_motion_body:motion_005",
+                      "expression": "exp_idle02"
+                    },
+                    "calm": {
+                      "motion": "ui_motion_body:motion_005",
+                      "expression": "exp_idle01"
+                    }
+                  },
+                  "additionalProperties": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "motion": {
+                            "type": "string"
+                          },
+                          "expression": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "motion": {
+                              "type": "string"
+                            },
+                            "expression": {
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "minItems": 1,
+                        "maxItems": 100
+                      }
+                    ]
+                  },
+                  "description": "可读取的心情名称：happy, excited, soft, concerned, sad, hurt, annoyed, angry, shy, thoughtful, surprised, tired, calm。default 为回退。当前核心会清空 actions，无内置行为名称；自定义行为键仅供扩展核心使用。 每个心情可填一个对象或候选对象数组；数组触发时随机抽取一组动作与表情。"
+                },
+                "resource_meanings": {
+                  "type": "string",
+                  "title": "给 LLM 的动作与表情含义（一行一个，名称后填写含义）",
+                  "default": "",
+                  "maxLength": 1000000,
+                  "description": "读取模型后自动补齐全部名称和冒号；填写含义后保存。用于运行时 LLM 判断和自然语言生成映射，不改变 ExAPI 名称。"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

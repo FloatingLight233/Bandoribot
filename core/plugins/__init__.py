@@ -12,6 +12,7 @@ from core.sdk import PluginContext
 STAGES = ('ingress', 'normalize', 'session', 'trigger', 'context', 'prompt.compile',
           'llm.invoke', 'validate', 'delivery', 'send', 'commit')
 SUBSTEPS = ('commit.memory', 'commit.relation', 'commit.audit')
+REPLACEABLE_SERVICES = frozenset({'proactive'})
 
 
 class PluginManager:
@@ -21,6 +22,9 @@ class PluginManager:
         self.capabilities = {}
         self.items = []
         self.generation = 0
+        self.host_specs = ()
+        self.editor_specs = {}
+        self.service_owners = {}
 
     def reload(self, settings):
         candidates, manifests = [], {}
@@ -50,7 +54,20 @@ class PluginManager:
                 visit(pid)
         capabilities, hooks = {}, []
         items = []
+        editors = {}
+        service_owners = {}
         for pid, (path, meta) in manifests.items():
+            replacements = meta.get('replaces_services', [])
+            if (not isinstance(replacements, list) or any(not isinstance(name, str) or name not in REPLACEABLE_SERVICES for name in replacements)
+                    or len(replacements) != len(set(replacements))):
+                raise ValueError('Invalid replaces_services declaration')
+            if replacements and not meta.get('host_entry'):
+                raise ValueError('Service replacement requires host_entry')
+            if pid in ordered:
+                for name in replacements:
+                    if name in service_owners:
+                        raise ValueError('Conflicting service replacements: ' + name)
+                    service_owners[name] = pid
             attach = []
             if meta.get('api_version') != 1 or meta.get('runtime', 'in_process') != 'in_process':
                 raise ValueError('Unsupported plugin API/runtime')
@@ -84,16 +101,36 @@ class PluginManager:
                 for key, definition in schema.get('properties', {}).items():
                     if 'default' in definition:
                         config.setdefault(key, definition['default'])
+            if 'editor_entry' in meta:
+                entry = meta['editor_entry']
+                if not isinstance(entry, str) or entry.count(':') != 1:
+                    raise ValueError('Invalid plugin editor_entry')
+                filename, factory = entry.split(':')
+                editor_path = (path.parent / filename).resolve()
+                if not editor_path.is_relative_to(path.parent.resolve()) or not editor_path.is_file() or not factory.isidentifier():
+                    raise ValueError('Invalid plugin editor path or factory')
+                editors[pid] = (editor_path, factory)
             meta['_attach'] = attach
             meta['_schema'] = schema
             items.append({'id': pid, 'name': meta.get('name', pid), 'version': meta['version'],
                           'state': 'disabled', 'error': '', 'description': meta.get('description', ''),
+                          'replaces_services': list(replacements),
                           'runtime': meta.get('runtime', 'in_process'), 'error_policy': meta.get('error_policy', 'skip'),
                           'permissions': list(meta.get('permissions', [])), 'attach': attach,
                           'config_schema': schema, 'config': config})
         states = {i['id']: i for i in items}
+        hosts = []
         for pid in ordered:
             path, meta = manifests[pid]
+            if 'host_entry' in meta:
+                value = meta['host_entry']
+                if not isinstance(value, str) or value.count(':') != 1:
+                    raise ValueError('Invalid plugin host_entry')
+                filename, factory = value.split(':')
+                host_path = (path.parent / filename).resolve()
+                if not host_path.is_relative_to(path.parent.resolve()) or not host_path.is_file() or not factory.isidentifier():
+                    raise ValueError('Invalid plugin host entry path or factory')
+                hosts.append((pid, host_path, factory))
             config = dict(states[pid]['config'])
             schema = meta.get('_schema')
             if schema:
@@ -132,6 +169,9 @@ class PluginManager:
             raise ValueError('Conflicting stage replacements')
         self.hooks = tuple(sorted(hooks, key=lambda h: (0 if h.phase == 'pre' else 1, h.priority, h.plugin_id)))
         self.capabilities, self.items = capabilities, items
+        self.host_specs = tuple(hosts)
+        self.editor_specs = editors
+        self.service_owners = service_owners
         self.generation += 1
 
     def snapshot(self):

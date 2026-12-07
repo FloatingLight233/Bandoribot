@@ -1,10 +1,17 @@
 from pathlib import Path
 import os
+import re
+import shutil
+import tempfile
+import uuid
 import yaml
 from core.contracts import PersonaText
 
-MAX_PERSONA_CHARS = 12000
+# A/soul are immutable prompt content, not a startup-size gate. The active turn's
+# configured prompt budget is enforced by S5; unused large personas must still load.
+MAX_PERSONA_CHARS = None
 MAX_USER_CHARS = 2000
+RECOMMENDED_PERSONA_CHARS = 12000
 MAX_TRIGGER_NAMES = 20
 MAX_TRIGGER_NAME_CHARS = 64
 
@@ -45,8 +52,6 @@ class PersonaRegistry:
                 raise ValueError('人格缺少 A_*.md')
             text = ''.join(read(p.name) for p in files) + read('soul.md')
             user = read('user.md') if (folder / 'user.md').exists() else ''
-            if len(text) > MAX_PERSONA_CHARS:
-                raise ValueError('人格 A+soul 超过 12000 字符，不能裁剪')
             raw_trigger = meta.get('trigger_names')
             if raw_trigger is None:
                 raw_trigger = [meta['name'], *raw_aliases]
@@ -55,7 +60,7 @@ class PersonaRegistry:
             trigger = tuple(dict.fromkeys(item.strip() for item in raw_trigger if item.strip()))
             if not trigger:
                 trigger = tuple(dict.fromkeys([meta['name'], *raw_aliases]))
-            persona = PersonaText(meta['id'], meta['name'], str(meta['version']), text, user[:MAX_USER_CHARS],
+            persona = PersonaText(meta['id'], meta['name'], str(meta['version']), text, user,
                                   tuple(raw_aliases), trigger)
             if persona.id in personas:
                 raise ValueError('人格 id 冲突')
@@ -83,8 +88,55 @@ class PersonaRegistry:
 
     def listing(self):
         return [{'id': p.id, 'name': p.name, 'version': p.version,
-                 'aliases': list(p.aliases), 'trigger_names': list(p.trigger_names)}
+                 'aliases': list(p.aliases), 'trigger_names': list(p.trigger_names),
+                 **self.length_info(p)}
                 for p in self.personas.values()]
+
+    @staticmethod
+    def length_info(persona):
+        return {'persona_chars':len(persona.text),'user_chars':len(persona.user),
+                'recommended_persona_chars':RECOMMENDED_PERSONA_CHARS,
+                'recommended_user_chars':MAX_USER_CHARS,
+                'over_recommended':len(persona.text)>RECOMMENDED_PERSONA_CHARS or len(persona.user)>MAX_USER_CHARS}
+
+    def create(self, name, files, trigger_names=None, pid=None):
+        if not isinstance(name,str) or not name.strip() or len(name)>64 or any(ord(c)<32 for c in name):
+            raise ValueError('人格名称应为 1–64 个字符')
+        name=name.strip()
+        pid=pid or 'persona_'+uuid.uuid4().hex[:12]
+        if not isinstance(pid,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',pid):raise ValueError('人格 ID 格式无效')
+        self.reload()
+        if pid in self.aliases or name in self.aliases or (self.root/pid).exists():raise ValueError('人格名称或 ID 已存在')
+        if not isinstance(files,dict) or not files:raise ValueError('请导入 .md 或填写人格内容')
+        imported={}
+        for filename,text in files.items():
+            if not isinstance(filename,str) or not filename.lower().endswith('.md') or any(c in filename for c in '/\\:<>"|?*') or any(ord(c)<32 for c in filename) or filename in ('.','..'):
+                raise ValueError('只允许导入当前目录的 .md 文件')
+            if not isinstance(text,str) or '\x00' in text:raise ValueError('人格文件内容无效')
+            filename=filename[:-3]+'.md'
+            target=filename if filename in ('soul.md','user.md') or filename.startswith('A_') else 'A_'+filename
+            if target.casefold() in {f.casefold() for f in imported}:raise ValueError('导入文件名称冲突')
+            imported[target]=text
+        if not any(v.strip() for v in imported.values()):raise ValueError('人格内容不能为空')
+        if not any(f.startswith('A_') for f in imported):imported['A_persona.md']=''
+        imported.setdefault('soul.md','');imported.setdefault('user.md','')
+        triggers=trigger_names if trigger_names is not None else [name]
+        if not isinstance(triggers,list) or len(triggers)>MAX_TRIGGER_NAMES or any(not isinstance(t,str) or not t.strip() or len(t.strip())>MAX_TRIGGER_NAME_CHARS or any(ord(c)<32 for c in t) for t in triggers):
+            raise ValueError('触发名字格式无效')
+        triggers=list(dict.fromkeys(t.strip() for t in triggers)) or [name]
+        self.root.mkdir(parents=True,exist_ok=True)
+        staging=Path(tempfile.mkdtemp(prefix='.persona-',dir=self.root))
+        try:
+            for filename,text in imported.items():(staging/filename).write_bytes(text.encode('utf-8'))
+            meta={'id':pid,'name':name,'version':'1.0.0','aliases':[],'trigger_names':triggers,'files':sorted(imported)}
+            (staging/'persona.yaml').write_text(yaml.safe_dump(meta,allow_unicode=True,sort_keys=False),'utf-8')
+            staging.rename(self.root/pid)
+        finally:
+            # Only the exact staging directory created above can be removed here.
+            if staging.exists() and staging.resolve().is_relative_to(self.root.resolve()) and staging.name.startswith('.persona-'):
+                shutil.rmtree(staging)
+        self.reload()
+        return self.details(pid)
 
     def details(self, pid):
         if pid not in self.personas:
@@ -96,12 +148,12 @@ class PersonaRegistry:
             path = folder / name
             files.append({'name': name,
                           'text': path.read_bytes().decode('utf-8') if path.exists() else '',
-                          'max_chars': MAX_USER_CHARS if name == 'user.md' else None})
+                          'max_chars': None})
         persona = self.personas[pid]
         return {'id': persona.id, 'name': persona.name, 'version': persona.version,
                 'aliases': list(persona.aliases), 'trigger_names': list(persona.trigger_names),
                 'files': files, 'max_persona_chars': MAX_PERSONA_CHARS,
-                'max_user_chars': MAX_USER_CHARS}
+                'max_user_chars': None,**self.length_info(persona)}
 
     def save(self, pid, files=None, trigger_names=None):
         if pid not in self.personas:
@@ -127,11 +179,7 @@ class PersonaRegistry:
         a_names = [p.name for p in sorted(folder.glob('A_*.md'))]
         a_text = ''.join(files.get(name, read(name)) for name in a_names)
         soul = files.get('soul.md', read('soul.md'))
-        if len(a_text + soul) > MAX_PERSONA_CHARS:
-            raise ValueError('人格 A+soul 超过 12000 字符，不能保存')
         user = files.get('user.md', read('user.md'))
-        if len(user) > MAX_USER_CHARS:
-            raise ValueError('user.md 超过 2000 字符')
 
         clean_trigger = None
         if trigger_names is not None:

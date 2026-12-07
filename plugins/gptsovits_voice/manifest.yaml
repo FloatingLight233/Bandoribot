@@ -1,9 +1,10 @@
 id: gptsovits_voice
 name: GPT-SoVITS 语音生成
-version: 2.0.0
+version: V1.0
 api_version: 1
 runtime: in_process
 entry: plugin.py:register
+host_entry: host.py:create_host
 description: LLM 回复通过校验后调用 GPT-SoVITS 生成 WAV，按相对目录保存并提供 latest.json 供 QQ、L2DViewerEX 等发送插件读取；支持白名单、模型选择、模板音频、语种匹配、翻译，以及用内置 gsv_server.py 自动启动用户指定的 GSV 软件。
 error_policy: skip
 timeout: 10
@@ -14,6 +15,7 @@ permissions:
   - read:context
   - read:config
   - write:output
+  - register:capability
 config_schema: config.schema.json
 attach:
   - stage: ingress

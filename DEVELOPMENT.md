@@ -67,7 +67,7 @@ Kernel 在取得会话锁后捕获配置、人格和插件 generation。配置�
 ```yaml
 id: my.style
 name: 风格插件
-version: 1.0.0
+version: V1.0
 api_version: 1
 runtime: in_process
 entry: plugin.py:register

@@ -40,6 +40,7 @@ class InitiativeScheduler:
 
     async def tick(self,now=None):
         runtime=self.runtime;store=runtime.store;settings=runtime.config.values['proactive'];now=now or time.time()
+        if 'proactive' in runtime.plugins.service_owners:return 0
         if not settings['enabled']:return 0
         sent=0
         for row in store.db.execute('SELECT * FROM proactive').fetchall():
@@ -64,6 +65,7 @@ class InitiativeScheduler:
                 except Exception as exc:
                     store.record_auxiliary(ctx.turn_id,'planner',ctx.trace,type(exc).__name__)
                     event('主动规划失败',level=logging.WARNING,error=type(exc).__name__);continue
+            if 'proactive' in runtime.plugins.service_owners:return sent
             current=store.read_json('proactive','conversation_key',conv.key,{})
             if current.get('last_input')!=state.get('last_input') or conv.key in runtime.kernel.active:continue
             instruction='主动关心当前会话。只在确有合适话题时简短开口，否则只输出 NO_SPEAK。'

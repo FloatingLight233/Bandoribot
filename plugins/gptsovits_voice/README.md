@@ -1,5 +1,33 @@
 # GPT-SoVITS 语音生成插件（Bandoribot）
 
+## 通过 IP 跨机生成语音
+
+机器人机器只需要能访问 GSV 的 HTTP 服务，无需安装 GSV 或保存模型。插件设置的“GSV 服务地址（IP 与端口）”填写例如 `http://192.168.1.100:9880/tts`，其中 IP 为运行 GSV 的机器地址，不能填 `0.0.0.0`。
+
+- 非回环地址自动使用远程模式，不会在机器人机器上启动 GSV；`gsv_path`、`gsv_python`、`gsv_config_path` 不用于远程启动，`auto_start_gsv` 自动失效。
+- 每条语音配置的模型与模板音频必须位于 **GSV 机器**。模型路径推荐相对 GSV 根目录，例如 `GPT_weights/a.ckpt`、`SoVITS_weights/a.pth`；模板音频可填 `/srv/gsv/reference/a.wav`、`D:/GSV/reference/a.wav` 或相对 GSV 工作目录的 `reference/a.wav`。这些路径原样发送，不会拼上机器人本机目录，也不会自动上传文件。
+- 模板文字、语种照常填写。返回音频通过 HTTP 下载到机器人本机 `output_dir/audio`，生成本机索引；QQ 等消费插件继续使用本机记录。
+- 两个模型路径都留空时调用标准 `/tts`，使用服务当前模型。填写模型路径时使用 `/xcbot/tts`，需要在 GSV 机器运行本插件的 `gsv_server.py`，原版 `api_v2.py` 不提供该路由。
+
+GSV 机器启动示例（Windows PowerShell）：先复制本插件 `gsv_server.py` 到服务机器；切换到 GSV 安装根目录，准备一份独立推理配置 `tts_remote.yaml`（从现有有效推理配置复制），然后执行：
+
+```powershell
+.\runtime\python.exe D:/plugins/gptsovits_voice/gsv_server.py -a 0.0.0.0 -p 9880 -c tts_remote.yaml
+```
+
+Linux 则使用 GSV 环境的 Python，保持 GSV 根目录为工作目录。`0.0.0.0` 用于服务端监听；机器人配置填写服务机器的实际 IP。放行两台机器之间的 TCP 9880 访问，只对可信内网或 VPN 开放该服务。插件的 GSV 请求直接连接目标地址，不读取系统 HTTP 代理。
+
+远程不可达时，`wait_audio()` 延续 `service_not_started` / “GSV 服务未启动”的异常约定；TCP 连通不保证模型和模板有效，推理错误查看 GSV 机器控制台。本机 `127.0.0.1` 模式保留原来的自动启动与本地模板路径解析规则。
+
+
+## NapCatQQ 异步音频交接（2.1.0）
+
+启用 NapCatQQ 的“发送 GSV 插件生成的音频”后，QQ 文本先发，GSV 完成后由 NapCatQQ 补发音频。GSV 的 `channels` 必须包含 `napcatqq`，并允许目标群/私聊；仅开启 QQ 发送开关不会绕过生成策略。
+
+插件提供 `expression:gsv_audio` 能力，工厂返回当前注册实例，支持 `await wait_audio(turn_id, timeout=600)`、`discard_audio(turn_id)` 和 `release_audio(record)`。按回合等待已排队任务，服务可连接但跳过/未生成返回 None；服务未监听时抛出带 `code="service_not_started"` 的异常，消息为“GSV 服务未启动”；等待超时不取消合成本身；discard 会清理晚到结果。记录新增标准 JSON 格式的 `core_conversation_key` 与 `tenant_id`，保留旧版 `conversation_key` 格式供既有消费者使用。
+
+NapCatQQ 校验回合、会话、用户与原文后发送 base64 音频，再通过上述能力清理 WAV、sidecar 和仍匹配该文件的 latest/会话索引，不影响较新结果。`index.jsonl` 仍是历史生成审计，并非实时文件队列；已消费文件可能不再存在。其他消费者需要保留 QQ 同一条音频时应另行复制。
+
 在 LLM 回复通过 S7 校验、S8 生成投递计划后，把回复交给 GPT-SoVITS 合成 WAV，并写入固定的“消费目录”。插件本身**不发送**消息；QQ、L2DViewerEX 或其他发送插件只需读取 `latest.json` / `conversations.json` 即可拿到音频。
 
 本版本（2.0.0）的重点变化：
@@ -89,7 +117,7 @@ gptsovits_voice/
 3. API 端口未监听；
 4. 根据 `gsv_path` 找到 GSV 根目录；
 5. 找到 `gsv_python`、内置 `gsv_server.py` 和 GSV 配置；
-6. 以隐藏、分离进程启动，stdout/stderr 写入 `gsv_service.log`；
+6. Windows 打开独立可见控制台显示 stdout/stderr；非 Windows 分离运行并写入 `gsv_service.log`；
 7. `gsv_service.pid` 记录服务进程 PID。
 
 已有服务（端口已监听）或已有存活进程时不会重复启动。首次合成遇到连接失败时会等待端口就绪，最长 `service_start_timeout` 秒。
@@ -220,7 +248,7 @@ data/gptsovits_voice/
 {
   "record_version": 2,
   "plugin": "gptsovits_voice",
-  "plugin_version": "2.0.0",
+  "plugin_version": "V1.0",
   "created_at": "2026-12-06T11:35:00+00:00",
   "created_at_local": "2026-12-06T19:35:00+08:00",
   "turn_id": "…",
@@ -370,3 +398,71 @@ $env:GSV_TEST_ROOT = "G:\Repository\chatbot\plugins\.test-tmp\gptsovits_voice"
 - 主动发言（proactive）回合不会经过 S0 `ingress`，当前版本不会为主动发言生成语音。
 - 插件停用后已经拉起的 GSV 进程不会自动停止；使用 PID/进程管理或 GSV 自带停止方式。
 - 内置 `gsv_server.py` 依赖 GSV `api_v2.py` 的公开对象；如果 GSV 大版本改动，需要更新插件的包装器，但仍不需要修改 GSV 源码。
+
+
+## 2.1 更新：控制台与语音存档
+
+Windows 自动启动的 GSV 使用独立可见控制台，推理进度和错误直接显示在窗口中。已有端口/进程会复用；升级后需关闭旧后台 GSV 再重启 Bandoribot，才能看到新窗口。非 Windows 继续写 gsv_service.log。
+服务启动已移到 host_entry 生命周期，配置校验不会启动服务；退出或重载会取消旧合成任务，GSV 控制台保留并供下次复用。
+
+在插件配置中编辑 `voice_profiles`（JSON 对象），以存档名作为键，每份存档填写以下五项：
+
+```json
+{
+  "角色A": {
+    "gpt_weights_path": "GPT_weights_v2ProPlus/a.ckpt",
+    "sovits_weights_path": "SoVITS_weights_v2ProPlus/a.pth",
+    "ref_audio_path": "../XcBot_GPTsovits/reference.wav",
+    "prompt_text": "模板音频中实际说出的文字",
+    "prompt_lang": "all_ja"
+  }
+}
+```
+
+把 `active_profile` 设置为 `角色A` 并保存即可切换。可以增加任意多个命名存档。路径解析规则沿用旧字段；存档不存在或缺少字段会拒绝加载，避免误用其他角色。当前存档名写入生成记录的 `voice_profile`。留空则继续使用旧版独立配置。
+
+没有语音时先看 `data/gptsovits_voice/gptsovits_voice.log`：会记录排队、频道/白名单跳过原因、合成失败和成功。群聊白名单为空代表所有群聊跳过；WebUI 测试需在 channels 中加入 web，并允许对应私聊。服务启动成功不代表会话通过了语音过滤。
+
+QQ 适配器实际频道名是 `napcatqq`，允许频道必须包含它；新版默认值已包含 `qq,napcatqq,l2dviewerex`。
+
+### 可视化语音配置
+插件设置提供“语音配置”列表，可新增、编辑、删除配置。每条包含名称、GPT/SoVITS 模型路径、模板音频、文字与语种；用“当前使用的配置”下拉框选择，点击“保存设置并应用”后下一轮生效。名称不能为空或重复，至少保留一条配置。旧版独立字段会自动显示为默认配置。
+
+
+## 其他插件调用与服务未启动
+
+插件启用和 GSV 服务运行是两个独立状态。通过 SDK 获取当前实例：
+
+```python
+provider = ctx.capability("expression:gsv_audio")()
+try:
+    record = await provider.wait_audio(turn_id, timeout=600)
+except Exception as exc:
+    if getattr(exc, "code", None) == "service_not_started":
+        # 将此状态交给调用插件处理，例如记录日志或继续发送文字。
+        result = {"ok": False, "code": exc.code, "message": str(exc)}
+    else:
+        raise
+```
+
+`wait_audio` 的返回约定：
+
+| 情况 | 结果 |
+|---|---|
+| API 端口未监听（包括关闭、启动加载中或连接失败） | 立即抛出 `ServiceNotStartedError`，`code=service_not_started`，消息为 `GSV 服务未启动` |
+| 服务可连接，当前回合已生成 | 返回音频记录 dict |
+| 服务可连接，回合未排队或被过滤 | 返回 `None` |
+| 等待任务超时 | 抛出 `TimeoutError`，不取消合成任务 |
+
+检查基于配置的 API 主机和端口能否建立 TCP 连接，不代表模型已可推理；HTTP 错误仍按合成失败处理。调用 `wait_audio` 不负责启动 GSV，也不会因返回未启动而取消已有任务。自动启动仍由宿主生命周期和生成流程负责；首次启动加载期间调用方可稍后重试，或使用 `discard_audio(turn_id)` 放弃并清理晚到结果。
+
+插件整体停用时，registry 不提供该能力；调用插件应区分“能力不存在”和“插件启用但 GSV 未启动”。消费者需要声明对 `gptsovits_voice` 的依赖以确保加载顺序。
+
+
+## 自动清理未使用音频
+
+插件设置新增“自动清理过期未使用音频”开关（默认关闭），以及“未使用音频保留时长（分钟）”（默认 60，范围 1–43200）。保存并应用后生效；开启时宿主启动后扫描一次，此后每分钟扫描，因此实际删除可能比设定时间晚约一分钟。
+
+未使用时长从生成时间计算；调用 `wait_audio()` 成功取得记录或 `touch_audio(record)` 会把最近使用时间写入 sidecar，重启后仍保留。消费者取音频后另有 10 分钟保护期，长时间使用时可再次调用 `touch_audio(record)` 续期。直接读取 WAV 或 latest.json 的消费者需要主动调用 touch_audio，否则无法获知其使用情况，不依赖文件系统访问时间。
+
+清理仅针对机器人本机 output_dir/audio 内可验证为本插件生成的 WAV 和配套 JSON；跳过没有有效记录的文件及符号链接，不操作 GSV 服务器的模型、模板音频或其他目录。删除后同步移除仍指向该音频的 latest 与会话索引，不影响较新结果；index.jsonl 保留历史审计。生成任务未完成时不清理。关闭开关后停止定时清理，NapCatQQ 消费成功后的 release_audio 清理仍独立生效。

@@ -1,10 +1,11 @@
 id: napcatqq
 name: NapCatQQ WebSocket
-version: 1.1.0
+version: V1.0
 api_version: 1
 runtime: in_process
 entry: plugin.py:register
-description: QQ 唤醒扩展；使用同目录 host.py 启动 WebSocket 输入适配器和输出通道。
+host_entry: host.py:create_adapter
+description: QQ WebSocket 接入；随核心自动启动，支持唤醒、图片解析和回复。
 error_policy: abort
 timeout: 5
 requires:

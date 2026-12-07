@@ -75,6 +75,7 @@ def make_plugin(**overrides):
     config = default_config(**overrides)
     ctx = PluginContext("gptsovits_voice", config, MANIFEST["attach"], {})
     plugin = PLUGIN.register(ctx)
+    plugin._port_open = lambda: True
     return plugin, ctx
 
 
@@ -133,6 +134,48 @@ async def run_hooks(plugin, ctx, *, text="今天一起玩吧。", raw=None, turn
     await hooks["ingress"].fn(raw or raw_message(), frame(turn_id))
     await hooks["delivery"].fn(delivery_plan(text), frame(turn_id))
     await plugin.wait_idle()
+
+
+@pytest.mark.asyncio
+async def test_audio_handoff_preserves_newer_indexes_and_cleans_files(monkeypatch):
+    install_transport(monkeypatch, lambda request: httpx.Response(200, content=AUDIO))
+    plugin, ctx = make_plugin(channels='napcatqq')
+    assert ctx.capability('expression:gsv_audio')() is plugin
+    await run_hooks(plugin,ctx,text='第一条',raw=raw_message(channel='napcatqq'),turn_id='first')
+    first = await plugin.wait_audio('first')
+    await run_hooks(plugin,ctx,text='第二条',raw=raw_message(channel='napcatqq'),turn_id='second')
+    second = await plugin.wait_audio('second')
+    assert first['core_conversation_key'] == '["default","napcatqq","group","group:123",null]'
+    plugin.release_audio(first)
+    assert not Path(first['absolute_file']).exists()
+    assert read_latest(plugin)['turn_id'] == 'second'
+    assert Path(second['absolute_file']).exists()
+    plugin.release_audio(second)
+    assert not list(plugin.settings.audio_dir.glob('*.wav'))
+    assert not list(plugin.settings.audio_dir.glob('*.json'))
+    assert not plugin.settings.latest_json.exists()
+    assert not list(plugin.settings.by_conversation_dir.glob('*'))
+
+
+@pytest.mark.asyncio
+async def test_abandoned_wait_does_not_cancel_synthesis_and_cleans_late_result(monkeypatch):
+    gate = asyncio.Event()
+    async def handler(request):
+        await gate.wait()
+        return httpx.Response(200, content=AUDIO)
+    install_transport(monkeypatch,handler)
+    plugin, ctx = make_plugin()
+    plugin.remember_ingress(raw_message(),frame('late'))
+    plugin.on_delivery(delivery_plan('稍后生成'),frame('late'))
+    with pytest.raises(TimeoutError):
+        await plugin.wait_audio('late',.01)
+    assert not plugin._audio_jobs['late'].cancelled()
+    plugin.discard_audio('late')
+    gate.set()
+    await plugin.wait_idle()
+    await asyncio.sleep(0)
+    assert not list(plugin.settings.audio_dir.glob('*.wav'))
+    assert not plugin.settings.latest_json.exists()
 
 
 def read_latest(plugin):
@@ -477,3 +520,144 @@ def test_plugin_manager_loads_manifest():
         ("ingress", "observe"),
         ("delivery", "observe"),
     ]
+
+
+def test_voice_profile_overrides_legacy_fields():
+    profile = dict(gpt_weights_path="GPT_weights/a.ckpt", sovits_weights_path="SoVITS_weights/a.pth",
+                   ref_audio_path="reference.wav", prompt_text="存档文本", prompt_lang="all_zh")
+    plugin, _ = make_plugin(active_profile="角色A", voice_profiles={"角色A": profile}, prompt_text="旧文本")
+    assert plugin.settings.prompt_text == "存档文本"
+    assert plugin.settings.gpt_weights_path == profile["gpt_weights_path"]
+    assert plugin.settings.prompt_lang == "all_zh"
+    assert plugin.settings.active_profile == "角色A"
+
+
+def test_missing_profile_is_rejected():
+    with pytest.raises(ValueError, match="存档不存在"):
+        make_plugin(active_profile="不存在")
+
+
+def test_register_does_not_start_service(monkeypatch):
+    def unexpected(self):
+        raise AssertionError("register must not start services")
+    monkeypatch.setattr(PLUGIN.GptsovitsVoicePlugin, "start_service_if_needed", unexpected)
+    make_plugin(auto_start_gsv=True)
+
+
+@pytest.mark.asyncio
+async def test_wait_audio_reports_service_not_started_without_job():
+    plugin, _ = make_plugin()
+    plugin._port_open = lambda: False
+    with pytest.raises(PLUGIN.ServiceNotStartedError, match="GSV 服务未启动") as error:
+        await plugin.wait_audio("missing")
+    assert error.value.code == "service_not_started"
+
+
+@pytest.mark.asyncio
+async def test_wait_audio_reports_service_not_started_with_pending_job():
+    plugin, _ = make_plugin()
+    plugin._port_open = lambda: False
+    job = asyncio.create_task(asyncio.sleep(60))
+    plugin._audio_jobs["pending"] = job
+    try:
+        with pytest.raises(PLUGIN.ServiceNotStartedError):
+            await plugin.wait_audio("pending")
+        assert not job.done()
+    finally:
+        job.cancel()
+        await asyncio.gather(job, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_wait_audio_missing_job_when_service_available():
+    plugin, _ = make_plugin()
+    assert await plugin.wait_audio("missing") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reference", ["reference/voice.wav", "/srv/gsv/reference/voice.wav", r"D:\GSV\reference\voice.wav"])
+async def test_remote_gsv_preserves_server_paths_and_saves_locally(monkeypatch, reference):
+    captured = {}
+    async def handler(request):
+        captured["host"] = request.url.host
+        captured["path"] = request.url.path
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(200, content=AUDIO)
+    install_transport(monkeypatch, handler)
+    plugin, ctx = make_plugin(api_url="http://192.0.2.10:9880/tts", auto_start_gsv=True,
+                             gsv_path="", ref_audio_path=reference,
+                             gpt_weights_path="GPT_weights/test.ckpt",
+                             sovits_weights_path="SoVITS_weights/test.pth")
+    assert plugin.settings.remote_gsv
+    assert not plugin.settings.auto_start_gsv
+    def unexpected():
+        raise AssertionError("Remote service must never launch a local process")
+    monkeypatch.setattr(plugin, "_server_command", unexpected)
+    plugin.start_service_if_needed()
+    await run_hooks(plugin, ctx, text="远程语音测试。")
+    record = read_latest(plugin)
+    assert captured["host"] == "192.0.2.10"
+    assert captured["path"] == "/xcbot/tts"
+    assert captured["payload"]["ref_audio_path"] == reference
+    assert captured["payload"]["gpt_weights_path"] == "GPT_weights/test.ckpt"
+    assert Path(record["absolute_file"]).read_bytes() == AUDIO
+    assert record["template"]["ref_audio_path"] == reference
+    assert record["template"]["absolute_ref_audio"] == ""
+    assert record["template"]["path_scope"] == "gsv_server"
+    assert record["service"]["remote"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled,expired,expected", [(False, True, 0), (True, False, 0), (True, True, 1)])
+async def test_cleanup_only_expired_audio(monkeypatch, enabled, expired, expected):
+    async def handler(request):
+        return httpx.Response(200, content=AUDIO)
+    install_transport(monkeypatch, handler)
+    plugin, ctx = make_plugin(auto_cleanup_audio=enabled, audio_retention_minutes=1)
+    await run_hooks(plugin, ctx, text="清理测试。")
+    record = read_latest(plugin)
+    sidecar = Path(record["absolute_record_file"])
+    record["created_ts"] = 100 if expired else 999
+    sidecar.write_text(json.dumps(record), encoding="utf-8")
+    assert plugin.cleanup_expired_audio(now=1000) == expected
+    assert Path(record["absolute_file"]).exists() == (expected == 0)
+    assert sidecar.exists() == (expected == 0)
+    assert plugin.settings.latest_json.exists() == (expected == 0)
+
+
+@pytest.mark.asyncio
+async def test_cleanup_preserves_used_audio_and_foreign_files(monkeypatch):
+    async def handler(request):
+        return httpx.Response(200, content=AUDIO)
+    install_transport(monkeypatch, handler)
+    plugin, ctx = make_plugin(auto_cleanup_audio=True, audio_retention_minutes=1)
+    await run_hooks(plugin, ctx, text="使用测试。")
+    record = read_latest(plugin)
+    sidecar = Path(record["absolute_record_file"])
+    record["created_ts"] = 100
+    sidecar.write_text(json.dumps(record), encoding="utf-8")
+    plugin.touch_audio(record)
+    assert json.loads(sidecar.read_text("utf-8"))["last_used_ts"] > 100
+    assert plugin.cleanup_expired_audio() == 0
+    orphan = plugin.settings.audio_dir / "foreign.wav"
+    orphan.write_bytes(AUDIO)
+    orphan.with_suffix(".json").write_text("{}", encoding="utf-8")
+    assert plugin.cleanup_expired_audio(now=10**11) == 1
+    assert orphan.exists()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_preserves_newer_indexes(monkeypatch):
+    async def handler(request):
+        return httpx.Response(200, content=AUDIO)
+    install_transport(monkeypatch, handler)
+    plugin, ctx = make_plugin(auto_cleanup_audio=True, audio_retention_minutes=1)
+    await run_hooks(plugin, ctx, turn_id="old", text="旧音频。")
+    old = read_latest(plugin)
+    old["created_ts"] = 100
+    Path(old["absolute_record_file"]).write_text(json.dumps(old), encoding="utf-8")
+    await run_hooks(plugin, ctx, turn_id="new", text="新音频。")
+    latest = read_latest(plugin)
+    assert plugin.cleanup_expired_audio() == 1
+    assert read_latest(plugin)["turn_id"] == "new"
+    assert Path(latest["absolute_file"]).exists()

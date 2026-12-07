@@ -156,7 +156,8 @@ def main():
     import uvicorn
 
     install_model_api(api_v2, Path.cwd())
-    addresses = dict.fromkeys(("127.0.0.1", api_v2.host))
+    # A wildcard socket already includes loopback; binding both conflicts.
+    addresses = (api_v2.host,) if api_v2.host == "0.0.0.0" else tuple(dict.fromkeys(("127.0.0.1", api_v2.host)))
     with ExitStack() as stack:
         listeners = []
         for address in addresses:

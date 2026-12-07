@@ -40,11 +40,35 @@ class SQLiteStore(M2Storage):
         # Include tenant to avoid cross-tenant message-id collisions.
         return json.dumps([raw.tenant_id, raw.channel, raw.message_id])
 
+    @staticmethod
+    def default_conversation_title(conv):
+        if conv.channel_id == 'web':
+            return '新会话'
+        kind = '群聊' if conv.conversation_type == 'group' else '私聊'
+        return f'{conv.channel_id} · {kind} {conv.conversation_id.split(":", 1)[-1]}'[:100]
+
     def create_conversation(self, conv, title='新会话'):
+        if not isinstance(title, str) or not title.strip() or title == '新会话':
+            title = self.default_conversation_title(conv)
+        title = ' '.join(title.split())[:100]
         self.db.execute('INSERT OR IGNORE INTO conversations VALUES(?,?,?)', (conv.key, title, time.time()))
+        # Upgrade old automatic names, preserving manually chosen titles.
+        self.db.execute("UPDATE conversations SET title=? WHERE key=? AND (title='新会话' OR title='' OR title=?)",
+                        (title, conv.key, self.default_conversation_title(conv)))
 
     def conversations(self):
-        return [dict(r) for r in self.db.execute('SELECT * FROM conversations ORDER BY created_at DESC')]
+        result = []
+        for row in self.db.execute('SELECT * FROM conversations ORDER BY created_at DESC'):
+            item = dict(row)
+            if not item['title'] or item['title'] == '新会话':
+                try:
+                    conv = ConversationKey(*json.loads(item['key']))
+                    item['title'] = self.default_conversation_title(conv)
+                except (ValueError, TypeError):
+                    # Retain unstructured legacy rows during database migration.
+                    pass
+            result.append(item)
+        return result
 
     def messages(self, conv_key):
         result = []
@@ -168,7 +192,7 @@ class SQLiteStore(M2Storage):
         now = time.time()
         started = time.monotonic()
         with self.transaction():
-            self.create_conversation(ctx.conversation)
+            self.create_conversation(ctx.conversation, ctx.raw.raw_meta.get('conversation_title', '新会话'))
             actor = json.dumps(plain(ctx.actor))
             persona = ctx.persona.id + '@' + ctx.persona.version if ctx.persona else ''
             if ctx.state.get('source','user')=='user':

@@ -41,10 +41,11 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 import yaml
+from core.contracts import ConversationKey
 
 
 PLUGIN_ID = "gptsovits_voice"
-PLUGIN_VERSION = "2.0.0"
+PLUGIN_VERSION = "V1.0"
 RECORD_VERSION = 2
 BUNDLED_SERVER = "gsv_server.py"
 
@@ -73,6 +74,14 @@ class TranslationError(GptsovitsError):
 
 class TTSError(GptsovitsError):
     """Synthesis failed."""
+
+
+class ServiceNotStartedError(TTSError):
+    """Public capability error: enabled plugin has no reachable GSV service."""
+    code = "service_not_started"
+
+    def __init__(self):
+        super().__init__("GSV 服务未启动")
 
 
 class TTSHTTPError(TTSError):
@@ -462,7 +471,7 @@ class Settings:
         self.whitelist_groups = parse_list(get("whitelist_groups", ""))
         self.whitelist_users = parse_list(get("whitelist_users", ""))
         self.allow_all_private = as_bool(get("allow_all_private", False), False)
-        self.channels = parse_list(get("channels", "qq,l2dviewerex"))
+        self.channels = parse_list(get("channels", "qq,napcatqq,l2dviewerex"))
 
         self.gsv_path = as_text(get("gsv_path", ""))
         self.gsv_root = (
@@ -489,15 +498,32 @@ class Settings:
             )
 
         self.api_url = as_text(get("api_url", DEFAULT_API_URL)) or DEFAULT_API_URL
-        self.auto_start_gsv = as_bool(get("auto_start_gsv", True), True)
+        # Remote connections use the server's filesystem and never launch locally.
+        self.remote_gsv = not url_is_local(self.api_url)
+        self.auto_start_gsv = as_bool(get("auto_start_gsv", True), True) and not self.remote_gsv
 
+        # Config is frozen by the SDK, so accept Mapping rather than dict only.
+        from collections.abc import Mapping
+        self.active_profile = as_text(get("active_profile", ""))
+        profiles = get("voice_profiles", {})
+        selected = {}
+        if self.active_profile:
+            if not isinstance(profiles, Mapping) or self.active_profile not in profiles:
+                raise ValueError(f"语音存档不存在：{self.active_profile}")
+            selected = profiles[self.active_profile]
+            if not isinstance(selected, Mapping):
+                raise ValueError("语音存档必须是对象")
+            required = ("gpt_weights_path", "sovits_weights_path", "ref_audio_path", "prompt_text", "prompt_lang")
+            if any(key not in selected for key in required):
+                raise ValueError("语音存档缺少模型或模板字段")
+        original_get = get
+        get = lambda key, default=None: selected.get(key, original_get(key, default))
         self.gpt_weights_path = as_text(get("gpt_weights_path", ""))
         self.sovits_weights_path = as_text(get("sovits_weights_path", ""))
 
-        self.ref_audio_path = _resolve_first_existing(
-            as_text(get("ref_audio_path", DEFAULT_REF_AUDIO)) or DEFAULT_REF_AUDIO,
-            (self.plugin_dir, self.root, self.gsv_root),
-            self.root,
+        raw_ref = as_text(get("ref_audio_path", DEFAULT_REF_AUDIO)) or DEFAULT_REF_AUDIO
+        self.ref_audio_path = raw_ref if self.remote_gsv else _resolve_first_existing(
+            raw_ref, (self.plugin_dir, self.root, self.gsv_root), self.root,
         )
         self.prompt_text = as_text(get("prompt_text", DEFAULT_PROMPT_TEXT))
         self.prompt_lang = as_text(get("prompt_lang", "all_ja")) or "all_ja"
@@ -521,6 +547,8 @@ class Settings:
         self.max_text_chars = as_int(get("max_text_chars", 300), 300, 20, 2000)
         self.clean_text = as_bool(get("clean_text", True), True)
         self.max_audio_bytes = as_int(get("max_audio_mb", 16), 16, 1, 64) * 1024 * 1024
+        self.auto_cleanup_audio = as_bool(get("auto_cleanup_audio", False), False)
+        self.audio_retention_minutes = as_int(get("audio_retention_minutes", 60), 60, 1, 43200)
         self.max_pending = as_int(get("max_pending", 3), 3, 1, 16)
         self.service_start_timeout = as_int(get("service_start_timeout", 180), 180, 10, 600)
         self.api_timeout = as_int(get("api_timeout", 120), 120, 10, 600)
@@ -564,6 +592,7 @@ class GptsovitsVoicePlugin:
         self.settings = Settings(ctx, plugin_dir)
         self._turn_meta: OrderedDict[str, dict] = OrderedDict()
         self._tasks: set[asyncio.Task] = set()
+        self._audio_jobs = OrderedDict()
         self._synth_lock = asyncio.Lock()
         self._service_requested = False
         self._service_checked = False
@@ -710,16 +739,16 @@ class GptsovitsVoicePlugin:
             "stderr": subprocess.STDOUT,
         }
         try:
-            with self.settings.service_log.open("ab") as output:
-                kwargs["stdout"] = output
-                if os.name == "nt":
-                    kwargs["creationflags"] = (
-                        getattr(subprocess, "DETACHED_PROCESS", 0)
-                        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-                    )
-                else:
-                    kwargs["start_new_session"] = True
+            if os.name == "nt":
+                # A visible console needs its own standard handles (no redirection).
+                kwargs.update(stdin=None, stdout=None, stderr=None,
+                              creationflags=subprocess.CREATE_NEW_CONSOLE)
                 process = subprocess.Popen(command, **kwargs)
+            else:
+                kwargs["start_new_session"] = True
+                with self.settings.service_log.open("ab") as output:
+                    kwargs["stdout"] = output
+                    process = subprocess.Popen(command, **kwargs)
             self._write_pid(process.pid)
             self._service_requested = True
             self._log(
@@ -803,6 +832,9 @@ class GptsovitsVoicePlugin:
             "conversation_type": conversation_type,
             "conversation_id": conversation_id,
             "conversation_key": f"{tenant_id}:{channel}:{conversation_type}:{conversation_id}",
+            "core_conversation_key": ConversationKey(tenant_id, channel, conversation_type,
+                conversation_id if conversation_id.startswith(conversation_type + ':') else conversation_type + ':' + conversation_id,
+                getattr(raw, 'thread_id', None)).key,
             "user_id": as_text(getattr(raw, "user_id", "")),
             "at": now,
         }
@@ -822,8 +854,12 @@ class GptsovitsVoicePlugin:
         turn_id = as_text(getattr(frame, "turn_id", ""))
         meta = self._turn_meta.pop(turn_id, None)
         if not meta:
+            self._log(f"跳过语音 turn={turn_id}：没有 ingress 会话信息", "WARNING")
             return
         if not self._allowed(meta):
+            self._log(f"跳过语音 turn={turn_id} channel={meta['channel']} "
+                      f"type={meta['conversation_type']} conversation={meta['conversation_id']}："
+                      "频道未允许或会话不在白名单，请检查 channels/whitelist_groups/whitelist_users/allow_all_private")
             return
         parts = getattr(plan, "parts", ()) or ()
         text = "\n".join(
@@ -833,6 +869,7 @@ class GptsovitsVoicePlugin:
         ).strip()
         if not text:
             return
+        self._log(f"语音已排队 turn={turn_id} profile={self.settings.active_profile or '旧版配置'} chars={len(text)}")
         self._schedule(meta, text)
 
     def _allowed(self, meta: dict) -> bool:
@@ -870,7 +907,123 @@ class GptsovitsVoicePlugin:
             self._log(f"跳过语音：无法创建后台任务（{type(exc).__name__}）", "WARNING")
             return
         self._tasks.add(task)
+        self._audio_jobs[meta['turn_id']] = task
+        while len(self._audio_jobs) > 256:
+            key = next((key for key, job in self._audio_jobs.items() if job.done()), None)
+            if key is None:
+                break
+            self._audio_jobs.pop(key)
         task.add_done_callback(self._tasks.discard)
+
+    async def wait_audio(self, turn_id, timeout=600):
+        job = self._audio_jobs.get(turn_id)
+        if not self._port_open():
+            raise ServiceNotStartedError()
+        if job is None:
+            return None
+        result = await asyncio.wait_for(asyncio.shield(job), timeout)
+        if result is None and not self._port_open():
+            raise ServiceNotStartedError()
+        if result:
+            self.touch_audio(result)
+        return result
+
+    def touch_audio(self, record):
+        """Refresh persisted last-use time and give consumers a ten-minute lease."""
+        path = Path(record["absolute_file"])
+        if path.is_symlink() or path.resolve().parent != self.settings.audio_dir.resolve():
+            raise ValueError("Audio usage path outside output audio directory")
+        sidecar = path.with_suffix(".json")
+        saved = _read_json(sidecar, {})
+        if saved.get("absolute_file") != record["absolute_file"] or saved.get("turn_id") != record.get("turn_id"):
+            return
+        now = time.time()
+        saved["last_used_ts"] = now
+        saved["usage_lease_until"] = now + 600
+        _write_json_atomic(sidecar, saved)
+
+    def cleanup_expired_audio(self, now=None):
+        """Remove only verified plugin WAV records; malformed/foreign files stay intact."""
+        if not self.settings.enabled or not self.settings.auto_cleanup_audio:
+            return 0
+        now = time.time() if now is None else now
+        cutoff = now - self.settings.audio_retention_minutes * 60
+        removed = 0
+        for sidecar in self.settings.audio_dir.glob("*.json"):
+            try:
+                if sidecar.is_symlink():
+                    continue
+                record = _read_json(sidecar, {})
+                if not isinstance(record, dict) or record.get("plugin") != PLUGIN_ID:
+                    continue
+                if not all(key in record for key in ("absolute_file", "turn_id", "conversation_key", "created_ts")):
+                    continue
+                path = sidecar.with_suffix(".wav")
+                if path.is_symlink() or path.resolve().parent != self.settings.audio_dir.resolve():
+                    continue
+                if record["absolute_file"] != str(path.resolve()) or not path.is_file():
+                    continue
+                last_use = max(float(record["created_ts"]), float(record.get("last_used_ts", 0)))
+                if last_use >= cutoff or float(record.get("usage_lease_until", 0)) > now:
+                    continue
+                job = self._audio_jobs.get(record["turn_id"])
+                if job is not None and not job.done():
+                    continue
+                self.release_audio(record)
+                removed += 1
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                self._log(f"过期音频清理跳过 {sidecar.name}: {type(exc).__name__}", "WARNING")
+        if removed:
+            self._log(f"自动清理过期音频 {removed} 条，保留时长={self.settings.audio_retention_minutes} 分钟")
+        return removed
+
+    def discard_audio(self, turn_id):
+        """Clean a late result even if its consumer has timed out or reloaded."""
+        job = self._audio_jobs.get(turn_id)
+        if job is None:
+            return
+        def discard(completed):
+            try:
+                if not completed.cancelled():
+                    record = completed.result()
+                    if record:
+                        self.release_audio(record)
+            except Exception as exc:
+                self._log(f'放弃音频结果清理失败 turn={turn_id} error={type(exc).__name__}', 'WARNING')
+            finally:
+                self._audio_jobs.pop(turn_id, None)
+        if job.done():
+            discard(job)
+        else:
+            job.add_done_callback(discard)
+
+    def release_audio(self, record):
+        """Delete only a verified generated audio/sidecar and matching indexes."""
+        path = Path(record['absolute_file']).resolve()
+        if path.parent != self.settings.audio_dir.resolve() or path.suffix != '.wav':
+            raise ValueError('Audio cleanup path outside output audio directory')
+        sidecar = path.with_suffix('.json')
+        saved = _read_json(sidecar, {})
+        if saved.get('turn_id') != record.get('turn_id') or saved.get('absolute_file') != record.get('absolute_file'):
+            return
+        path.unlink(missing_ok=True)
+        sidecar.unlink(missing_ok=True)
+        def matches(value):
+            return isinstance(value, dict) and value.get('absolute_file') == record['absolute_file']
+        if matches(_read_json(self.settings.latest_json, {})):
+            for index in (self.settings.latest_json, self.settings.latest_txt, self.settings.latest_absolute_txt, self.settings.latest_relative_txt):
+                index.unlink(missing_ok=True)
+        key = record['conversation_key']
+        base = self.settings.by_conversation_dir / _safe_record_key(key)
+        if matches(_read_json(Path(str(base) + '.json'), {})):
+            for suffix in ('.json', '.txt', '.absolute.txt'):
+                Path(str(base) + suffix).unlink(missing_ok=True)
+        conversations = _read_json(self.settings.conversations_json, {})
+        if isinstance(conversations, dict) and matches(conversations.get(key)):
+            conversations.pop(key)
+            _write_json_atomic(self.settings.conversations_json, conversations)
+        # index.jsonl is an append-only generation audit, not a live file queue.
+        self._audio_jobs.pop(record['turn_id'], None)
 
     async def wait_idle(self) -> None:
         """Test / shutdown helper: wait for all scheduled synthesis tasks."""
@@ -882,7 +1035,7 @@ class GptsovitsVoicePlugin:
         label = f"{meta.get('conversation_type', '?')} {meta.get('conversation_id', '?')}"
         try:
             async with self._synth_lock:
-                await self._synthesize(meta, text, label)
+                return await self._synthesize(meta, text, label)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -920,7 +1073,7 @@ class GptsovitsVoicePlugin:
             return
 
         ref_path = self.settings.ref_audio_path
-        if not is_absolute_path(str(ref_path)):
+        if not self.settings.remote_gsv and not is_absolute_path(str(ref_path)):
             self._log(f"{label} 跳过语音：模板音频路径无法解析为绝对路径")
             return
         if bool(self.settings.gpt_weights_path) != bool(self.settings.sovits_weights_path):
@@ -974,6 +1127,7 @@ class GptsovitsVoicePlugin:
             f"duration={info.duration_seconds:.2f}s lang={text_lang} "
             f"translated={translated}"
         )
+        return record
 
     async def _prepare_text(self, text: str, label: str):
         """Return (voice_text, text_lang, translated, note)."""
@@ -1140,7 +1294,7 @@ class GptsovitsVoicePlugin:
             async with httpx.AsyncClient(
                 timeout=timeout,
                 follow_redirects=False,
-                trust_env=not url_is_local(endpoint),
+                trust_env=False,
             ) as client:
                 async with client.stream("POST", endpoint, json=payload) as response:
                     if response.status_code != 200:
@@ -1206,7 +1360,8 @@ class GptsovitsVoicePlugin:
         project_relative_file = _project_relative(audio_path, self.settings.root)
         project_relative_record = _project_relative(record_path, self.settings.root)
         output_relative = _project_relative(self.settings.output_dir, self.settings.root)
-        template_relative = _project_relative(self.settings.ref_audio_path, self.settings.root)
+        template_relative = (str(self.settings.ref_audio_path) if self.settings.remote_gsv
+                             else _project_relative(self.settings.ref_audio_path, self.settings.root))
         gsv_root_relative = (
             _project_relative(self.settings.gsv_root, self.settings.root)
             if self.settings.gsv_root
@@ -1229,6 +1384,8 @@ class GptsovitsVoicePlugin:
             "conversation_type": as_text(meta.get("conversation_type", "")),
             "conversation_id": as_text(meta.get("conversation_id", "")),
             "conversation_key": as_text(meta.get("conversation_key", "")),
+            "core_conversation_key": as_text(meta.get("core_conversation_key", "")),
+            "tenant_id": as_text(meta.get("tenant_id", "default")),
             "user_id": as_text(meta.get("user_id", "")),
             "text": original_text,
             "voice_text": voice_text,
@@ -1256,16 +1413,19 @@ class GptsovitsVoicePlugin:
             },
             "template": {
                 "ref_audio_path": template_relative,
-                "absolute_ref_audio": str(self.settings.ref_audio_path),
+                "absolute_ref_audio": ("" if self.settings.remote_gsv else str(self.settings.ref_audio_path)),
+                "path_scope": "gsv_server" if self.settings.remote_gsv else "bot_host",
                 "prompt_text": self.settings.prompt_text,
                 "prompt_lang": self.settings.prompt_lang,
             },
+            "voice_profile": self.settings.active_profile,
             "model": {
                 "api_url": safe_url(endpoint),
                 "gpt_weights_path": self.settings.gpt_weights_path,
                 "sovits_weights_path": self.settings.sovits_weights_path,
             },
             "service": {
+                "remote": self.settings.remote_gsv,
                 "gsv_root": gsv_root_relative,
                 "absolute_gsv_root": str(self.settings.gsv_root) if self.settings.gsv_root else "",
                 "gsv_python": gsv_python_relative,
@@ -1332,6 +1492,7 @@ class GptsovitsVoicePlugin:
 
 def register(ctx):
     plugin = GptsovitsVoicePlugin(ctx, Path(__file__).resolve().parent)
+    ctx.provide('expression:gsv_audio', lambda: plugin)
 
     @ctx.hook("ingress", "observe", phase="pre", priority=10)
     async def remember_turn(raw, frame):
@@ -1343,5 +1504,4 @@ def register(ctx):
         plugin.on_delivery(plan, frame)
         return None
 
-    plugin.start_service_if_needed()
     return plugin
