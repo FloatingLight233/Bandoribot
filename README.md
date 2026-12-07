@@ -7,11 +7,13 @@
 在 PowerShell 中运行：
 
 ```powershell
-cd G:\Repository\chatbot\bandoribot
+cd G:\Repository\chatbot\Bandoribot
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[test]"
 .\.venv\Scripts\python.exe -m core.http
 ```
+
+Windows 下也可以直接双击 `start.bat`，或在 PowerShell 中运行 `.\start.bat`。参数会原样传给 `core.http`，例如 `.\start.bat --port 8766`。
 
 打开 <http://127.0.0.1:8765>。本次实现已创建 `.venv` 并安装依赖，当前机器可直接运行最后一行。仅支持本机访问；不附带远程访问认证系统。
 
