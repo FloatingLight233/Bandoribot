@@ -132,7 +132,7 @@
       ],
       "default": {
         "四宫宁月常服": {
-          "model_path": "../l2d model/四宫宁月/001_costume.model3.json",
+          "model_path": "",
           "mappings": {
             "default": {
               "motion": "ui_motion_body:motion_005",

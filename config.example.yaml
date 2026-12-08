@@ -3,7 +3,7 @@ identity:
   person_overrides: {}
   conversation_overrides: {}
 persona:
-  default: mashiro
+  default: shizuku
 memory:
   backend: builtin
   enabled: true

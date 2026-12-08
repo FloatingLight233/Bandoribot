@@ -32,6 +32,12 @@ plugins/*/data/
 plugins/*/__pycache__/
 plugins/*/*.sqlite3
 
+# Personas: only shizuku is versioned; source attribution stays tracked.
+personas/*
+!personas/shizuku/
+!personas/SOURCE.md
+!personas/SOURCE_LICENSE
+
 # OS / editor
 .DS_Store
 Thumbs.db

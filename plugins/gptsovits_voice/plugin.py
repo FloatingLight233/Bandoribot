@@ -52,11 +52,8 @@ BUNDLED_SERVER = "gsv_server.py"
 DEFAULT_API_URL = "http://127.0.0.1:9880/tts"
 DEFAULT_GSV_PYTHON = "runtime/python.exe"
 DEFAULT_OUTPUT_DIR = "data/gptsovits_voice"
-DEFAULT_REF_AUDIO = (
-    "../XcBot_GPTsovits/"
-    "そこのベンチ、あっちの木の上、屋上のてっぺん……まだまだある.mp3"
-)
-DEFAULT_PROMPT_TEXT = "そこのベンチ、あっちの木の上、屋上のてっぺん……まだまだある"
+DEFAULT_REF_AUDIO = ""
+DEFAULT_PROMPT_TEXT = ""
 
 LANG_TO_API = {"中文": "all_zh", "日语": "all_ja", "英语": "en", "韩语": "all_ko"}
 ALLOWED_API_LANGS = ("all_zh", "all_ja", "all_ko", "en")
@@ -521,10 +518,15 @@ class Settings:
         self.gpt_weights_path = as_text(get("gpt_weights_path", ""))
         self.sovits_weights_path = as_text(get("sovits_weights_path", ""))
 
-        raw_ref = as_text(get("ref_audio_path", DEFAULT_REF_AUDIO)) or DEFAULT_REF_AUDIO
-        self.ref_audio_path = raw_ref if self.remote_gsv else _resolve_first_existing(
-            raw_ref, (self.plugin_dir, self.root, self.gsv_root), self.root,
-        )
+        raw_ref = as_text(get("ref_audio_path", DEFAULT_REF_AUDIO)).strip()
+        if self.remote_gsv:
+            self.ref_audio_path = raw_ref
+        elif raw_ref:
+            self.ref_audio_path = _resolve_first_existing(
+                raw_ref, (self.plugin_dir, self.root, self.gsv_root), self.root,
+            )
+        else:
+            self.ref_audio_path = ""
         self.prompt_text = as_text(get("prompt_text", DEFAULT_PROMPT_TEXT))
         self.prompt_lang = as_text(get("prompt_lang", "all_ja")) or "all_ja"
         if self.prompt_lang not in ALLOWED_API_LANGS:

@@ -88,14 +88,14 @@
       "type": "string",
       "title": "模板音频路径（GSV 服务可读取）",
       "description": "远程 IP 模式：原样发送，填写 GSV 机器上的绝对路径或相对 GSV 工作目录路径，音频须事先放在服务器。本机模式：相对 Bandoribot 根目录解析。",
-      "default": "../XcBot_GPTsovits/そこのベンチ、あっちの木の上、屋上のてっぺん……まだまだある.mp3",
+      "default": "",
       "maxLength": 500
     },
     "prompt_text": {
       "type": "string",
       "title": "模板音频文本",
       "description": "模板音频中实际说出的文字，必须与音频一致。",
-      "default": "そこのベンチ、あっちの木の上、屋上のてっぺん……まだまだある",
+      "default": "",
       "maxLength": 500
     },
     "prompt_lang": {
@@ -268,14 +268,14 @@
             "type": "string",
             "title": "模板音频路径（GSV 服务可读取）",
             "description": "远程 IP 模式：原样发送，填写 GSV 机器上的绝对路径或相对 GSV 工作目录路径，音频须事先放在服务器。本机模式：相对 Bandoribot 根目录解析。",
-            "default": "../XcBot_GPTsovits/そこのベンチ、あっちの木の上、屋上のてっぺん……まだまだある.mp3",
+            "default": "",
             "maxLength": 500
           },
           "prompt_text": {
             "type": "string",
             "title": "模板音频文本",
             "description": "模板音频中实际说出的文字，必须与音频一致。",
-            "default": "そこのベンチ、あっちの木の上、屋上のてっぺん……まだまだある",
+            "default": "",
             "maxLength": 500
           },
           "prompt_lang": {

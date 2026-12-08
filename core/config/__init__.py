@@ -10,7 +10,7 @@ from core.observability import register_secrets
 
 DEFAULTS = {
     'identity': {'link_mode': 'separate'},
-    'persona': {'default': 'mashiro'},
+    'persona': {'default': 'shizuku'},
     'memory': {'backend': 'builtin'},
     'trigger': {'judge': {'mode': 'off'}, 'prefixes': ['!'], 'names': ['真白'],
                 'random_probability': 0.0, 'whitelist': [], 'silent': False},

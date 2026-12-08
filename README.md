@@ -4,16 +4,20 @@
 
 ## 启动
 
-在 PowerShell 中运行：
+第一次启动需在 PowerShell 中运行：
 
 ```powershell
-cd G:\Repository\chatbot\Bandoribot
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[test]"
 .\.venv\Scripts\python.exe -m core.http
 ```
 
-Windows 下也可以直接双击 `start.bat`，或在 PowerShell 中运行 `.\start.bat`。参数会原样传给 `core.http`，例如 `.\start.bat --port 8766`。
+之后启动可在PowerShell 中运行：
+```powershell
+.\.venv\Scripts\python.exe -m core.http
+```
+
+Windows 下也可以直接双击 `start.bat`，或在 PowerShell 中运行 `.\start.bat`。
 
 打开 <http://127.0.0.1:8765>。本次实现已创建 `.venv` 并安装依赖，当前机器可直接运行最后一行。仅支持本机访问；不附带远程访问认证系统。
 
@@ -65,7 +69,7 @@ CLI 同样支持 `--log-level`。日志现在包含聊天正文，这是本次�
 
 按完整 ConversationKey（tenant/channel/type/id/thread）隔离。群聊排队，私聊默认打断；重复投递不会打断原回合，旧代次即使忽略取消也不能发送迟到回复。身份模式保留 separate（默认）、hybrid、same 用于旧身份与关系。四层记忆使用独立的角色/稳定用户/会话可见性；原话与摘要始终隔离。
 
-人格使用 `personas/<id>/persona.yaml`；`A_*.md` 按文件名排序后与 `soul.md` 按原字节解码拼接，随后加入可裁剪的 `user.md`。`/persona list`、`/persona 真白`、`/persona reset` 和 WebUI 会话选择均可用。触发名字来自当前选中人格的 `trigger_names`，切换人格后随之变化；默认人格、触发名字和 A/soul/user 正文可在「人格」页选择、展开并编辑。别名冲突启动/重载失败，切换不改写历史。内置仓田真白，并导入高松灯、千早爱音、长崎素世用于测试。
+人格使用 `personas/<id>/persona.yaml`；`A_*.md` 按文件名排序后与 `soul.md` 按原字节解码拼接，随后加入可裁剪的 `user.md`。`/persona list`、`/persona 四宫宁月`、`/persona reset` 和 WebUI 会话选择均可用。触发名字来自当前选中人格的 `trigger_names`，切换人格后随之变化；默认人格、触发名字和 A/soul/user 正文可在「人格」页选择、展开并编辑。别名冲突启动/重载失败，切换不改写历史。内置四宫宁月用于测试。
 
 默认预算为 14000，预留输出 1000；历史最多 60 轮、3000 估算 token，尽量保留 6 轮。token 使用确定性的字符估算而非特定模型 tokenizer，trace 记录所有裁剪原因；A/soul 不裁改，当前消息与锁定内容超总预算时明确失败。模型上下文限制应在配置中留出余量。
 
@@ -73,7 +77,7 @@ SafetyGate 是不可绕过的本地规则门：检测配置中的 `blocked_terms
 
 ## WebUI 与数据
 
-界面参考 XcBot 的侧栏、卡片和聊天室交互，独立实现，不依赖 XcBot。除了原有页面，M2 加入记忆、身份共享、关系情绪、主动开口、工具/MCP、摘要冷历史和后台任务管理。聊天室在发送时立即显示用户气泡，模型回合结束后以持久化消息替换；会话支持重命名与删除，删除会清理该会话的消息、回合、摘要、主动状态和会话级记忆。
+界面参考 XcBot 的侧栏、卡片和聊天室交互，加入记忆、身份共享、关系情绪、主动开口、工具/MCP、摘要冷历史和后台任务管理。聊天室在发送时立即显示用户气泡，模型回合结束后以持久化消息替换；会话支持重命名与删除，删除会清理该会话的消息、回合、摘要、主动状态和会话级记忆。
 
 插件页采用纵向可展开卡片：根据插件 `config_schema` 渲染文本框、选项框、开关和数字框，保存或切换开关后立即应用并重建 registry。新增「运行流程」页显示 S0–S10、输入/输出通道、启用插件的挂载点与当前活动阶段；概览新增总 token、分会话 token 和最近单次调用，运行追踪改为左侧易读摘要、右侧阶段/插件/用量明细与原始 JSON。
 
@@ -81,17 +85,10 @@ SafetyGate 是不可绕过的本地规则门：检测配置中的 `blocked_terms
 - trace：阶段、插件、耗时、usage、hash、裁剪原因；不保存完整 Prompt、用户正文或提供商错误原文。
 - Web/CLI 的 delivered 表示本地通道接受，不能解释为远端用户阅读。failed/unknown 分段保留在回执中，不进入已确认助手历史。
 - 若发送后提交失败，返回 `commit_failed`；概览提供「仅重试提交」，不会重新调用模型或发送。恢复上下文保留在当前进程内，重启后不支持恢复该未提交回合。
-- 插件为同进程受信代码，导入边界检查不等于安全沙箱。
+- 插件为同进程受信代码。
 
-M2 的配置、迁移及工具使用见 [M2_GUIDE.md](M2_GUIDE.md)，验收见 [M2_REPORT.md](M2_REPORT.md)。API 及插件契约见 [DEVELOPMENT.md](DEVELOPMENT.md)，插件编写、配置 Schema、能力与调试见 [PLUGIN_GUIDE.md](PLUGIN_GUIDE.md)，历史 M1 报告保留在 [IMPLEMENTATION_REPORT.md](IMPLEMENTATION_REPORT.md)。人格来源见 [personas/SOURCE.md](personas/SOURCE.md)。四层记忆已按 [MEMORY_REWRITE_GUIDE.md](MEMORY_REWRITE_GUIDE.md) 实现；当前使用、接口变化、旧数据分配与回滚步骤见 [MEMORY_V3_GUIDE.md](MEMORY_V3_GUIDE.md)，验收见 [MEMORY_V3_REPORT.md](MEMORY_V3_REPORT.md)。
+API 及插件契约见 [DEVELOPMENT.md](DEVELOPMENT.md)，插件编写、配置 Schema、能力与调试见 [PLUGIN_GUIDE.md](PLUGIN_GUIDE.md)
 
-## M2 默认行为
-
-记忆默认启用，每 5 个成功的用户回合后台抽取一次；辅助模型默认复用主提供商，可以在「后台任务 → 辅助模型路由」独立指定。Fake 演示模式不会编造或抽取长期事实，摘要可本地回退。
-
-judge 默认关闭，主动开口默认全局关闭且需逐会话启用，MCP 服务列表默认空。只读内置工具可自动调用；插件/MCP 默认逐次确认，交互 CLI 可输入 y 后回车批准，非交互 CLI 拒绝 admin 工具。
-
-首次升级自动备份旧数据库与旧配置，保留聊天和密钥；四层记忆数据库版本为 3，升级前再生成 pre-memory-v3 备份，旧 memories 进入 memories_legacy 待分配区，不静默注入。配置在内存补齐默认值，保存后标记 config_version=2。启动新版本前先停止旧服务，避免两个版本同时使用同一数据库。安装命令会补齐 Windows 时区依赖 tzdata。
 
 ## 验证
 

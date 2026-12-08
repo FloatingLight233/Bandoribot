@@ -380,7 +380,7 @@ def register(ctx):
 world / persona / persona_person / persona_session
 ```
 
-后端必须保留 `tenant_id/layer/persona_id/person_id/conversation_key/actor_id/audience` 等归属字段，并按 `MemoryQuery` 返回匹配项；不要自行扩大可见范围。完整模型见 [MEMORY_V3_GUIDE.md](MEMORY_V3_GUIDE.md)。
+后端必须保留 `tenant_id/layer/persona_id/person_id/conversation_key/actor_id/audience` 等归属字段，并按 `MemoryQuery` 返回匹配项；不要自行扩大可见范围。四层分别是 `world`（租户共享）、`persona`（角色自身）、`persona_person`（角色 + 稳定用户）、`persona_session`（角色 + 会话 + 可选发言人）；自动抽取只写当前发言人 private session。核心字段、可见性、导入文档和预算细节见 DEVELOPMENT.md 的「四层记忆 v3」。
 
 ## 10. 能力：输出通道
 

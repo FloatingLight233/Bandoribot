@@ -116,9 +116,9 @@ provider 的 `key_env` 改为可选，新增可选 `api_key`（仅写）；直�
 
 入口调用 `core.observability.configure_logging`，支持 INFO/DEBUG/WARNING/ERROR。应用事件在 LogRecord 创建前脱敏，控制台 formatter 再次脱敏；已轮换密钥保留在进程脱敏集合至退出。模型日志不包含请求 messages、Authorization 或服务端错误正文。按用户要求，控制台记录聊天接收/已发送回复正文；持久 trace 规则保持不变。
 
-## M2 管理 API 与四层记忆 v3
+## M2 管理 API 与兼容
 
-M2 的关系、主动、工具、摘要和任务 API 保留。记忆 API 已重写，完整路径、导入文档、迁移和错误语义见 [MEMORY_V3_GUIDE.md](MEMORY_V3_GUIDE.md)。旧 `scope/scope_key` 不再是 MemoryItem/MemoryQuery 主路径，旧 `/migrations/*` 接口由 `/memory/import/preview`、`/memory/import`、`/memory/legacy/preview` 和显式 promote 取代；后端搬迁采用导出/切换/导入。
+M2 的关系、主动、工具、摘要和任务 API 保留。记忆 API 已重写为四层模型，完整契约、导入文档、迁移和错误语义见本章「四层记忆 v3」。旧 `scope/scope_key` 不再是 MemoryItem/MemoryQuery 主路径，旧 `/migrations/*` 接口由 `/memory/import/preview`、`/memory/import`、`/memory/legacy/preview` 和显式 promote 取代；后端搬迁采用导出/切换/导入。
 
 四层查询最多 5 次，所有查询带 tenant，并再次执行角色/用户/会话/可见性过滤。稳定用户在 S2 写入 memory_person_id，不复用 separate 模式的 PersonKey。四层 ContextBlock.source 分别为 world/persona/persona_person/persona_session，动态上下文按层保留完整块，世界观优先，静态人格/role/safety 保持 locked。
 
@@ -127,3 +127,133 @@ M2 的关系、主动、工具、摘要和任务 API 保留。记忆 API 已重�
 HTTP 固定管理 default 租户；归属字段不可编辑。导入和生成共用正文校验，拒绝类型强制转换、未知字段和客户端 owner_key/tenant_id/id/source。所有正文上限 500 字符，导入文件上限 1 MB/500 条，预览 token 单次使用、10 分钟有效，generation 变化返回 409。审计记忆 id/hash/层，不保存正文。Provider 写入通过 durable external_memory/external_delete 后台任务；远程调用不在 SQLite 事务内。
 
 `RawInput.source` 必须与可信 `TrustedInvocation` 一致。默认 invocation 拒绝 admin 工具；Web/交互 CLI 才启用审批。S6 Agent 按完整工具组恢复；替换不得跳过权限、SafetyGate 或提交边界。
+
+## 运行、升级与页面
+
+项目要求 Python 3.12+，默认 SQLite 和本地 `data/chatbot.sqlite3`；WebUI 默认监听 `127.0.0.1:8765`，也可用 `start.bat` 启动。首次安装：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[test]"
+.\.venv\Scripts\python.exe -m core.http
+```
+
+配置通过 `config.yaml` 持久化，密钥字段仅在本地保存，API 读取时不回显；配置保存后下一回合生效，在途回合保留旧快照。没有真实提供商时使用 Fake：聊天返回演示回复，抽取返回空事实，摘要使用本地回退，judge/planner 返回等待。
+
+数据库当前为 `PRAGMA user_version=3`。升级前生成 `data/chatbot.sqlite3.pre-memory-v3-<时间戳>.bak`；旧 `memories` 表保留为 `memories_legacy`，不会静默注入。回滚时先停止服务、保存当前数据库，再用升级前备份恢复并运行旧代码；不要覆盖仍在运行的 WAL 数据库。
+
+页面与主要入口：
+
+| 页面 | 操作 |
+|---|---|
+| 聊天室 | 即时显示用户消息、停止回合、重命名/删除会话、人格绑定 |
+| 人格 | 默认人格、展开编辑 A/soul/user、触发名字 |
+| 插件 | `config_schema` 驱动的开关/文本框/选项框/数字框；保存或启停立即应用 |
+| 运行流程 | S0–S10、输入/输出通道、插件挂载点、当前活动阶段 |
+| 运行追踪 | 左侧易读回合摘要；右侧阶段、插件、调用用量和原始 JSON |
+| 概览 | Token 总量、分会话用量、最近单次调用 |
+| 记忆 | 四层记忆、预览、抽取、导入导出、旧数据分配、Provider 迁移 |
+| 身份共享 | Actor/Person、会话/人物覆盖、账号绑定 |
+| 关系与情绪 | 三维关系、mood、floors、辅助抽取 |
+| 主动开口 | 全局/会话开关、规则/planner、冷却、静默时段 |
+| 工具与 MCP | 工具规格、审批、MCP 状态与重连 |
+| 摘要与冷历史 | 摘要、来源回合、原文、工具组、后台重建 |
+| 后台任务 | pending/running/done/failed、重试、辅助模型路由 |
+
+管理页顶部的会话与发言者决定预览、身份和记忆上下文。Web/CLI 的默认发言者为 `local`；其他通道应传真实平台用户 ID。管理列表仅本机管理员可见，聊天注入仍执行可见性过滤。
+
+## 四层记忆 v3
+
+记忆是独立于聊天记录的结构化事实库，静态 `soul.md`/`A_*.md`/`user.md` 不会被记忆自动改写。
+
+| 层 | owner | 可见性 |
+|---|---|---|
+| `world` | 当前租户 | 所有角色、所有会话 |
+| `persona` | 当前角色 | 该角色跨聊天使用，不应包含具体用户隐私 |
+| `persona_person` | 角色 + 稳定 `person_id` | `private` 仅该用户私聊；`shareable` 可用于该用户发言的群聊 |
+| `persona_session` | 角色 + 完整会话 + 可选发言人 | `private` 仅当前发言人；`group` 仅该群共享 |
+
+核心字段包括 `tenant_id/layer/persona_id/person_id/conversation_key/actor_id/audience/kind/content/source/confidence/evidence/supersedes/pinned/origin_conversation`。`owner_key` 由服务端计算，不能由客户端提交；内容 hash 使用规范化正文的 SHA-256，同一 owner/内容去重。`supersedes` 只允许同一 owner，旧记录保留用于审计但检索时排除。
+
+`memory_person_id` 在 S2 由账号绑定解析，没有绑定时使用 `channel:user_id`；不要复用会在 `separate` 下随会话变化的旧 PersonKey。旧 identity 的 `separate/hybrid/same` 继续服务旧身份和关系功能，但不再决定四层记忆可见性。`memory.persona_person_enabled` 可关闭第三层查询；`auto_persona_person` 当前没有自动提升行为。
+
+自动抽取只写当前角色、当前会话、当前发言人的 `persona_session/private`，使用来源回合之前的当前发言人用户消息作为证据，不写群共享、角色自身或世界观。`world/persona/persona_person` 由管理员、自然语言生成确认或文件导入写入。自动抽取和手动导入都经 S10 outbox；外部 Provider 写入使用 durable `external_memory/external_delete` 后台任务，远程调用不在 SQLite 事务内。
+
+检索每回合最多按层查询 5 次：world、persona、persona_person、群共享 session、当前发言人 session。默认层配额为 4/4/4/6、总 top_k=12、最低置信度 0.6；先逐层检索，再按 `world → persona → persona_person → persona_session` 去重合并，世界观优先。Prompt 以独立 `ContextBlock.source` 保留完整块，不放进 system；预算不足按完整块裁剪并记录层数量、id/hash、裁剪原因及用户/会话哈希，不记录正文。
+
+记忆 API（前缀 `/api/v1`）：
+
+| 方法 | 路径 | 行为 |
+|---|---|---|
+| GET/POST | `/memory` | 分层过滤/分页列表；新增 |
+| PUT/DELETE | `/memory/{id}` | 改正文、kind、audience、confidence、pinned / 删除；不可改 owner |
+| GET | `/memory/summary` | 各层/角色计数、旧数据数量、生成可用状态 |
+| POST | `/memory/preview` | 指定会话、发言人、角色、可选层的真实检索 |
+| POST | `/memory/compose` | world/persona 自然语言草稿；不写库 |
+| POST | `/memory/import/preview` | 校验统一文档或 `{document, source}` |
+| POST | `/memory/import` | `{token, hash, on_conflict: skip/replace/supersede}` |
+| GET | `/memory/export` | 统一文档；`/memory-export` 为别名 |
+| GET | `/memory/legacy` | 当前租户可证明的旧记录 |
+| POST | `/memory/legacy/preview` | 旧记录分配预览 |
+| POST | `/memory/{id}/promote` | `{target_layer, confirm:true}`，显式向上提升 |
+| POST | `/memory-extract` | 手动入抽取队列，固定来源回合边界 |
+
+统一导入文档：
+
+```json
+{
+  "schema_version": 1,
+  "items": [
+    {"layer": "world", "kind": "note", "content": "世界观设定", "audience": "shareable"},
+    {"layer": "persona", "persona_id": "shizuku", "content": "角色自身设定"},
+    {"layer": "persona_person", "persona_id": "shizuku", "person_id": "web:alice", "content": "用户偏好", "audience": "private"},
+    {"layer": "persona_session", "persona_id": "shizuku", "conversation_key": "[\"default\",\"web\",\"private\",\"private:existing-id\",null]", "actor_id": "alice", "content": "本次对话事实", "audience": "private"}
+  ]
+}
+```
+
+会话 key 必须是现有完整 key；非 world 层必须填规范角色 id；session 的 person 由发言人解析，客户端不匹配会被拒绝；群共享要求 group 会话、空 actor/person。归属矛盾、未知字段、客户端 id/source/tenant_id、错误类型、已知密钥、空正文或超过 500 字符会被拒绝。文件最大 1 MB、500 条。预览 token/hash 单次使用、10 分钟有效，generation 变化返回 409。
+
+升级/回滚：停止旧服务后启动新版自动升到 v3 并备份；旧记录进入待分配区，需在记忆页逐条指定目标层/角色/用户/会话/发言人，先预览再确认。旧表保留，重复分配默认 skip；无法证明租户的旧记录不显示、不注入，需离线核对。Provider 迁移采用显式导出 → 切换配置 → 预览导入，不提供旧 scope 的静默迁移。
+
+## 工具、审批与 MCP
+
+内置只读工具：`calculate`（有界四则运算，不使用 eval）和 `memory_search`（仅查询当前身份可见记忆）。
+
+插件通过 `ctx.provide('tool:<id>', factory)` 注册，factory 返回 `(ToolSpec, async_callable)`。声明不自动授予 user 权限；未在 `tools.user_allowlist` 中核实的能力按 admin 处理，key 为 `tool:<id>`；MCP key 为 `mcp:<server_id>:<原始工具名>`。
+
+admin 工具每次 call 独立审批：WebUI 聊天室/工具页显示待审批项，交互 CLI 输入 `y` 确认；非交互 CLI 默认拒绝。默认等待 120 秒；拒绝、超时、取消或进程重启后失效。Agent 最多 30 轮，工具默认超时 60 秒、结果最多 8000 字；只读工具可并行，有副作用的工具不自动重试。工具结果按不可信数据边界回灌，最终文本仍经过 SafetyGate。模型不支持 tools/tool_calls 时可关闭 `tools.enabled`。
+
+MCP 只实现工具所需 stdio JSON-RPC：initialize、tools/list（分页）、tools/call、初始化和取消通知；不提供 sampling/resources/prompts、HTTP/SSE 或自动安装。配置示例：
+
+```json
+{"servers":[{"id":"local-echo","enabled":true,"command":".venv/Scripts/python.exe","args":["examples/mcp_echo.py"],"env_names":[]}]}
+```
+
+子进程只继承必要路径/临时目录和 `env_names` 明确列出的变量；断线/超时记录错误，重连不自动重放旧调用，取消通知不能撤销已发生的外部副作用。
+
+## 主动、关系、摘要与后台生命周期
+
+主动需要全局启用和逐会话启用同时满足。规则支持空闲秒数、未回复用户消息、每天 HH:MM 定时和感知线索；默认每日 8 次、冷却 30 分钟、静默 00:30–08:00、`Asia/Shanghai`。`rules` 命中后进行一次无工具主动生成；`planner` 先判断 observe/wait/send。NO_SPEAK 不写用户消息、不发送、不消耗冷却与次数；新用户消息使过期主动计划失效。主动消息仍通过 Kernel 的 S4–S10 保存并标注「主动」。
+
+插件可用 `host_entry` 接管后台生命周期；声明 `replaces_services: [proactive]` 后核心主动调度器让出执行权，停用/卸载并重载后恢复。所有权只代表调度接管，不授予额外发送权限；替代宿主仍须调用可信 `Kernel.handle(..., invocation=TrustedInvocation('proactive', ...))` 并遵守总开关、会话许可、静默、冷却和日上限。当前可替换服务只有 `proactive`。
+
+关系从 0 开始（lover 预设可不同）：好感/信任按正负信号最多 ±5/±3，熟悉度每成功用户回合 +1 或由辅助任务给受限增量；范围 0–100，支持 floors，共享人物更新在提交事务中按增量合并，mood 按会话维护。13 情绪为 happy/excited/soft/concerned/sad/hurt/annoyed/angry/shy/thoughtful/surprised/tired/calm；无动作或文本信号不输出情绪。
+
+压缩默认达到 40 轮或输入达到配置模型窗口 80% 时触发，保留最近 20 轮、至少压缩 3 轮、间隔 180 秒。后台完成后下一轮注入摘要；原文和工具调用组完整保留；失败回退为带来源范围的本地摘要。摘要预算受保护，锁定内容与摘要无法放入总预算时明确失败。
+
+后台任务由 S10 同事务写入 outbox，调用模型时不持有 SQLite 事务；完成后下一轮注入。HTTP/交互 CLI 自动启动 worker 和 scheduler，退出时取消在途任务并保留 pending，启动恢复 running；失败最多自动尝试 3 次，再由管理员重试。后台默认单 worker，同一队列串行；MCP 主子进程在关闭时终止。
+
+## 测试与边界
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\lint-imports.exe
+node --check core/web/app.js
+node --check core/web/m2.js
+node --check core/web/memory.js
+```
+
+自动测试使用 Fake/测试 Provider、临时 SQLite 和本地模拟 MCP，不访问真实 LLM、云记忆或第三方 MCP。HTTP 测试只用本机套接字；Windows 受限沙箱若禁止 socketpair 需改用普通 PowerShell。
+
+系统是本机单用户管理服务，没有公网认证/多管理员隔离。插件为同进程可信代码，导入边界检查不是安全沙箱；不可信插件隔离、QQ/Live2D/语音核心适配仍由外部插件或后续工作包负责。S10 最终聊天提交失败恢复只在当前进程；后台任务使用持久 outbox，两者不要混为一谈。
