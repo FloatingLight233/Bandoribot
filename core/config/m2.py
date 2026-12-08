@@ -9,7 +9,7 @@ def extend(defaults, schema):
     defaults['memory'].update(enabled=True,provider='',extract_after_turns=5,max_items=300,top_k=12,min_confidence=.6,
         layer_limits={'world':4,'persona':4,'persona_person':4,'persona_session':6},total_top_k=12,
         persona_person_enabled=True,auto_persona_person=False)
-    defaults['aux']={'extract':'','summary':'','judge':'','planner':'','proactive':'','relation':''}
+    defaults['aux']={'extract':'','compose':'','summary':'','judge':'','planner':'','proactive':'','relation':''}
     defaults['compression']={'enabled':True,'after_rounds':40,'keep_recent':20,'minimum_rounds':3,'interval_s':180,'model_window':32768}
     defaults['relationship']={'preset':'generic','enforce_floor':False,'floors':{'affection':0,'trust':0,'familiarity':0},'model_extract':False}
     defaults['tools']={'enabled':True,'max_rounds':30,'timeout_s':60,'result_limit':8000,'approval_timeout_s':120,'user_allowlist':[]}

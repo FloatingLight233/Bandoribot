@@ -36,6 +36,12 @@ class OpenAICompatibleProvider:
             raise ProviderError('missing_key', False)
         register_secrets([key])
         start = time.monotonic()
+        if request.params.get('response_format'):
+            event('模型结构化请求', request_id=request.request_id, model=endpoint['model'],
+                  response_format=plain(request.params['response_format']),
+                  message_count=len(request.messages),
+                  system_chars=sum(len(m.get('content') or '') for m in request.messages if m['role']=='system'),
+                  total_message_chars=sum(len(m.get('content') or '') for m in request.messages))
         try:
             async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
                 response = await client.post(endpoint['base_url'].rstrip('/') + '/chat/completions',
@@ -70,15 +76,18 @@ class ModelRouter:
     async def generate(self, packet, ctx, *, tools=()):
         config = ctx.config.values['llm']
         endpoints = config['providers']
-        request = LLMRequest(endpoints[0]['model'] if endpoints else 'fake', packet.messages, tools=tools, request_id=ctx.turn_id)
-        if not endpoints:
+        primary = config.get('primary', '')
+        # Selected core model first; the remaining providers stay as failover.
+        ordered = [e for e in endpoints if e['id'] == primary] + [e for e in endpoints if e['id'] != primary]
+        request = LLMRequest(ordered[0]['model'] if ordered else 'fake', packet.messages, tools=tools, params=packet.generation_params, request_id=ctx.turn_id)
+        if not ordered:
             event('模型调用', turn=ctx.turn_id, provider='fake', model='fake', mode='演示')
             result = await self.fake.generate(request, config['fake_delay'])
             event('模型完成', turn=ctx.turn_id, model='fake', usage=plain(result.usage))
             return result
         banned = set()
         for attempt in range(config['attempts']):
-            eligible = [e for e in endpoints if e['id'] not in banned]
+            eligible = [e for e in ordered if e['id'] not in banned]
             if not eligible:
                 break
             endpoint = eligible[attempt % len(eligible)]

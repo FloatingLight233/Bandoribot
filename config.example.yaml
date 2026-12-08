@@ -52,6 +52,7 @@ budget:
   minimum_rounds: 6
 llm:
   providers: []
+  primary: ''
   timeout: 120
   attempts: 3
   fake_delay: 0.0
@@ -71,6 +72,7 @@ plugins: {}
 config_version: 2
 aux:
   extract: ''
+  compose: ''
   summary: ''
   judge: ''
   planner: ''

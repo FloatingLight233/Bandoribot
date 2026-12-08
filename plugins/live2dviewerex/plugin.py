@@ -250,11 +250,29 @@ class Bridge:
             if audio:
                 messages.append((13500, {'id': slot, 'channel': 0, 'volume': self.cfg('volume', 1.0),
                                         'delay': 0, 'loop': False, 'type': 1, 'sound': audio}))
-            async with aiohttp.ClientSession() as session:
-                async with session.ws_connect(ex_endpoint(self.cfg),
-                                              timeout=10, max_msg_size=48*1024*1024) as ws:
-                    for i, (msg, data) in enumerate(messages, 1):
-                        await asyncio.wait_for(ws.send_json({'msg': msg, 'msgId': i, 'data': data}), 15)
+            # ASR pause affects continuous capture only. Playback ACK is not completion.
+            voice = None
+            pause_token = None
+            factory = frame.state.get('capabilities', {}).get('expression:asr')
+            if audio and factory:
+                try:
+                    voice = factory()
+                    pause_token = await voice.pause('live2dviewerex', '播放回合 ' + frame.turn_id)
+                except ValueError:
+                    voice = None  # Optional ASR plugin may have stopped during this turn.
+            try:
+                async with aiohttp.ClientSession() as session:
+                    async with session.ws_connect(ex_endpoint(self.cfg),
+                                                  timeout=10, max_msg_size=48*1024*1024) as ws:
+                        for i, (msg, data) in enumerate(messages, 1):
+                            await asyncio.wait_for(ws.send_json({'msg': msg, 'msgId': i, 'data': data}), 15)
+            except BaseException:
+                if voice is not None and pause_token:
+                    # Send/ACK failure does not prove the player stopped after partial delivery.
+                    LOG.warning('Playback outcome unknown; continuous ASR remains paused token=%s', pause_token)
+                raise
+            if pause_token:
+                LOG.info('Playback queued; release ASR token on actual playback end: %s', pause_token)
             # EX has no documented playback ACK. Base64 sends a copy, so file lifetime is independent.
             if record is not None and audio:
                 provider.release_audio(record)

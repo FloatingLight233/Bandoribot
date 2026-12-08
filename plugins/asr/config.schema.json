@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "target": {
+      "type": "string",
+      "title": "目标会话 ID",
+      "default": "",
+      "description": "从现有会话中选择语音输入目标。",
+      "x-options-source": "conversations"
+    },
+    "target_channel": {
+      "type": "string",
+      "title": "目标通道（短会话 ID 使用）",
+      "default": "web",
+      "minLength": 1
+    },
+    "user_id": {
+      "type": "string",
+      "title": "语音输入用户 ID",
+      "default": "local",
+      "minLength": 1,
+      "description": "作为真实用户输入提交。QQ 目标请填写对应用户 QQ ID。"
+    },
+    "device": {
+      "type": "integer",
+      "title": "主机麦克风名称",
+      "default": -1,
+      "minimum": -1,
+      "x-options-source": "asr_devices"
+    },
+    "model": {
+      "type": "string",
+      "title": "下载模型",
+      "default": "small",
+      "enum": [
+        "tiny",
+        "base",
+        "small",
+        "medium",
+        "large-v3",
+        "turbo"
+      ]
+    },
+    "model_path": {
+      "type": "string",
+      "title": "本地模型目录（优先，留空使用下载模型）",
+      "default": ""
+    },
+    "language": {
+      "type": "string",
+      "title": "识别语言（空值自动检测）",
+      "default": "zh",
+      "pattern": "^([a-z]{2,3})?$"
+    },
+    "energy_threshold": {
+      "type": "integer",
+      "title": "持续监听音量阈值",
+      "default": 500,
+      "minimum": 50,
+      "maximum": 20000
+    },
+    "silence_seconds": {
+      "type": "number",
+      "title": "持续监听停顿切句秒数",
+      "default": 0.8,
+      "minimum": 0.3,
+      "maximum": 3
+    }
+  }
+}

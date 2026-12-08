@@ -63,6 +63,7 @@ def default_config(**overrides):
     }
     config.update(
         auto_start_gsv=False,
+        ref_audio_path=str(TEST_ROOT / "reference.wav"),
         channels="qq",
         whitelist_groups="123",
         output_dir=str(TEST_ROOT / uuid.uuid4().hex),
@@ -129,9 +130,16 @@ def install_transport(monkeypatch, handler):
     monkeypatch.setattr(PLUGIN.httpx, "AsyncClient", factory)
 
 
-async def run_hooks(plugin, ctx, *, text="今天一起玩吧。", raw=None, turn_id="t1"):
+async def run_hooks(plugin, ctx, *, text="今天一起玩吧。", raw=None, turn_id="t1", voice=""):
     hooks = {hook.stage: hook for hook in ctx.hooks}
     await hooks["ingress"].fn(raw or raw_message(), frame(turn_id))
+    if plugin.settings.translate_enabled:
+        from core.contracts import PromptPacket, LLMResponse
+        packet = PromptPacket("system", ({"role":"system", "content":"system"}, {"role":"user", "content":"hi"}), (), "")
+        hook = next(h for h in ctx.hooks if h.stage == "prompt.compile")
+        await hook.fn(packet, frame(turn_id))
+        response = plugin.extract_core_translation(LLMResponse(json.dumps({"reply":text,"voice_translation":voice}, ensure_ascii=False)), frame(turn_id))
+        text = response.text
     await hooks["delivery"].fn(delivery_plan(text), frame(turn_id))
     await plugin.wait_idle()
 
@@ -337,10 +345,9 @@ async def test_translation_uses_target_language(monkeypatch):
         translate_api_key="test-key",
     )
 
-    await run_hooks(plugin, ctx, text="今天一起玩吧。")
+    await run_hooks(plugin, ctx, text="今天一起玩吧。", voice="こんにちは")
 
-    assert captured["translate_payload"]["model"] == "translator"
-    assert captured["translate_payload"]["messages"][1]["content"] == "今天一起玩吧。"
+    assert "translate_payload" not in captured
     assert captured["tts_payload"]["text"] == "こんにちは"
     assert captured["tts_payload"]["text_lang"] == "all_ja"
     record = read_latest(plugin)
@@ -396,7 +403,7 @@ async def test_translation_skipped_when_text_already_target(monkeypatch):
     assert all(not path.endswith("/chat/completions") for path in calls)
     record = read_latest(plugin)
     assert record["text_lang"] == "all_ja"
-    assert record["translate_note"] == "already_all_ja"
+    assert record["translate_note"] == ""
 
 
 @pytest.mark.asyncio
@@ -518,6 +525,8 @@ def test_plugin_manager_loads_manifest():
     assert item["state"] == "enabled"
     assert [(hook.stage, hook.op) for hook in manager.hooks] == [
         ("ingress", "observe"),
+        ("llm.invoke", "transform"),
+        ("prompt.compile", "transform"),
         ("delivery", "observe"),
     ]
 
@@ -661,3 +670,120 @@ async def test_cleanup_preserves_newer_indexes(monkeypatch):
     assert plugin.cleanup_expired_audio() == 1
     assert read_latest(plugin)["turn_id"] == "new"
     assert Path(latest["absolute_file"]).exists()
+
+
+def test_core_translation_envelope_is_private_and_turn_scoped():
+    from core.contracts import PromptPacket, LLMResponse
+    plugin, ctx = make_plugin(translate_enabled=True)
+    plugin.remember_ingress(raw_message(), frame("one"))
+    packet = PromptPacket("system", ({"role":"system","content":"system"},{"role":"user","content":"hi"}), (), "")
+    prepared = plugin.prepare_core_translation(packet, frame("one"))
+    assert 'voice_translation' in prepared.system
+    response = plugin.extract_core_translation(LLMResponse('{"reply":"你好","voice_translation":"こんにちは"}'), frame("one"))
+    assert response.text == "你好"
+    assert plugin._turn_meta['one']['core_voice_text'] == "こんにちは"
+    other = LLMResponse('另一个回合')
+    assert plugin.extract_core_translation(other, frame("two")) is other
+    malformed = plugin.extract_core_translation(LLMResponse('{"reply":"你好", "voice_translation":'), frame("one"))
+    assert malformed.text == '你好'
+
+
+def test_translation_disabled_does_not_modify_main_request():
+    from core.contracts import PromptPacket
+    plugin, _ = make_plugin(translate_enabled=False)
+    plugin.remember_ingress(raw_message(), frame("one"))
+    packet = PromptPacket("system", ({"role":"system","content":"system"},), (), "")
+    assert plugin.prepare_core_translation(packet, frame("one")) is packet
+
+
+def test_core_command_response_bypasses_translation_protocol():
+    from core.contracts import LLMResponse
+    plugin, _ = make_plugin(translate_enabled=True)
+    plugin.remember_ingress(raw_message(), frame("command"))
+    plugin._turn_meta["command"]["core_translation_requested"] = True
+    response = LLMResponse("命令执行成功", model="command")
+    assert plugin.extract_core_translation(response, frame("command")) is response
+
+
+@pytest.mark.parametrize("text", ["汐见萤是……", "普通回复，包含引号和换行。\n第二行。"])
+def test_plain_core_reply_is_preserved_when_protocol_ignored(text):
+    from core.contracts import LLMResponse
+    plugin, _ = make_plugin(translate_enabled=True)
+    plugin.remember_ingress(raw_message(), frame("plain"))
+    plugin._turn_meta['plain']['core_translation_requested'] = True
+    response = LLMResponse(text)
+    assert plugin.extract_core_translation(response, frame("plain")) is response
+    assert 'core_voice_text' not in plugin._turn_meta['plain']
+
+
+@pytest.mark.asyncio
+async def test_broken_envelope_does_not_synthesize_error_message():
+    from core.contracts import LLMResponse
+    plugin, _ = make_plugin(translate_enabled=True)
+    plugin.remember_ingress(raw_message(), frame("broken"))
+    plugin._turn_meta['broken']['core_translation_requested'] = True
+    response = plugin.extract_core_translation(LLMResponse('{"reply":"truncated'), frame("broken"))
+    assert response.text == '回复生成失败，请重试。'
+    plugin.on_delivery(delivery_plan(response.text), frame("broken"))
+    assert not plugin._tasks
+
+
+@pytest.mark.asyncio
+async def test_core_translation_passes_json_mode_to_model_router():
+    from core.contracts import PromptPacket, LLMResponse
+    from core.services.llm import ModelRouter
+    plugin, _ = make_plugin(translate_enabled=True)
+    plugin.remember_ingress(raw_message(), frame("json"))
+    packet = PromptPacket("system", ({"role":"system","content":"system"},{"role":"user","content":"hi"}), (), "")
+    prepared = plugin.prepare_core_translation(packet, frame("json"))
+    class Provider:
+        async def generate(self, request, endpoint, timeout):
+            assert request.params['response_format']['type'] == 'json_object'
+            return LLMResponse('{"reply":"你好","voice_translation":"こんにちは"}')
+    config = {'llm':{'providers':[{'id':'test','model':'test'}], 'primary':'test', 'attempts':1, 'timeout':10}}
+    context = SimpleNamespace(config=SimpleNamespace(values=config), turn_id='json', trace=[])
+    result = await ModelRouter(real=Provider()).generate(prepared, context)
+    assert plugin.extract_core_translation(result, frame('json')).text == '你好'
+    assert plugin._turn_meta['json']['core_voice_text'] == 'こんにちは'
+
+
+@pytest.mark.asyncio
+async def test_multiple_paragraphs_merge_all_wav_frames(monkeypatch):
+    texts = []
+    async def handler(request):
+        payload = json.loads(request.content)
+        texts.append(payload['text'])
+        assert payload['split_bucket'] is False
+        assert payload['batch_size'] == 1
+        return httpx.Response(200, content=AUDIO)
+    install_transport(monkeypatch, handler)
+    plugin, ctx = make_plugin()
+    await run_hooks(plugin, ctx, text='哎呀，萤同学吗？♪\n\n她是我们乐队的主唱，也是我最喜欢的天才哦。')
+    record = read_latest(plugin)
+    assert len(texts) == 2
+    assert '主唱' in texts[1]
+    assert record['wav']['duration_seconds'] == pytest.approx(.2)
+    with wave.open(record['absolute_file'], 'rb') as wav:
+        assert wav.getnframes() == 3200
+
+
+def test_speech_cleaning_removes_nonspoken_decorations():
+    assert PLUGIN.clean_reply_text('哎呀，萤同学吗？♪\n她是主唱哦♡') == '哎呀，萤同学吗？\n她是主唱哦'
+
+
+def test_translation_protocol_after_context_and_json_string_unwrapped():
+    from core.contracts import PromptPacket, LLMResponse
+    plugin, _ = make_plugin(translate_enabled=True)
+    plugin.remember_ingress(raw_message(), frame('order'))
+    original = '问题\n[动态上下文]\n严格遵守：单次回复字数不超过50字'
+    packet = PromptPacket('人设', ({'role':'system','content':'人设'},{'role':'user','content':original}), (), '')
+    prepared = plugin.prepare_core_translation(packet, frame('order'))
+    assert prepared.system.startswith('人设')
+    assert '字数限制' not in prepared.system
+    assert '50字' not in prepared.system
+    assert '只算 reply' not in prepared.messages[-1]['content']
+    assert prepared.messages[-1]['content'].startswith(original)
+    assert prepared.messages[-1]['content'].endswith('不要只返回带引号的原文。')
+    result = plugin.extract_core_translation(LLMResponse(json.dumps('你好',ensure_ascii=False)), frame('order'))
+    assert result.text == '你好'
+    assert 'core_voice_text' not in plugin._turn_meta['order']

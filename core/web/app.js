@@ -10,10 +10,39 @@ function resourceMeaningsValue(input){
   const empty=new Set((input.resourceNames||[]).flatMap(name=>[name+':',name+'：']));
   return input.value.split('\n').filter(line=>line.trim()&&!empty.has(line.trim())).join('\n');
 }
+function pluginModelOptions(response,value){
+  const values=response.values;
+  const providers=values.llm.providers;
+  const planner=values.aux?.planner;
+  const fallback=planner?'跟随核心 planner（'+planner+'）':'跟随核心默认模型路由';
+  const options=[{value:'',label:fallback},...providers.map(p=>({value:p.id,label:p.id+' · '+p.model}))];
+  if(value&&!providers.some(p=>p.id===value))options.push({value,label:value+'（已不可用）'});
+  return options;
+}
 function card(title,desc){const c=node('div',undefined,'card');if(title)c.append(node('h2',title));if(desc)c.append(node('p',desc,'muted'));return c;}
 function field(parent,label,value,type='text'){const l=node('label',label);const input=node('input');input.type=type;input.value=value; l.append(input);parent.append(l);return input;}
 async function refreshStatus(){try{const s=await api('/status');$('#mode').textContent=s.demo?'演示模式 · Fake LLM':'真实模型已配置';$('#mode').classList.toggle('demo',s.demo);return s;}catch(e){$('#mode').textContent='连接失败';throw e;}}
 async function render(){if(state.flowTimer){clearInterval(state.flowTimer);state.flowTimer=null;}const page=location.hash.slice(1)||'overview';if(state.dirty&&page!==state.page&&!confirm('配置尚未保存，确定离开？')){location.hash=state.page;return;}state.dirty=false;state.page=page in titles?page:'overview';$('#title').textContent=titles[state.page];document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.hash==='#'+state.page));document.body.classList.remove('menu-open');const content=$('#content');content.replaceChildren();content.className='';notice();try{await refreshStatus();await views[state.page](content);}catch(e){notice(e.message);}}
+function readProvider(c){
+  const provider=Object.fromEntries(Object.entries(c.refs).map(([key,input])=>[key,input.value.trim()]));
+  provider.clear_api_key=c.clearKey.checked&&!provider.api_key;
+  return provider;
+}
+function providerProbeSummary(result){
+  if(!result.ok)return '测试失败：'+(result.error||'提供商未返回有效回复');
+  const ms=value=>typeof value==='number'&&Number.isFinite(value)?Math.round(value)+' ms':'未提供';
+  const speedValue=value=>typeof value==='number'&&Number.isFinite(value)?value.toFixed(2)+' Token/s':'无法计算';
+  const speed=typeof result.tokens_per_second==='number'&&Number.isFinite(result.tokens_per_second)
+    ?speedValue(result.tokens_per_second)+'，端到端 '+speedValue(result.overall_tokens_per_second)
+    :'无法计算（提供商未返回输出 Token 用量）';
+  return '可用 · 首字延迟 '+ms(result.first_token_ms)+' · 总耗时 '+ms(result.total_ms)+' · 输出 '+(result.completion_tokens??'未知')+' Token · 生成速度 '+speed+'。生成速度按输出 Token 数 ÷ 首字后的生成耗时计算。';
+}
+function providerChoiceOptions(values,fallback,selected){
+  const providers=values.llm?.providers||[];
+  const options=[{value:'',label:fallback},...providers.map(p=>({value:p.id,label:p.id+' · '+(p.model||'未命名模型')}))];
+  if(selected&&!providers.some(p=>p.id===selected))options.push({value:selected,label:selected+'（不存在，请重新选择）'});
+  return options;
+}
 function personaCreateForm(host){
   const panel=node('details',undefined,'card');panel.append(node('summary','＋ 新增人格'));
   const name=field(panel,'人格名称','');const id=field(panel,'人格 ID（可选，留空自动生成）','');
@@ -22,7 +51,7 @@ function personaCreateForm(host){
   panel.append(node('p','普通 .md 自动作为 A_ 人设文件；soul.md、user.md 保留原用途。可导入后编辑，也可直接填写。字数仅提示，不阻止保存。','muted'));
   const editors=node('div');panel.append(editors);let entries=[];
   function show(files){editors.replaceChildren();entries=Object.entries(files).map(([filename,text])=>{
-    const l=node('label',filename);const area=node('textarea');area.className='persona-text';area.value=text;area.setAttribute('aria-label','新人格 '+filename);l.append(area);editors.append(l);
+    const l=node('label',filename);const area=node('textarea');area.className='persona-text';area.value=text;area.setAttribute('aria-label','新人格 '+filename);l.append(area);if(filename==='user.md')l.append(node('small','如需设置回复字数限制，请注明“仅限制原文”，以免影响附加输出。','muted'));editors.append(l);
     return {filename,original:text,initial:area.value,area};
   });}
   show({'A_persona.md':''});
@@ -40,13 +69,15 @@ function personaCreateForm(host){
 const views={
  async overview(host){const [s,usage]=await Promise.all([api('/status'),api('/usage')]);const hero=node('div',undefined,'hero');hero.append(node('span','核心已就绪','pill'),node('h2','让每一次对话，都有清晰的来路。'));hero.append(node('p','从输入归一化到原子提交，11 个阶段共同组成可追踪、可替换、彼此隔离的聊天核心。'));hero.append(button('开始对话 →',()=>{location.hash='chat';}));host.append(hero);const grid=node('div',undefined,'grid');for(const [name,value,desc] of [['对话回合',s.turns,'已提交的本地回合'],['会话',s.conversations,'历史与上下文独立保存'],['正在处理',s.active_turns,'可随时停止当前生成']]){const c=card(name,desc);c.append(node('div',String(value),'stat'));grid.append(c);}const flow=card('核心流水线','每个阶段均执行契约校验；提交阶段只开放受限子步骤。');flow.classList.add('wide');flow.append(node('pre','S0 接入 → S1 归一化 → S2 身份 → S3 触发\nS4 上下文 → S5 Prompt → S6 模型 → S7 校验\nS8 分段 → S9 发送 → S10 提交'));grid.append(flow);if(s.demo){const c=card('当前使用演示模型','无需密钥即可验证核心、人格与插件；在核心配置中添加 OpenAI-compatible 提供商后开始真实聊天。');c.classList.add('wide');grid.append(c);}if(s.recent_errors.length||s.failed_commits.length){const c=card('近期异常');for(const e of s.recent_errors)c.append(node('p',e.turn_id+' · '+e.outcome,'muted'));for(const tid of s.failed_commits)c.append(button('仅重试提交 '+tid.slice(0,8),async()=>{await api('/turns/'+tid+'/retry-commit','POST');await render();}));c.classList.add('wide');grid.append(c);}const usageCard=card('Token 消耗','按最近保存的回合 trace 汇总；包含主模型、Agent 轮次和辅助任务。');usageCard.classList.add('wide');const totals=usage.total||{};const statRow=node('div',undefined,'usage-stats');for(const [label,value] of [['总 Token',totals.total||0],['输入',totals.prompt||0],['输出',totals.completion||0]]){const box=node('div',undefined,'usage-stat');box.append(node('strong',String(value)),node('span',label));statRow.append(box);}usageCard.append(statRow);
 const convTable=node('table');const head=node('tr');for(const label of ['会话','回合','输入','输出','合计'])head.append(node('th',label));convTable.append(head);for(const row of (usage.by_conversation||[]).slice(0,8)){const tr=node('tr');tr.append(node('td',row.conversation_title||row.conversation_key.slice(0,16)),node('td',String(row.turns)),node('td',String(row.prompt)),node('td',String(row.completion)),node('td',String(row.total)));convTable.append(tr);}usageCard.append(convTable);const callDetail=node('details');callDetail.append(node('summary','最近单次调用'));const callTable=node('table');const ch=node('tr');for(const label of ['时间','会话','类型','输入','输出','合计'])ch.append(node('th',label));callTable.append(ch);for(const row of (usage.calls||[]).slice(0,12)){const tr=node('tr');tr.append(node('td',new Date(row.created_at*1000).toLocaleTimeString()),node('td',(row.conversation_title||'').slice(0,18)),node('td',row.task||row.kind),node('td',String(row.prompt)),node('td',String(row.completion)),node('td',String(row.total)));callTable.append(tr);}callDetail.append(callTable);usageCard.append(callDetail);grid.append(usageCard);host.append(grid);},
- async chat(host){state.conversations=await api('/conversations');state.personas=await api('/personas');if(!state.conversations.length){await api('/conversations','POST',{});state.conversations=await api('/conversations');}if(!state.conversations.some(c=>c.key===state.conversation))state.conversation=state.conversations[0].key;const layout=node('div',undefined,'chat-layout');const sessions=card('会话');sessions.classList.add('sessions');sessions.append(button('＋ 新会话',async()=>{const c=await api('/conversations','POST',{title:'会话 '+(state.conversations.length+1)});state.conversation=c.key;state.draft='';await render();}));for(const c of state.conversations){const row=node('div',undefined,'session-row');const pick=button(c.title,async()=>{state.draft=$('#message')?.value||'';state.conversation=c.key;state.draft='';await render();},'session'+(c.key===state.conversation?' selected':''));pick.title=c.title;pick.dataset.channel=c.channel||'web';const acts=node('div',undefined,'session-actions');acts.append(button('✎',async()=>{const title=prompt('重命名会话',c.title);if(title===null)return;const next=title.trim();if(!next)return;await api('/conversations/'+encodeURIComponent(c.key),'PUT',{title:next});state.conversations=await api('/conversations');await render();notice('会话已重命名。');},'session-action'));acts.append(button('✕',async()=>{if(!confirm('删除会话「'+c.title+'」？消息、回合和会话级记忆会被删除。'))return;await api('/conversations/'+encodeURIComponent(c.key),'DELETE');state.optimistic=state.optimistic.filter(x=>x.conversation!==c.key);state.active.delete(c.key);state.conversations=await api('/conversations');if(state.conversation===c.key)state.conversation=state.conversations[0]?.key||null;await render();notice('会话已删除。');},'session-action danger'));row.append(pick,acts);sessions.append(row);}const main=card();main.classList.add('chat-main');const toolbar=node('div',undefined,'chat-toolbar');const currentConversation=state.conversations.find(c=>c.key===state.conversation);const external=currentConversation?.can_send===false;toolbar.append(node('strong',external?'外部通道记录 · '+currentConversation.channel:'本地聊天室'));const select=node('select');select.setAttribute('aria-label','会话人格');select.disabled=external;const reset=node('option','跟随默认人格');reset.value='';select.append(reset);for(const p of state.personas){const o=node('option',p.name);o.value=p.id;select.append(o);}select.value=state.conversations.find(c=>c.key===state.conversation)?.persona||'';select.addEventListener('change',async()=>{try{await api('/personas/binding','PUT',{conversation_key:state.conversation,persona:select.value});notice('人格绑定已更新，下一轮生效。');}catch(e){notice(e.message);}});toolbar.append(select);const messages=node('div',undefined,'messages');messages.id='messages';const composer=node('div',undefined,'composer');const text=node('textarea');text.id='message';text.disabled=external;text.placeholder=external?'此会话来自外部通道，请在原通道发送消息。':'发送消息，开始对话…';text.setAttribute('aria-label','消息');text.value=state.draft;text.addEventListener('input',()=>state.draft=text.value);const controls=node('div',undefined,'row');const status=node('span','Enter 发送 · Shift+Enter 换行','hint');status.id='chat-status';const actions=node('div',undefined,'row');const stop=button('停止',async()=>{const tid=state.active.get(state.conversation);if(tid&&tid!=='submitting')await api('/turns/'+tid+'/cancel','POST');},'danger');stop.id='stop';const send=button('发送 ↑',sendMessage,'primary');send.id='send';send.dataset.managed='1';text.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send.click();}});actions.append(stop,send);controls.append(status,actions);composer.append(text,controls);main.append(toolbar,messages,composer);layout.append(sessions,main);host.append(layout);await loadMessages();updateChatControls();},
+ async chat(host){state.conversations=await api('/conversations');state.personas=await api('/personas');if(!state.conversations.length){await api('/conversations','POST',{});state.conversations=await api('/conversations');}if(!state.conversations.some(c=>c.key===state.conversation))state.conversation=state.conversations[0].key;const layout=node('div',undefined,'chat-layout');const sessions=card('会话');sessions.classList.add('sessions');sessions.append(button('＋ 新会话',async()=>{const c=await api('/conversations','POST',{title:'会话 '+(state.conversations.length+1)});state.conversation=c.key;state.draft='';await render();}));for(const c of state.conversations){const row=node('div',undefined,'session-row');const pick=button(c.title,async()=>{state.draft=$('#message')?.value||'';state.conversation=c.key;state.draft='';await render();},'session'+(c.key===state.conversation?' selected':''));pick.title=c.title;pick.dataset.channel=c.channel||'web';const acts=node('div',undefined,'session-actions');acts.append(button('✎',async()=>{const title=prompt('重命名会话',c.title);if(title===null)return;const next=title.trim();if(!next)return;await api('/conversations/'+encodeURIComponent(c.key),'PUT',{title:next});state.conversations=await api('/conversations');await render();notice('会话已重命名。');},'session-action'));acts.append(button('✕',async()=>{if(!confirm('删除会话「'+c.title+'」？消息、回合和会话级记忆会被删除。'))return;await api('/conversations/'+encodeURIComponent(c.key),'DELETE');state.optimistic=state.optimistic.filter(x=>x.conversation!==c.key);state.active.delete(c.key);state.conversations=await api('/conversations');if(state.conversation===c.key)state.conversation=state.conversations[0]?.key||null;await render();notice('会话已删除。');},'session-action danger'));row.append(pick,acts);sessions.append(row);}const main=card();main.classList.add('chat-main');const toolbar=node('div',undefined,'chat-toolbar');const currentConversation=state.conversations.find(c=>c.key===state.conversation);const external=currentConversation?.can_send===false;toolbar.append(node('strong',external?'外部通道记录 · '+currentConversation.channel:'本地聊天室'));const select=node('select');select.setAttribute('aria-label','会话人格');select.disabled=external;const reset=node('option','跟随默认人格');reset.value='';select.append(reset);for(const p of state.personas){const o=node('option',p.name);o.value=p.id;select.append(o);}select.value=state.conversations.find(c=>c.key===state.conversation)?.persona||'';select.addEventListener('change',async()=>{try{await api('/personas/binding','PUT',{conversation_key:state.conversation,persona:select.value});notice('人格绑定已更新，下一轮生效。');}catch(e){notice(e.message);}});toolbar.append(select);if(currentConversation){const id=node('small','会话 ID：'+JSON.parse(currentConversation.key)[3],'muted');id.title='主动回复白名单使用此 ID；会话改名不会改变 ID';toolbar.append(id);}const messages=node('div',undefined,'messages');messages.id='messages';const composer=node('div',undefined,'composer');const text=node('textarea');text.id='message';text.disabled=external;text.placeholder=external?'此会话来自外部通道，请在原通道发送消息。':'发送消息，开始对话…';text.setAttribute('aria-label','消息');text.value=state.draft;text.addEventListener('input',()=>state.draft=text.value);const controls=node('div',undefined,'row');const status=node('span','Enter 发送 · Shift+Enter 换行','hint');status.id='chat-status';const actions=node('div',undefined,'row');const stop=button('停止',async()=>{const tid=state.active.get(state.conversation);if(tid&&tid!=='submitting')await api('/turns/'+tid+'/cancel','POST');},'danger');stop.id='stop';const send=button('发送 ↑',sendMessage,'primary');send.id='send';send.dataset.managed='1';text.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send.click();}});actions.append(stop,send);controls.append(status,actions);composer.append(text,controls);main.append(toolbar,messages,composer);layout.append(sessions,main);host.append(layout);await loadMessages();updateChatControls();},
  async config(host){
   const response=await api('/config');
   const values=response.values;
   state.config=values;
   const stack=node('div',undefined,'stack');
   const models=card('模型提供商','可直接填写 API Key，保存后新回合生效；密钥不会回显。也可使用环境变量。Base URL 填写提供商的 API 根地址。');
+  const core=selectField(models,'核心模型（主对话）',providerChoiceOptions(values,'自动（使用列表第一个提供商）',values.llm.primary||''),values.llm.primary||'');
+  models.append(node('p','核心模型用于聊天回复与工具调用；调用失败时仍会按「最多调用次数」切换到其他提供商。记忆抽取与草稿模型在「记忆」页单独设置。','muted'));
   const list=node('div');models.append(list);
   function provider(p){
     const c=node('div',undefined,'provider');
@@ -59,8 +90,24 @@ const convTable=node('table');const head=node('tr');for(const label of ['会话'
     const clearLabel=node('label');const clear=node('input');clear.type='checkbox';clear.className='key-clear';
     clearLabel.append(clear,document.createTextNode(' 清除已保存的 API Key（填写新值则替换）'));
     c.clearKey=clear;c.refs=refs;
+    const result=node('p','尚未测试。测试会发送一次最多 256 Token 的生成请求，可能产生少量费用。','muted');
+    result.setAttribute('role','status');result.setAttribute('aria-live','polite');
+    let revision=0;
+    c.addEventListener('input',()=>{revision++;result.textContent='配置已修改，请重新测试。';});
+    const test=button('测试可用性与 Token 速度',async()=>{
+      const version=revision;
+      test.textContent='正在测试…';result.textContent='正在连接并生成测试文本，请稍候…';
+      try{
+        const seconds=Number(timeout.value);
+        const body={provider:readProvider(c)};
+        if(Number.isFinite(seconds)&&seconds>=1&&seconds<=120)body.timeout=seconds;
+        const outcome=await api('/providers/test','POST',body);
+        result.textContent=version===revision?providerProbeSummary(outcome):'测试期间配置已修改，请重新测试当前配置。';
+      }catch(e){result.textContent=version===revision?'测试失败：'+e.message:'测试期间配置已修改，请重新测试当前配置。';}
+      finally{test.textContent='测试可用性与 Token 速度';}
+    });
     c.append(fs,node('p',p.api_key_configured?'密钥状态：已保存。直接填写的新密钥优先于环境变量。':'密钥状态：未保存。可直接填写，也可留空并设置环境变量。','muted'),clearLabel,
-      button('移除此提供商',()=>{c.remove();state.dirty=true;},'danger'));
+      test,result,button('移除此提供商',()=>{if(core.value===refs.id.value.trim())core.value='';c.remove();state.dirty=true;},'danger'));
     list.append(c);
   }
   values.llm.providers.forEach(provider);
@@ -80,12 +127,14 @@ const convTable=node('table');const head=node('tr');for(const label of ['会话'
     let next;
     if(advancedChanged){next=JSON.parse(editor.value);}else{
       next=structuredClone(values);
-      next.llm.providers=[...list.children].map(c=>({...Object.fromEntries(Object.entries(c.refs).map(([k,v])=>[k,v.value.trim()])),clear_api_key:c.clearKey.checked&&!c.refs.api_key.value.trim()}));
+      next.llm.providers=[...list.children].map(readProvider);
+      next.llm.primary=core.value;
       for(const[k,input]of Object.entries(refs))next.budget[k]=Number(input.value);
       next.trigger.prefixes=prefixes.value.split(',').map(x=>x.trim()).filter(Boolean);
       // Trigger names live with each persona; the legacy global list is left untouched.
       next.llm.timeout=Number(timeout.value);next.llm.attempts=Number(attempts.value);
     }
+    if(next.llm?.primary&&!next.llm.providers?.some(p=>p.id===next.llm.primary))next.llm.primary='';
     for(const[index,p]of(next.llm?.providers||[]).entries()){
       if(p.key_env&&!/^[A-Za-z_][A-Za-z0-9_]*$/.test(p.key_env))throw Error('第 '+(index+1)+' 个模型提供商：API Key 请填入直接输入框，环境变量名仅允许字母、数字和下划线。');
     }
@@ -93,13 +142,13 @@ const convTable=node('table');const head=node('tr');for(const label of ['会话'
   },'primary');
   stack.addEventListener('input',()=>state.dirty=true);stack.append(models,settings,advanced,save);host.append(stack);
  },
- async personas(host){host.className='stack';personaCreateForm(host);const ps=await api('/personas');let def='';try{def=(await api('/personas/default')).default;}catch(e){def='';}const top=card('默认人格','新会话和未单独绑定人格的会话使用这里的选择。');const fs=node('div',undefined,'fields');const pick=selectField(fs,'默认人格',ps.map(p=>({value:p.id,label:p.name+' · '+p.id})),def);top.append(fs,button('保存默认人格',async()=>{const value=await api('/personas/default','PUT',{persona:pick.value});await render();notice('默认人格已更新为 '+value.default+'。');},'primary'));host.append(top);const grid=node('div',undefined,'grid');for(const p of ps){const d=document.createElement('details');d.className='card persona-card';const summary=document.createElement('summary');summary.append(node('strong',p.name),node('span',' · '+p.id+' · v'+p.version,'muted'));if(p.id===def)summary.append(node('span','默认','pill'));summary.append(node('span',' · 人设 '+p.persona_chars+' 字 · user '+p.user_chars+' 字','muted'));if(p.over_recommended)summary.append(node('span','超出建议字数（可正常保存）','pill demo'));d.append(summary);const body=node('div',undefined,'persona-body');d.append(body);d.addEventListener('toggle',async()=>{if(!d.open||d.dataset.loaded)return;d.dataset.loaded='1';body.append(node('p','加载中…','muted'));try{const info=await api('/personas/'+encodeURIComponent(p.id));body.replaceChildren();body.append(node('p','建议 A+soul ≤ '+info.recommended_persona_chars+' 字，user.md ≤ '+info.recommended_user_chars+' 字；仅提示，不截断或阻止保存。长人设聊天时请按需调整总预算。','muted'));const trig=field(body,'触发名字（逗号分隔，随该人格生效）',(info.trigger_names||[]).join(','));const editors={};for(const f of info.files){const label=node('label',f.name+(f.name==='user.md'?'（可留空，建议 2000 字，无硬性上限）':''));const ta=node('textarea');ta.className='persona-text';ta.value=f.text;ta.setAttribute('aria-label',f.name);label.append(ta);body.append(label);editors[f.name]=ta;}body.append(button('保存人格',async()=>{const files=Object.fromEntries(Object.entries(editors).map(([name,area])=>[name,area.value]));const trigger_names=trig.value.split(',').map(x=>x.trim()).filter(Boolean);await api('/personas/'+encodeURIComponent(p.id),'PUT',{files,trigger_names});await render();notice('人格已保存，下一轮生效。');},'primary'));}catch(e){body.replaceChildren(node('p',e.message,'muted'));}});grid.append(d);}host.append(grid);},
+ async personas(host){host.className='stack';personaCreateForm(host);const ps=await api('/personas');let def='';try{def=(await api('/personas/default')).default;}catch(e){def='';}const top=card('默认人格','新会话和未单独绑定人格的会话使用这里的选择。');const fs=node('div',undefined,'fields');const pick=selectField(fs,'默认人格',ps.map(p=>({value:p.id,label:p.name+' · '+p.id})),def);top.append(fs,button('保存默认人格',async()=>{const value=await api('/personas/default','PUT',{persona:pick.value});await render();notice('默认人格已更新为 '+value.default+'。');},'primary'));host.append(top);const grid=node('div',undefined,'grid');for(const p of ps){const d=document.createElement('details');d.className='card persona-card';const summary=document.createElement('summary');summary.append(node('strong',p.name),node('span',' · '+p.id+' · v'+p.version,'muted'));if(p.id===def)summary.append(node('span','默认','pill'));summary.append(node('span',' · 人设 '+p.persona_chars+' 字 · user '+p.user_chars+' 字','muted'));if(p.over_recommended)summary.append(node('span','超出建议字数（可正常保存）','pill demo'));d.append(summary);const body=node('div',undefined,'persona-body');d.append(body);d.addEventListener('toggle',async()=>{if(!d.open||d.dataset.loaded)return;d.dataset.loaded='1';body.append(node('p','加载中…','muted'));try{const info=await api('/personas/'+encodeURIComponent(p.id));body.replaceChildren();body.append(node('p','建议 A+soul ≤ '+info.recommended_persona_chars+' 字，user.md ≤ '+info.recommended_user_chars+' 字；仅提示，不截断或阻止保存。长人设聊天时请按需调整总预算。','muted'));const trig=field(body,'触发名字（逗号分隔，随该人格生效）',(info.trigger_names||[]).join(','));const editors={};for(const f of info.files){const label=node('label',f.name+(f.name==='user.md'?'（可留空，建议 2000 字，无硬性上限）':''));const ta=node('textarea');ta.className='persona-text';ta.value=f.text;ta.setAttribute('aria-label',f.name);label.append(ta);if(f.name==='user.md')label.append(node('small','如需设置回复字数限制，请注明“仅限制原文”，以免影响附加输出。','muted'));body.append(label);editors[f.name]=ta;}body.append(button('保存人格',async()=>{const files=Object.fromEntries(Object.entries(editors).map(([name,area])=>[name,area.value]));const trigger_names=trig.value.split(',').map(x=>x.trim()).filter(Boolean);await api('/personas/'+encodeURIComponent(p.id),'PUT',{files,trigger_names});await render();notice('人格已保存，下一轮生效。');},'primary'));}catch(e){body.replaceChildren(node('p',e.message,'muted'));}});grid.append(d);}host.append(grid);},
  async plugins(host){
   host.className='stack';
   const ps=await api('/plugins');
   const versionText=value=>/^v/i.test(String(value))?String(value):'v'+value;
   const pluginPersonas=await api('/personas');
-  const pluginModels=(await api('/config')).llm?.providers||[];
+  const pluginConfig=await api('/config');
   const stageMap={ingress:'S0 接入',normalize:'S1 归一化',session:'S2 身份',trigger:'S3 触发',context:'S4 上下文','prompt.compile':'S5 Prompt','llm.invoke':'S6 模型',validate:'S7 校验',delivery:'S8 分段',send:'S9 发送',commit:'S10 提交','commit.memory':'S10 记忆','commit.relation':'S10 关系','commit.audit':'S10 审计'};
   const top=card('已加载插件','仅加载本地受信插件。点击插件卡片展开设置；保存或切换开关后立即应用，下一回合生效。');
   top.append(button('重载全部插件',async()=>{await api('/plugins/reload','POST');await render();notice('插件已重载。');}));
@@ -107,6 +156,24 @@ const convTable=node('table');const head=node('tr');for(const label of ['会话'
   const list=node('div',undefined,'plugin-list');
   function schemaField(parent,key,definition,value,path,readers){
     const label=definition.title||key;const type=definition.type;
+    if(['conversations','asr_devices'].includes(definition['x-options-source'])){
+      const microphone=definition['x-options-source']==='asr_devices';
+      const input=selectField(parent,label,[{value:String(value??''),label:microphone?'正在读取麦克风名称…':(value||'请选择会话')}],String(value??''));
+      const refresh=async()=>{
+        const selected=input.value;
+        try{
+          const result=microphone?await api('/plugins/asr/editor','POST',{operation:'devices'}):await api('/conversations');
+          if(result.status==='error')throw Error(result.error);
+          const options=microphone?[{value:'-1',label:'系统默认麦克风'},...result.devices.map(d=>({value:String(d.id),label:d.name}))]:[{value:'',label:'请选择现有会话'},...result.map(c=>({value:c.key,label:(c.title||'未命名会话')+' · '+JSON.parse(c.key)[1]+' · '+JSON.parse(c.key)[3]}))];
+          if(selected&&!options.some(o=>o.value===selected))options.push({value:selected,label:microphone?'原麦克风不可用，请重新选择':'原会话不可用，请重新选择'});
+          input.replaceChildren();for(const o of options){const item=node('option',o.label);item.value=o.value;input.append(item);}input.value=selected;
+        }catch(e){
+          input.replaceChildren();const unavailable=node('option',microphone?e.message:'会话列表读取失败，请刷新');unavailable.value=selected;input.append(unavailable);
+        }
+      };
+      parent.append(button(microphone?'刷新麦克风':'刷新会话',refresh));refresh();
+      readers.push({path,read:()=>microphone?Number(input.value):input.value});return;
+    }
     if(definition.description)parent.append(node('p',definition.description,'muted'));
     if(definition['x-options-source']==='channels'){
       const input=field(parent,label,Array.isArray(value)?value.join(','):value||'');
@@ -117,8 +184,8 @@ const convTable=node('table');const head=node('tr');for(const label of ['会话'
       readers.push({path,read:()=>input.value.split(/[,，]/).map(s=>s.trim()).filter(Boolean).join(',')});return;
     }
     if(definition['x-options-source']==='models'){
-      const options=[{value:'',label:'跟随核心 planner 配置'},...pluginModels.map(p=>({value:p.id,label:p.id+' · '+p.model}))];
-      if(value&&!pluginModels.some(p=>p.id===value))options.push({value,label:value+'（已不可用）'});
+      const options=pluginModelOptions(pluginConfig,value);
+      if(definition['x-model-default-label'])options[0].label=definition['x-model-default-label'];
       const input=selectField(parent,label,options,value||'');readers.push({path,read:()=>input.value});return;
     }
     if(definition['x-options-source']==='personas'){
@@ -322,7 +389,7 @@ const convTable=node('table');const head=node('tr');for(const label of ['会话'
   }
   function readValues(readers){const result={};for(const item of readers){const parts=item.path.split('.');let target=result;for(const part of parts.slice(0,-1))target=target[part]=target[part]||{};target[parts[parts.length-1]]=item.read();}return result;}
   for(const p of ps){
-    const d=document.createElement('details');d.className='plugin-card';
+    const d=document.createElement('details');d.className='plugin-card';d.dataset.pluginId=p.id;
     const summary=node('summary');const title=node('div',undefined,'plugin-title');title.append(node('strong',p.name),node('span',' · '+p.id+' · '+versionText(p.version),'muted'));summary.append(title);const state=node('span',p.state==='enabled'?'已启用':'已停用','pill '+(p.state==='enabled'?'enabled':'disabled'));summary.append(state);
     if(p.attach&&p.attach.length)summary.append(node('span',p.attach.length+' 个挂载点','hint'));
     d.append(summary);

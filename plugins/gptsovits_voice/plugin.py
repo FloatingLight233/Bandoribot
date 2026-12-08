@@ -21,6 +21,7 @@ Absolute paths are still accepted for unusual layouts.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import hashlib
 import io
 import json
@@ -211,6 +212,7 @@ def clean_reply_text(text: str, enabled: bool = True) -> str:
     text = text.replace("<split>", "\n")
     if not enabled:
         return text.strip()
+    text = "".join(char for char in text if unicodedata.category(char) not in {"So", "Cf"})
     text = re.sub(r"```.*?```", "", text, flags=re.S)
     text = re.sub(r"`([^`]*)`", r"\1", text)
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
@@ -850,6 +852,83 @@ class GptsovitsVoicePlugin:
                 break
             self._turn_meta.popitem(last=False)
 
+    def prepare_core_translation(self, packet, frame):
+        meta = self._turn_meta.get(as_text(frame.turn_id))
+        if not (self.settings.enabled and self.settings.translate_enabled and meta and self._allowed(meta)):
+            return packet
+        instruction = (
+            "\n[语音输出协议] 本次最终回复必须是单个 JSON 对象，不加代码围栏或解释："
+            '{"reply":"原语言的正常回复","voice_translation":"对应译文"}。'
+            f"voice_translation 必须是 reply 完整对应的{self.settings.translate_language}译文。"
+            "reply 保持正常回复语言、人格、安全约束和 <split> 分段。"
+            "只返回中文原句、JSON字符串或缺少 voice_translation 的对象都不满足输出协议。"
+            '例如日语目标：{"reply":"你好","voice_translation":"こんにちは"}。' 
+            "如决定不发言，reply 为 NO_SPEAK，voice_translation 为空。工具调用照常进行，仅最终回复使用此格式。"
+        )
+        system = packet.system + instruction
+        messages = [dict(packet.messages[0], content=system), *packet.messages[1:]]
+        # Repeat the transport contract after volatile context/user preferences.
+        reminder = (f"\n\n[本次输出格式提醒] 返回 JSON 对象，必须同时含 reply 原文和 voice_translation "
+                    f"{self.settings.translate_language}译文。不要只返回带引号的原文。")
+        messages[-1] = dict(messages[-1], content=messages[-1]['content'] + reminder)
+        messages = tuple(messages)
+        self._log(f"核心翻译协议已拼接 turn={frame.turn_id} system_chars={len(system)} "
+                  f"protocol_offset={len(packet.system)} protocol_chars={len(instruction)} "
+                  f"messages={len(messages)} reminder_at_user_tail=True target={self.settings.translate_language}")
+        meta['core_translation_requested'] = True
+        from core.contracts import digest
+        return replace(packet, system=system, messages=messages, hash=digest(messages),
+                       generation_params={**packet.generation_params, "response_format": {"type": "json_object"}})
+
+    def extract_core_translation(self, response, frame):
+        meta = self._turn_meta.get(as_text(frame.turn_id))
+        if response.model == 'command' or not meta or not meta.get('core_translation_requested'):
+            return response
+        meta.pop("core_voice_text", None)
+        meta.pop("core_reply_text", None)
+        raw = response.text.strip()
+        if raw.startswith('```'):
+            raw = re.sub(r'^```(?:json)?\s*|\s*```$', '', raw, flags=re.I)
+        try:
+            data = json.loads(raw)
+            if isinstance(data, str):
+                # Some endpoints return a JSON string instead of the requested object.
+                self._log(f'核心翻译结构为JSON字符串 turn={frame.turn_id}，已解包原文；未收到译文', 'WARNING')
+                return replace(response, text=data)
+            if not isinstance(data, dict) or not isinstance(data.get('reply'), str) or not data['reply'].strip():
+                raise ValueError('missing reply')
+            text = data['reply']
+            voice = data.get('voice_translation', '')
+            if isinstance(voice, str) and voice.strip() and len(voice.strip()) <= self.settings.max_text_chars:
+                meta['core_voice_text'] = voice.strip()
+                meta['core_reply_text'] = text
+                self._log(f'核心译文已提取 turn={frame.turn_id} reply_chars={len(text)} voice_chars={len(voice.strip())} target={self.settings.translate_language}')
+            else:
+                self._log(f'核心翻译对象缺少有效译文 turn={frame.turn_id}，回退原文', 'WARNING')
+        except (ValueError, TypeError):
+            # Plain replies remain usable when the model ignores the JSON protocol.
+            structured = raw.startswith(('{', '[', '```')) or bool(re.search(r'"(?:reply|voice_translation)"\s*:', raw))
+            if not structured:
+                self._log('核心未返回翻译结构，保留原回复并使用原文合成', 'WARNING')
+                return response
+            # A complete reply string is recoverable even if translation JSON is truncated.
+            match = re.search(r'"reply"\s*:\s*', raw)
+            text = ''
+            if match:
+                try:
+                    recovered, _ = json.JSONDecoder().raw_decode(raw[match.end():])
+                    if isinstance(recovered, str):
+                        text = recovered.strip()
+                except ValueError:
+                    pass
+            if text:
+                self._log('核心翻译结构损坏，已提取原回复并回退原文合成', 'WARNING')
+            else:
+                self._log('核心翻译结构损坏且无法恢复原回复，跳过本次音频', 'WARNING')
+                meta['skip_voice'] = True
+                text = '回复生成失败，请重试。'
+        return replace(response, text=text)
+
     def on_delivery(self, plan, frame) -> None:
         if not self.settings.enabled:
             return
@@ -857,6 +936,8 @@ class GptsovitsVoicePlugin:
         meta = self._turn_meta.pop(turn_id, None)
         if not meta:
             self._log(f"跳过语音 turn={turn_id}：没有 ingress 会话信息", "WARNING")
+            return
+        if meta.get('skip_voice'):
             return
         if not self._allowed(meta):
             self._log(f"跳过语音 turn={turn_id} channel={meta['channel']} "
@@ -1063,7 +1144,14 @@ class GptsovitsVoicePlugin:
             )
             return
 
-        voice_text, text_lang, translated, translate_note = await self._prepare_text(cleaned, label)
+        normalize = lambda value: re.sub(r'<split>|\s', '', value)
+        if (self.settings.translate_enabled and meta.get('core_voice_text')
+                and normalize(meta.get('core_reply_text', '')) == normalize(original)):
+            voice_text = meta['core_voice_text']
+            text_lang = LANG_TO_API[self.settings.translate_language]
+            translated, translate_note = True, self.settings.translate_language
+        else:
+            voice_text, text_lang, translated, translate_note = await self._prepare_text(cleaned, label)
         voice_text = clean_reply_text(voice_text, self.settings.clean_text) or voice_text
         if not voice_text:
             return
@@ -1104,13 +1192,15 @@ class GptsovitsVoicePlugin:
             "media_type": "wav",
             "streaming_mode": False,
             "parallel_infer": False,
+            "split_bucket": False,
+            "batch_size": 1,
         }
         if use_models:
             payload["gpt_weights_path"] = self.settings.gpt_weights_path
             payload["sovits_weights_path"] = self.settings.sovits_weights_path
 
         await self._ensure_service()
-        audio = await self._request_audio(endpoint, payload, label)
+        audio = await self._request_complete_audio(endpoint, payload, label)
         info = wav_info(audio)
         record = self._save(
             meta=meta,
@@ -1133,32 +1223,7 @@ class GptsovitsVoicePlugin:
 
     async def _prepare_text(self, text: str, label: str):
         """Return (voice_text, text_lang, translated, note)."""
-        if self.settings.translate_enabled:
-            provider = self._translation_provider()
-            if not provider:
-                if not self._translation_warned:
-                    self._log(
-                        f"{label} 翻译已启用，但没有可用的翻译模型；回退原文",
-                        "WARNING",
-                    )
-                    self._translation_warned = True
-            else:
-                target_lang = LANG_TO_API[self.settings.translate_language]
-                detected, _ = detect_text_language(text)
-                if detected == target_lang:
-                    return text, target_lang, False, f"already_{target_lang}"
-                try:
-                    translated = await self._translate(text)
-                    if translated:
-                        return translated, target_lang, True, self.settings.translate_language
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    self._log(
-                        f"{label} 翻译失败，回退原文：{self._error_text(exc)}",
-                        "WARNING",
-                    )
-
+        # Translation is generated by the main reply request; no second LLM call.
         if self.settings.auto_text_lang:
             text_lang, counts = detect_text_language(text)
             self._log(f"{label} 自动目标语种={text_lang} {language_ratios(counts)}")
@@ -1248,6 +1313,37 @@ class GptsovitsVoicePlugin:
         text = re.sub(r"[ \t]+", " ", text)
         text = re.sub(r"\n{3,}", "\n\n", text)
         return text.strip()
+
+    async def _request_complete_audio(self, endpoint, payload, label):
+        # Each paragraph gets a complete WAV; concatenate PCM, never WAV headers.
+        paragraphs = [part.strip() for part in re.split(r'\n+', payload['text']) if part.strip()]
+        pieces = []
+        total = 0
+        for index, paragraph in enumerate(paragraphs, 1):
+            data = await self._request_audio(endpoint, dict(payload, text=paragraph), label)
+            info = wav_info(data)
+            total += len(data)
+            if total > self.settings.max_audio_bytes:
+                raise TTSError('合并音频超过大小上限')
+            self._log(f'{label} 音频分段 {index}/{len(paragraphs)} chars={len(paragraph)} duration={info.duration_seconds:.2f}s')
+            pieces.append(data)
+        if len(pieces) == 1:
+            return pieces[0]
+        output = io.BytesIO()
+        expected = None
+        with wave.open(output, 'wb') as target:
+            for data in pieces:
+                with wave.open(io.BytesIO(data), 'rb') as source:
+                    params = (source.getnchannels(), source.getsampwidth(), source.getframerate())
+                    if expected is None:
+                        expected = params
+                        target.setnchannels(params[0])
+                        target.setsampwidth(params[1])
+                        target.setframerate(params[2])
+                    elif params != expected:
+                        raise TTSError('分段音频格式不一致，无法合并')
+                    target.writeframes(source.readframes(source.getnframes()))
+        return output.getvalue()
 
     async def _request_audio(self, endpoint: str, payload: dict, label: str) -> bytes:
         last_exc: Exception | None = None
@@ -1500,6 +1596,14 @@ def register(ctx):
     async def remember_turn(raw, frame):
         plugin.remember_ingress(raw, frame)
         return None
+
+    @ctx.hook("prompt.compile", "transform", phase="post", priority=9000)
+    async def request_translation(packet, frame):
+        return plugin.prepare_core_translation(packet, frame)
+
+    @ctx.hook("llm.invoke", "transform", phase="post", priority=1)
+    async def extract_translation(response, frame):
+        return plugin.extract_core_translation(response, frame)
 
     @ctx.hook("delivery", "observe", phase="post", priority=9999)
     async def schedule_voice(plan, frame):

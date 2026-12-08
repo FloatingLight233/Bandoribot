@@ -5,6 +5,9 @@ import json
 import logging
 import re
 import random
+import io
+import wave
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 from collections import OrderedDict
@@ -46,6 +49,8 @@ class Bridge:
     def __init__(self, ctx, *, load_model=True):
         self.cfg = ctx.get_plugin_config
         self.tasks = set()
+        self.playback_tasks = set()
+        self.asr_factory = None
         self.active = False
         self.lock = asyncio.Lock()
         profiles = self.cfg('profiles', {})
@@ -139,7 +144,9 @@ class Bridge:
         endpoint = ex_endpoint(self.cfg)
         request = {'msg': msg, 'msgId': 1, 'data': payload}
         try:
-            async with self.lock:
+            async with self.lock, self.playback_guard(
+                    base64.b64decode(payload['sound']) if msg == 13500 and payload.get('type') == 1 else None,
+                    '测试说话'):
                 async with aiohttp.ClientSession() as session:
                     async with session.ws_connect(endpoint, timeout=10) as ws:
                         await asyncio.wait_for(ws.send_json(request), 15)
@@ -148,6 +155,58 @@ class Bridge:
             raise ExConnectionError(f'无法连接或发送到 LuvPet：{endpoint}（{type(exc).__name__}）。请检查 LuvPet 的 ExAPI 开关和显示地址。') from exc
         LOG.info('Live2D test transmitted endpoint=%s slot=%s msg=%s', endpoint, payload['id'], msg)
         return {'sent': True, 'endpoint': endpoint, 'slot': payload['id'], 'request': request}
+
+    @staticmethod
+    def audio_duration(contents):
+        try:
+            with wave.open(io.BytesIO(contents), 'rb') as stream:
+                duration = stream.getnframes() / stream.getframerate()
+        except (wave.Error, EOFError, ZeroDivisionError):
+            try:
+                from mutagen import File
+                duration = File(io.BytesIO(contents)).info.length
+            except (ImportError, AttributeError, ValueError, OSError) as exc:
+                raise ExConnectionError('无法测量音频时长；ASR 联动请使用 PCM WAV，MP3/OGG 需安装 mutagen。') from exc
+        if not 0 < duration <= 3600:
+            raise ExConnectionError('ASR 联动音频时长需在 0–3600 秒之间。')
+        return duration
+
+    async def resume_after(self, voice, token, seconds):
+        try:
+            await asyncio.sleep(seconds)
+            await voice.resume(token)
+            LOG.info('LuvPet playback estimate elapsed; ASR pause released')
+        except asyncio.CancelledError:
+            # Unloading does not prove playback stopped. Keep this token until
+            # ASR is stopped/reloaded or the user confirms playback is over.
+            raise
+        except ValueError:
+            LOG.info('ASR host already stopped; old playback token discarded')
+
+    @asynccontextmanager
+    async def playback_guard(self, contents, reason, factory=None):
+        if not contents or not self.cfg('use_asr', False):
+            yield
+            return
+        factory = factory or (self.asr_factory() if self.asr_factory else None)
+        if factory is None:
+            raise ExConnectionError('已开启使用 ASR，请先启用 ASR 插件并启动宿主。')
+        duration = self.audio_duration(contents)
+        voice = factory()
+        try:
+            token = await voice.pause('luvpet', reason)
+        except ValueError as exc:
+            raise ExConnectionError('ASR 暂停失败，请检查 ASR 插件状态。') from exc
+        try:
+            yield
+        finally:
+            # ExAPI has no correlated audio-ended event. ACK is acceptance only.
+            # Start the conservative timer after sending/ACK (also on uncertain
+            # partial delivery), never release as soon as send returns.
+            seconds = duration + self.cfg('asr_playback_wait', 2.0) + self.cfg('asr_resume_delay', 1.0)
+            task = asyncio.create_task(self.resume_after(voice, token, seconds))
+            self.playback_tasks.add(task)
+            task.add_done_callback(self.playback_tasks.discard)
 
     def selection(self, frame):
         accepted = frame.accepted
@@ -217,12 +276,15 @@ class Bridge:
             if audio:
                 messages.append((13500, {'id': slot, 'channel': 0, 'volume': self.cfg('volume', 1.0),
                                         'delay': 0, 'loop': False, 'type': 1, 'sound': audio}))
-            async with aiohttp.ClientSession() as session:
-                async with session.ws_connect(ex_endpoint(self.cfg),
-                                              timeout=10, max_msg_size=48*1024*1024) as ws:
-                    for i, (msg, data) in enumerate(messages, 1):
-                        await asyncio.wait_for(ws.send_json({'msg': msg, 'msgId': i, 'data': data}), 15)
-                        await acknowledge(ws, i)
+            factory = frame.state.get('capabilities', {}).get('expression:asr')
+            async with self.playback_guard(base64.b64decode(audio) if audio else None,
+                                           '播放回合 ' + frame.turn_id, factory):
+                async with aiohttp.ClientSession() as session:
+                    async with session.ws_connect(ex_endpoint(self.cfg),
+                                                  timeout=10, max_msg_size=48*1024*1024) as ws:
+                        for i, (msg, data) in enumerate(messages, 1):
+                            await asyncio.wait_for(ws.send_json({'msg': msg, 'msgId': i, 'data': data}), 15)
+                            await acknowledge(ws, i)
             # Command ACK confirms acceptance, not completion of playback. Base64 sends a copy, so file lifetime is independent.
             if record is not None and audio:
                 provider.release_audio(record)
@@ -230,6 +292,12 @@ class Bridge:
 
 def register(ctx):
     bridge = Bridge(ctx)
+    def current_asr():
+        try:
+            return ctx.capability('expression:asr')
+        except KeyError:
+            return None
+    bridge.asr_factory = current_asr
     ctx.provide('expression:luvpet_bridge', lambda: bridge)
     ctx.provide('expression:luvpet_editor', lambda: bridge.editor)
     pending = OrderedDict()

@@ -196,3 +196,79 @@ async def test_web_mirroring_uses_real_sdk_frame(tmp_path,monkeypatch):
     await hooks['delivery'](NS(parts=(NS(text='hello'),)),frame('delivery'))
     await hooks['send']((NS(status='delivered'),),frame('send'))
     assert not bridge.tasks
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('selected', ['', 'cheap', 'missing'])
+async def test_auxiliary_provider_selection_is_isolated(selected):
+    from plugins.luvpet.host import Host, EditorError
+    providers=[{'id':'chat','model':'chat-model'}, {'id':'cheap','model':'qwen-flash'}]
+    values={'llm':{'providers':providers,'timeout':60,'attempts':1}}
+    captured=[]
+    class Router:
+        async def generate(self,packet,ctx):
+            captured.append(ctx.config.values['llm']['providers'])
+            return NS(text='{}')
+    app=NS(config=NS(snapshot=lambda:NS(values=values)),
+        plugins=NS(items=[{'id':'luvpet','config':{'llm_provider_id':selected}}]),
+        defaults=NS(router=Router()))
+    host=Host(app)
+    if selected=='missing':
+        with pytest.raises(EditorError,match='不存在'):await host.generate_json('select',{})
+        assert not captured
+    else:
+        assert await host.generate_json('select',{})=={}
+        assert [p['id'] for p in captured[0]]==(['cheap'] if selected else ['chat','cheap'])
+    assert values['llm']['providers'] is providers
+    assert len(providers)==2
+
+@pytest.mark.asyncio
+async def test_asr_duration_fallback_pause_before_send_and_resume_after_delay():
+    import io,wave,time
+    buf=io.BytesIO()
+    with wave.open(buf,'wb') as wav:
+        wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(1000);wav.writeframes(bytes(100))
+    audio=buf.getvalue() # 0.05 seconds
+    events=[];tokens=set()
+    class Voice:
+        async def pause(self,owner,reason):
+            token=str(len(events));tokens.add(token);events.append(('pause',token));return token
+        async def resume(self,token):tokens.remove(token);events.append(('resume',token))
+    voice=Voice();cfg={'use_asr':True,'asr_playback_wait':0.02,'asr_resume_delay':0.03}
+    bridge=m.Bridge(NS(get_plugin_config=lambda k,d=None:cfg.get(k,d)),load_model=False)
+    start=time.monotonic()
+    async with bridge.playback_guard(audio,'test',lambda:voice):
+        assert len(tokens)==1
+        events.append(('send',None))
+    assert len(tokens)==1 # neither send nor ACK releases the token
+    await asyncio.gather(*bridge.playback_tasks)
+    assert time.monotonic()-start>=0.1
+    assert [v[0] for v in events]==['pause','send','resume']
+    assert not tokens
+
+
+@pytest.mark.asyncio
+async def test_asr_partial_delivery_uses_duration_fallback_and_off_switch():
+    import io,wave
+    buf=io.BytesIO()
+    with wave.open(buf,'wb') as wav:
+        wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(1000);wav.writeframes(bytes(20))
+    events=[]
+    class Voice:
+        async def pause(self,*args):events.append('pause');return 'own'
+        async def resume(self,token):assert token=='own';events.append('resume')
+    bridge=m.Bridge(NS(get_plugin_config=lambda k,d=None:{'use_asr':True,'asr_playback_wait':0,'asr_resume_delay':0}.get(k,d)),load_model=False)
+    with pytest.raises(OSError):
+        async with bridge.playback_guard(buf.getvalue(),'test',lambda:Voice()):raise OSError('send failed')
+    assert events==['pause']
+    await asyncio.gather(*bridge.playback_tasks)
+    assert events==['pause','resume']
+    off=m.Bridge(NS(get_plugin_config=lambda k,d=None:d),load_model=False)
+    async with off.playback_guard(b'not wav','off',lambda:pytest.fail('ASR off')):pass
+
+
+@pytest.mark.asyncio
+async def test_asr_enabled_without_host_does_not_send_audio():
+    bridge=m.Bridge(NS(get_plugin_config=lambda k,d=None:True if k=='use_asr' else d),load_model=False)
+    with pytest.raises(m.ExConnectionError,match='ASR'):
+        async with bridge.playback_guard(b'audio','test'):
+            pytest.fail('must not send without ASR pause')

@@ -32,6 +32,7 @@ Kernel 在取得会话锁后捕获配置、人格和插件 generation。配置�
 | GET `/usage` | 总 token、按会话、最近单次调用 |
 | GET `/config` | `{values, schema}`；provider 不返回 api_key，使用 api_key_configured 标记 |
 | PUT `/config` | 完整 values 对象；provider 可写 api_key；省略/空值保留，clear_api_key=true 清除；返回新 generation |
+| POST `/providers/test` | `{provider, timeout?}`；用未保存的表单值测试单个提供商，流式生成一次（最多 256 token）；不保存配置、不切换其他提供商；返回可用性、首字延迟、总耗时、服务端输出 token 与 token/s（无 usage 时为空，不按字符估算） |
 | GET `/personas` | id/name/version/aliases/trigger_names 列表 |
 | GET `/personas/default` | `{default}` 当前默认人格 |
 | PUT `/personas/default` | `{persona}`；保存后新会话使用，写入 config |
@@ -57,6 +58,8 @@ Kernel 在取得会话锁后捕获配置、人格和插件 generation。配置�
 `/flow` 和 `/plugins` 的挂载点使用阶段名；WebUI 映射为 S0–S10。插件 `config_schema` 是可选的 JSON Schema，WebUI 根据 `boolean/string/enum/number/object` 渲染开关、文本框、选项框和数字框；保存后立即应用。`/usage` 从持久 trace 汇总，Agent 轮次只计一次模型调用，不重复计算最终 `llm.invoke`。
 
 触发名字现在由当前会话选中人格的 `trigger_names` 决定，`trigger.names` 仅保留为旧配置兼容字段，不参与匹配。WebUI 聊天室对用户消息做本地即时显示，回合结束后以 SQLite 提交结果为准；失败或未提交的本地气泡会标为「未提交」。
+
+多提供商路由：`llm.primary` 指定核心模型（聊天回复与工具调用），空值表示使用提供商列表第一个；首选失败时仍按 `llm.attempts` 切换到其他提供商。记忆页可分别选择自动抽取模型（`aux.extract`）与「自然语言生成草稿」模型（`aux.compose`），留空表示跟随核心模型；辅助任务只调用所选提供商，不参与故障转移。三者均可在 WebUI 保存，核心配置页与记忆页互不影响。
 
 ## 可信插件
 
@@ -148,11 +151,12 @@ python -m venv .venv
 |---|---|
 | 聊天室 | 即时显示用户消息、停止回合、重命名/删除会话、人格绑定 |
 | 人格 | 默认人格、展开编辑 A/soul/user、触发名字 |
+| 核心配置 | 核心模型选择、每个模型提供商的可用性测试、首字延迟与输出 token 速度；密钥仅写入 |
 | 插件 | `config_schema` 驱动的开关/文本框/选项框/数字框；保存或启停立即应用 |
 | 运行流程 | S0–S10、输入/输出通道、插件挂载点、当前活动阶段 |
 | 运行追踪 | 左侧易读回合摘要；右侧阶段、插件、调用用量和原始 JSON |
 | 概览 | Token 总量、分会话用量、最近单次调用 |
-| 记忆 | 四层记忆、预览、抽取、导入导出、旧数据分配、Provider 迁移 |
+| 记忆 | 四层记忆、预览、抽取、导入导出、旧数据分配、Provider 迁移；抽取模型与草稿模型可分别选择 |
 | 身份共享 | Actor/Person、会话/人物覆盖、账号绑定 |
 | 关系与情绪 | 三维关系、mood、floors、辅助抽取 |
 | 主动开口 | 全局/会话开关、规则/planner、冷却、静默时段 |

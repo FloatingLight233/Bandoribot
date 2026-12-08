@@ -17,7 +17,7 @@ DEFAULTS = {
     'proactive': {'enabled': False, 'mode': 'rules'},
     'budget': {'total': 14000, 'persona': 12000, 'history': 3000, 'dynamic': 3000,
                'tools': 1000, 'reserved_output': 1000, 'history_rounds': 60, 'minimum_rounds': 6},
-    'llm': {'providers': [], 'timeout': 120, 'attempts': 3, 'fake_delay': 0.0},
+    'llm': {'providers': [], 'primary': '', 'timeout': 120, 'attempts': 3, 'fake_delay': 0.0},
     'delivery': {'mode': 'split', 'pattern': '\\n\\n+', 'delay_ms': 0, 'quote': False},
     'validation': {'blocked_terms': [], 'length_warning': 4000},
     'concurrency': {'private': 'interrupt', 'group': 'queue'},
@@ -53,7 +53,7 @@ SCHEMA = obj({
         'model': {'type': 'string', 'minLength': 1},
         'key_env': {'type': 'string', 'pattern': '^(?:[A-Za-z_][A-Za-z0-9_]*)?$'},
         'api_key': {'type': 'string', 'maxLength': 4096, 'not': {'pattern': '[\\r\\n]'}},
-    })}, 'timeout': number(1, 120, False), 'attempts': number(1, 3), 'fake_delay': number(0, 30, False)}),
+    })}, 'primary': {'type': 'string'}, 'timeout': number(1, 120, False), 'attempts': number(1, 3), 'fake_delay': number(0, 30, False)}),
     'delivery': obj({'mode': enum('single', 'split', 'regex'), 'pattern': STR,
                      'delay_ms': number(0, 10000), 'quote': {'type': 'boolean'}}),
     'validation': obj({'blocked_terms': STRINGS, 'length_warning': number(1, 1000000)}),
@@ -130,6 +130,8 @@ class ConfigManager:
                 raise ValueError('Base URL 不能包含凭据、查询参数或片段')
         if len(ids) != len(set(ids)):
             raise ValueError('模型提供商 id 重复')
+        if values['llm']['primary'] and values['llm']['primary'] not in ids:
+            raise ValueError('核心模型必须引用已有提供商 id')
         from zoneinfo import ZoneInfo
         ZoneInfo(values['proactive']['timezone'])
         c = values['compression']

@@ -222,6 +222,34 @@
         },
         "additionalProperties": false
       }
+    },
+    "llm_provider_id": {
+      "type": "string",
+      "title": "动作表情 LLM 提供商",
+      "default": "",
+      "description": "复用核心配置中的提供商；用于运行时动作表情选择及 LLM 生成映射。留空跟随核心默认路由。",
+      "x-options-source": "models",
+      "x-model-default-label": "跟随核心默认模型路由"
+    },
+    "use_asr": {
+      "type": "boolean",
+      "title": "使用 ASR（桌宠播放时暂停实时监听）",
+      "default": false,
+      "description": "先在 ASR 插件配置目标会话并启动语音输入或持续监听。播放音频时持有暂停令牌，仅影响持续监听。"
+    },
+    "asr_playback_wait": {
+      "type": "number",
+      "title": "ASR：播放启动与传输等待（秒）",
+      "default": 2,
+      "minimum": 0,
+      "maximum": 120
+    },
+    "asr_resume_delay": {
+      "type": "number",
+      "title": "ASR：音频结束后等待（秒）",
+      "default": 1,
+      "minimum": 0,
+      "maximum": 120
     }
   },
   "additionalProperties": false

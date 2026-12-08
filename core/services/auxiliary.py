@@ -27,7 +27,9 @@ class AuxiliaryModels:
         return response
     async def run(self,kind,data,ctx):
         config=plain(ctx.config.values)
-        provider_id=config['aux'].get(kind,'')
+        # Natural-language memory drafts share one route; extraction keeps its own.
+        route='compose' if kind.startswith('compose_') else kind
+        provider_id=config['aux'].get(route,'')
         if provider_id:config['llm']['providers']=[p for p in config['llm']['providers'] if p['id']==provider_id]
         if not config['llm']['providers']:
             # Fake mode is deterministic and never invents durable facts.

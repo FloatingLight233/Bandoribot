@@ -12,6 +12,22 @@ host = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(host)
 
 
+@pytest.fixture(autouse=True)
+def isolated_personas(tmp_path, monkeypatch):
+    # Integration tests must not depend on the user's editable persona files.
+    from core.services.persona import PersonaRegistry
+    import core.bootstrap
+    default = yaml.safe_load((host.ROOT / 'config.example.yaml').read_text('utf-8'))['persona']['default']
+    root = tmp_path / 'personas'
+    for pid in {default, 'tomori'}:
+        folder = root / pid
+        folder.mkdir(parents=True)
+        (folder / 'persona.yaml').write_text(yaml.safe_dump({'id':pid,'name':pid,'version':'1','aliases':[],'trigger_names':[pid]}), 'utf-8')
+        (folder / 'A_test.md').write_text('保持简短自然回复。', 'utf-8')
+        (folder / 'soul.md').write_text('', 'utf-8')
+    monkeypatch.setattr(core.bootstrap, 'PersonaRegistry', lambda ignored: PersonaRegistry(root))
+
+
 def adapter(config=None):
     app = SimpleNamespace(config=SimpleNamespace(values={'plugins': {'napcatqq': {
         'enabled': True, 'config': config or {}}}}))

@@ -30,6 +30,24 @@ def setup(provider=''):
 
 
 @pytest.mark.asyncio
+async def test_image_switch_skips_reference_fetch_and_vision(caplog):
+    app,bot,ctx,decision=setup('')
+    app.config.values['plugins']['napcatqq']['config']['parse_images']=False
+    snapshot=await app.kernel.stages[0].default(decision,ctx)
+    assert not snapshot.blocks and not caplog.records
+
+
+@pytest.mark.asyncio
+async def test_voice_transcript_reaches_context_with_images_disabled():
+    app,bot,ctx,decision=setup('')
+    app.config.values['plugins']['napcatqq']['config'].update(parse_images=False,parse_voice=True)
+    ctx.raw=RawInput('napcatqq','question','group','123','789','刚才说了什么',
+                     raw_meta={'qq_voice_transcripts':[{'message_id':'voice-1','text':'我喜欢音乐'}]})
+    snapshot=await app.kernel.stages[0].default(decision,ctx)
+    assert any(b.source=='napcat.voice' and '我喜欢音乐' in b.text for b in snapshot.blocks)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('provider,code',[('','vision_provider_missing'),('bad','vision_provider_unknown')])
 async def test_bad_vision_configuration_has_explicit_status(provider,code,caplog):
     app,bot,ctx,decision=setup(provider)

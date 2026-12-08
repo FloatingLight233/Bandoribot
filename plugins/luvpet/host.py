@@ -22,14 +22,24 @@ class Host:
         from types import SimpleNamespace
         from core.contracts import PromptPacket, digest
         from core.services.llm import ProviderError
-        if not self.application.config.values['llm']['providers']:
+        snapshot = self.application.config.snapshot()
+        values = snapshot.values
+        config = next((item['config'] for item in self.application.plugins.items if item['id'] == 'luvpet'), {})
+        provider_id = config.get('llm_provider_id', '')
+        if provider_id:
+            providers = [p for p in values['llm']['providers'] if p['id'] == provider_id]
+            if not providers:
+                raise EditorError('所选动作表情 LLM 提供商已不存在，请重新选择并保存。')
+            # Restrict this auxiliary call only; do not mutate the core routing.
+            values = dict(values, llm=dict(values['llm'], providers=providers))
+        if not values['llm']['providers']:
             raise EditorError('请先在核心配置中添加真实 LLM 提供商。')
         content = json.dumps(data, ensure_ascii=False, default=lambda value: dict(value))
         if len(content) > 200000:
             raise EditorError('模型列表或含义说明过长，请精简后重试。')
         messages = ({'role': 'system', 'content': instruction}, {'role': 'user', 'content': content})
         packet = PromptPacket(instruction, messages, (), digest(messages))
-        ctx = SimpleNamespace(config=self.application.config.snapshot(), turn_id='l2d-'+uuid.uuid4().hex, trace=[])
+        ctx = SimpleNamespace(config=SimpleNamespace(values=values), turn_id='l2d-'+uuid.uuid4().hex, trace=[])
         try:
             response = await asyncio.wait_for(self.application.defaults.router.generate(packet, ctx), 120)
         except (ProviderError, TimeoutError):
@@ -71,6 +81,9 @@ class Host:
             tasks = list(self.bridge.tasks)
             for task in tasks: task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            timers = list(self.bridge.playback_tasks)
+            for task in timers: task.cancel()
+            await asyncio.gather(*timers, return_exceptions=True)
 
 
 def create_host(application):
@@ -88,6 +101,7 @@ def create_editor(application):
     config = next(item['config'] for item in application.plugins.items if item['id'] == 'luvpet')
     bridge = module.Bridge(SimpleNamespace(get_plugin_config=lambda k, default=None: config.get(k, default)), load_model=False)
     bridge.compose = Host(application).compose
+    bridge.asr_factory = lambda: application.plugins.capabilities.get('expression:asr')
     async def editor(operation, data):
         try:
             return await bridge.editor(operation, data)

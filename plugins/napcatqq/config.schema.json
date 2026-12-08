@@ -149,6 +149,23 @@
       "x-options-source": "personas",
       "title": "QQ 使用的人格（默认人格跟随核心默认设置）",
       "default": "默认人格"
+    },
+    "parse_images": {
+      "type": "boolean",
+      "title": "解析图片",
+      "default": true
+    },
+    "parse_voice": {
+      "type": "boolean",
+      "title": "解析语音（调用 ASR 插件）",
+      "default": false
+    },
+    "voice_limit": {
+      "type": "integer",
+      "title": "从当前时刻向前解析的用户语音消息数",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
     }
   },
   "additionalProperties": false

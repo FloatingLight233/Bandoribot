@@ -131,7 +131,7 @@
     "translate_enabled": {
       "type": "boolean",
       "title": "启用语音翻译",
-      "description": "合成前用聊天模型把回复翻译成目标语言；失败或译文过长时回退原文。正文已经是目标语种时跳过翻译。",
+      "description": "主回复模型一次生成原文与语音译文；译文仅用于合成，不进入聊天正文。缺少译文时用原文合成，不再单独请求翻译 API。",
       "default": false
     },
     "translate_language": {
@@ -149,28 +149,28 @@
     "translate_api_base": {
       "type": "string",
       "title": "翻译 API Base URL（可选）",
-      "description": "OpenAI 兼容根地址，例如 https://api.deepseek.com。留空时读取 Bandoribot config.yaml 的第一个 LLM provider。",
+      "description": "旧版兼容配置；核心同次生成译文后不再使用此项。",
       "default": "",
       "maxLength": 500
     },
     "translate_model": {
       "type": "string",
       "title": "翻译模型（可选）",
-      "description": "留空时使用主 LLM 的模型名。",
+      "description": "旧版兼容配置；核心同次生成译文后不再使用此项。",
       "default": "",
       "maxLength": 200
     },
     "translate_api_key": {
       "type": "string",
       "title": "翻译 API Key（可选）",
-      "description": "留空时复用主 LLM 的 api_key 或 key_env。填写后以本字段为准。",
+      "description": "旧版兼容配置；核心同次生成译文后不再使用此项。",
       "default": "",
       "maxLength": 200
     },
     "translate_timeout": {
       "type": "integer",
       "title": "翻译超时（秒）",
-      "description": "超过后回退原文合成。",
+      "description": "旧版兼容配置；核心同次生成译文后不再使用此项。",
       "default": 30,
       "minimum": 5,
       "maximum": 300

@@ -15,6 +15,7 @@ permissions:
   - read:context
   - read:config
   - write:output
+  - write:prompt
   - register:capability
 config_schema: config.schema.json
 attach:
@@ -26,3 +27,11 @@ attach:
     op: observe
     phase: post
     priority: 9999
+  - stage: prompt.compile
+    op: transform
+    phase: post
+    priority: 9000
+  - stage: llm.invoke
+    op: transform
+    phase: post
+    priority: 1

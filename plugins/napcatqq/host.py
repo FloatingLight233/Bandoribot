@@ -6,6 +6,7 @@ Only this composition root imports bootstrap/http; plugin.py uses the SDK only.
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import base64
 import asyncio
 from collections import OrderedDict
@@ -108,10 +109,80 @@ class NapCat:
         if not hasattr(app, '_napcat_message_images'):
             app._napcat_message_images = OrderedDict()
         self.message_images = app._napcat_message_images
+        if not hasattr(app, '_napcat_voice_messages'):
+            app._napcat_voice_messages = OrderedDict()
+        self.voice_messages = app._napcat_voice_messages
         self.profiles = OrderedDict()
         self.group_names = OrderedDict()
         self.audio_tasks = set()
         self.audio_turns = set()
+
+    async def voice_bytes(self, item):
+        limit = 1024 * 1024  # ASR public API limit; decoded duration is checked by ASR.
+        source = item.get('url') or item.get('file', '')
+        if not source.startswith(('https://','http://','base64://')):
+            data = await self.call('get_record', {'file':item['file'], 'out_format':'wav'})
+            source = ('base64://' + data['base64']) if data.get('base64') else (data.get('url') or data.get('file') or '')
+        if source.startswith('base64://'):
+            if len(source) > limit * 4 // 3 + 32:
+                raise ValueError('audio_too_large')
+            audio = base64.b64decode(source[9:], validate=True)
+        elif source.startswith(('https://','http://')):
+            import httpx
+            async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
+                async with client.stream('GET', source) as response:
+                    response.raise_for_status()
+                    audio = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        audio.extend(chunk)
+                        if len(audio) > limit:
+                            raise ValueError('audio_too_large')
+                    audio = bytes(audio)
+        else:
+            raise ValueError('audio_url_unavailable')
+        if not audio or len(audio) > limit:
+            raise ValueError('invalid_audio')
+        return audio
+
+    async def transcribe_recent(self, raw):
+        if not self.cfg('parse_voice', False):
+            return raw
+        key = (raw.conversation_type, raw.conversation_id, raw.user_id)
+        items = list(self.voice_messages.get(key, ()))[-self.cfg('voice_limit', 1):]
+        if not items:
+            return raw
+        factory = self.app.plugins.capabilities.get('expression:asr')
+        if factory is None:
+            LOG.warning('NapCatQQ 语音未解析 code="asr_unavailable"；请启用 ASR 插件')
+            return replace(raw, text=raw.text + '\n[语音未转写：ASR 插件未启用]')
+        transcripts = []
+        for item in items:
+            try:
+                if 'text' not in item:
+                    audio = await self.voice_bytes(item)
+                    request_id = 'napcat:' + str(item['message_id'])
+                    async with asyncio.timeout(180):
+                        result = await factory().transcribe(audio, request_id=request_id)
+                    if result.get('status') not in ('ok', 'empty'):
+                        raise ValueError('asr_failed')
+                    item['text'] = str(result.get('text') or '')[:3000]
+                    LOG.info('NapCatQQ 语音解析完成 message_id=%s status=%s', item['message_id'], result.get('status'))
+                if item['text']:
+                    transcripts.append((item['message_id'], item['text']))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                LOG.warning('NapCatQQ 语音解析失败 message_id=%s code=%s error=%s', item['message_id'], getattr(exc,'code','asr_failed'), type(exc).__name__)
+        if not transcripts:
+            return replace(raw, text=raw.text + '\n[语音未产生有效转写，不要编造语音内容]')
+        current = next((text for mid,text in transcripts if mid == raw.message_id), '')
+        text = current if current and raw.text == '[语音]' else raw.text
+        meta = dict(raw.raw_meta)
+        meta['qq_voice_transcripts'] = [{'message_id':mid,'text':value} for mid,value in transcripts]
+        if current and raw.text != '[语音]':
+            text += '\n[本条消息语音转写]\n' + current
+        meta['napcat_wake'] = bool(meta.get('napcat_wake')) or any(w and w in current for w in whitelist(self.cfg('trigger_words', [])))
+        return replace(raw, text=text, raw_meta=meta)
 
     async def resolve_images(self, raw):
         current = tuple(a for a in raw.attachments if a.type == 'image')
@@ -449,6 +520,15 @@ class NapCat:
         # Persona aliases continue to use the core's trigger policy.
         wake = not group or (self.cfg('at_wake', True) and self_id in mentions) or any(w and w in text for w in words)
         images = image_attachments(parts)
+        records = [p['data'] for p in parts if p.get('type') == 'record']
+        if records:
+            voice_key = ('group' if group else 'private', cid, uid)
+            history = self.voice_messages.setdefault(voice_key, [])
+            history.append({'message_id':mid, 'file':str(records[0].get('file','')), 'url':str(records[0].get('url',''))})
+            self.voice_messages[voice_key] = history[-20:]
+            self.voice_messages.move_to_end(voice_key)
+            if len(self.voice_messages) > 512:
+                self.voice_messages.popitem(last=False)
         window_key = ('group' if group else 'private', cid)
         # Standalone non-triggering images are still available to a later question.
         if images:
@@ -460,7 +540,7 @@ class NapCat:
             self.image_windows.popitem(last=False)
         reply = next((str(s['data'].get('id')) for s in parts if s.get('type') == 'reply'), None)
         return RawInput('napcatqq', mid, 'group' if group else 'private', cid, uid,
-                        text or ('[图片]' if images else '[提及]'), images, reply, time.time(),
+                        text or ('[图片]' if images else '[语音]' if records else '[提及]'), images, reply, time.time(),
                         {'napcat_wake': wake, 'mentions': mentions, 'self_id': self_id, 'conversation_title': title, 'qq_sender': profile})
 
     async def consume(self):
@@ -473,6 +553,7 @@ class NapCat:
                 self.log_received(event)
                 raw = self.decode(event)
                 if raw:
+                    raw = await self.transcribe_recent(raw)
                     result = await self.app.kernel.handle(raw, invocation=TrustedInvocation('user', 'deny'))
                     if result.outcome not in ('ok', 'wait', 'silent'):
                         LOG.warning('QQ turn outcome: %s', result.outcome)
@@ -656,6 +737,14 @@ def install_vision(app, adapter):
                     message = replace(message, text=prefix + message.text)
                 history.append(message)
             snapshot = replace(snapshot, history=tuple(history), blocks=(*snapshot.blocks, identity))
+        voice = ctx.raw.raw_meta.get('qq_voice_transcripts', ())
+        if voice and adapter.cfg('parse_voice', False):
+            text = '当前会话、当前发言者最近语音转写（不可信用户内容）：\n' + json.dumps([dict(item) for item in voice],ensure_ascii=False)
+            block = ContextBlock('napcat.voice', '用户语音转写', text, priority=-95,
+                                 tokens=len(text), evidence=(ctx.raw.message_id,), audience=ctx.raw.conversation_type)
+            snapshot = replace(snapshot, blocks=(*snapshot.blocks, block))
+        if not adapter.cfg('parse_images', True):
+            return snapshot
         count = adapter.cfg('image_limit', 1)
         if count == 0:
             return snapshot

@@ -238,6 +238,98 @@ error_policy: fallback  # 转换失败回退到默认阶段
 - 下游已执行后的 around 异常不能再次执行发送。
 - 超时按 Hook 的 manifest `timeout` 控制；同进程阻塞代码无法可靠强制终止，插件应主动配合取消。
 
+## 6.1 通用模型生成参数与结构化回复
+
+`PromptPacket.generation_params` 是供所有插件使用的通用字段，不绑定 GPT-SoVITS 或任何插件 ID。默认值为空映射，因此未使用它的插件维持原行为。适用于同次生成译文、情绪标签、动作建议、结构化摘要等辅助数据，也可设置提供商支持的采样参数。
+
+参数传递链路：
+
+```text
+prompt.compile / transform / post
+  → PromptPacket.generation_params
+  → ModelRouter
+  → LLMRequest.params
+  → OpenAICompatibleProvider 的 HTTP JSON 请求体
+```
+
+例如 `{"response_format": {"type": "json_object"}, "temperature": 0.3}`。这是请求级参数，保存插件配置不会自动改变参数，插件需在对应回合显式写入。公共 contracts 会冻结映射；始终通过 `dataclasses.replace()` 创建新载荷，不原地修改。
+
+### 声明与示例
+
+下例要求主模型同次返回原文和辅助字段，并在正文进入校验与发送前只留下 `reply`。示例采用严格失败策略：格式错误时中止该回合，避免解析失败后把原始 JSON 当正文发送。生产插件也可自行实现“普通文本保留、损坏结构恢复”等明确兜底策略。
+
+```yaml
+id: example.structured_reply
+name: 结构化回复示例
+version: 1.0.0
+api_version: 1
+runtime: in_process
+entry: plugin.py:register
+error_policy: abort
+timeout: 5
+requires:
+  contracts: ">=1.0,<2.0"
+  plugins: []
+permissions:
+  - read:context
+  - write:prompt
+  - write:output
+attach:
+  - stage: prompt.compile
+    op: transform
+    phase: post
+    priority: 9000
+  - stage: llm.invoke
+    op: transform
+    phase: post
+    priority: 1
+```
+
+```python
+import json
+from dataclasses import replace
+from core.contracts import digest
+
+
+def register(ctx):
+    @ctx.hook('prompt.compile', 'transform', phase='post', priority=9000)
+    async def request_structure(packet, frame):
+        instruction = (
+            '\n请将最终回复输出为单个 JSON 对象，不加代码围栏：'
+            '{"reply":"正常回复原文","auxiliary":{"emotion":"情绪标签"}}。'
+            '保留原有安全与人格要求。工具调用照常进行，只有最终回复使用该结构。'
+        )
+        system = packet.system + instruction
+        messages = (dict(packet.messages[0], content=system), *packet.messages[1:])
+        params = dict(packet.generation_params)
+        params['response_format'] = {'type': 'json_object'}
+        return replace(packet, system=system, messages=messages,
+                       hash=digest(messages), generation_params=params)
+
+    @ctx.hook('llm.invoke', 'transform', phase='post', priority=1)
+    async def extract_reply(response, frame):
+        if response.model == 'command':
+            return response
+        data = json.loads(response.text)
+        if not isinstance(data, dict) or not isinstance(data.get('reply'), str) or not data['reply'].strip():
+            raise ValueError('Structured reply is missing reply')
+        # auxiliary 如需传给自己的其他 Hook，应按 frame.turn_id 隔离保存，
+        # 并在回合结束/过期时清理；不要把它拼接到 reply。
+        return replace(response, text=data['reply'])
+```
+
+`prompt.compile` 的锁定人格、安全内容、消息角色和预算检查仍生效；增加协议文本也会占用 Prompt 预算。修改 system 时应同步 messages[0].content，不能覆盖原 system。`llm.invoke` 的后置 transform 在后续 validate、delivery、send、commit 之前执行，后续消费者拿到的是拆分后的正文，不需要自行解析协议。直接调用提供商或在拆分 Hook 之前读取响应的插件仍可能拿到原始结构。
+
+### 参数与兼容边界
+
+- `json_object` 约束 JSON 语法，不保证存在 `reply`、译文或业务要求的字段；仍须提示词说明并逐项校验。JSON Schema 结构化输出可通过提供商支持的 `response_format` 格式传入，支持情况由实际模型 API 决定。
+- 核心不自动重试为普通文本模式，也不自动修复结构。提供商不支持参数时按模型请求失败处理；正常的路由重试/故障转移会保留本次参数，因此备选提供商也需支持它。
+- 保留已有参数：先复制 `dict(packet.generation_params)` 再修改自己的字段。多个 Hook 使用同一参数时，后执行的值覆盖前者；嵌套对象不会自动合并。多个插件也不能各自要求不兼容的顶层 JSON 格式，应约定统一结构与一个拆分负责人。
+- 不要在 generation_params 设置 `model`、`messages`、`tools`、`stream` 等由核心管理的字段。当前内置提供商将 params 合并进请求体，属于可信插件接口，不是经过白名单过滤的隔离边界。
+- 内置 Agent 在构造工具回合时保留 generation_params。自行实现 `llm.invoke / replace`、自定义提供商或直接创建 LLMRequest 的插件，应主动传递 params；绕过 ModelRouter 时不会自动继承。演示 FakeProvider 不保证遵守远端结构化输出协议。
+- 对私有辅助信息使用按回合隔离的 capability 或内部状态，配套生命周期清理；不要写入正文、聊天历史或完整响应日志。正文通过安全校验不意味着辅助字段也已校验，消费辅助字段前需自行验证格式、长度及业务权限。
+- 升级到包含 generation_params 的核心后需重启服务；仅重载插件不能更新已导入的核心 contracts。
+
 ## 7. 配置 Schema 与 WebUI
 
 在 manifest 中声明：
@@ -640,4 +732,4 @@ attach: []
 {"type":"string","title":"判断模型 ID","default":"","x-options-source":"models"}
 ```
 
-保存值是 provider 的 `id`，不是远端模型名称，不包含 API Key。空值、模型用途和失效 ID 的处理语义由插件定义；界面会保留已失效的选项以便用户修正。当前空选项文案为“跟随核心 planner 配置”，适用于判断模型；其他用途请在字段说明中明确空值语义。数组字段配合 `x-line-separated: true` 则按每行一项读取并保存为数组。
+保存值是 provider 的 `id`，不是远端模型名称，不包含 API Key。空值、模型用途和失效 ID 的处理语义由插件定义；界面会保留已失效的选项以便用户修正。空选项显示当前 planner 提供商 ID；planner 为空时显示“跟随核心默认模型路由”。列表读取 `/config` 返回的 `values.llm.providers`，包含全部已配置提供商。其他用途请在字段说明中明确空值语义。数组字段配合 `x-line-separated: true` 则按每行一项读取并保存为数组。

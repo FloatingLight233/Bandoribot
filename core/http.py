@@ -121,6 +121,22 @@ def create_app(runtime):
         await runtime.mcp.refresh(runtime.config.values['mcp']['servers'])
         return json_response({'generation': runtime.config.generation})
 
+    async def provider_test(request):
+        from core.services.provider_probe import probe_provider
+        body = await request.json()
+        Draft202012Validator({
+            'type': 'object', 'required': ['provider'], 'additionalProperties': False,
+            'properties': {'provider': {'type': 'object'},
+                           'timeout': SCHEMA['properties']['llm']['properties']['timeout']},
+        }).validate(body)
+        candidate = copy.deepcopy(runtime.config.values)
+        candidate['llm']['providers'] = [body['provider']]
+        # Auxiliary references are unrelated to this isolated test.
+        candidate['aux'] = {key: '' for key in candidate['aux']}
+        checked = runtime.config.validate(runtime.config.prepare_update(candidate))
+        return json_response(await probe_provider(checked['llm']['providers'][0],
+                                                 body.get('timeout', checked['llm']['timeout'])))
+
     async def personas(request):
         if request.method=='POST':
             body=await request.json()
@@ -363,7 +379,7 @@ def create_app(runtime):
         return json_response(value)
 
     routes = [('GET', '/status', status), ('GET', '/flow', flow), ('GET', '/usage', usage),
-              ('GET', '/config', config), ('PUT', '/config', config),
+              ('GET', '/config', config), ('PUT', '/config', config), ('POST', '/providers/test', provider_test),
               ('GET', '/personas', personas), ('POST', '/personas', personas), ('GET', '/personas/default', persona_default),
               ('PUT', '/personas/default', persona_default), ('PUT', '/personas/binding', bind),
               ('GET', '/personas/{pid}', persona_item), ('PUT', '/personas/{pid}', persona_item),

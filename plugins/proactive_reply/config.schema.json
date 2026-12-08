@@ -61,7 +61,8 @@
             "minLength": 1
           },
           "default": [],
-          "x-line-separated": true
+          "x-line-separated": true,
+          "description": "每行一个会话 ID。QQ 群聊填群号、私聊填对方 QQ 号；Web 填聊天室顶部的会话 ID（含 group: 或 private: 前缀），不是会话名称。名单为空表示不限制，黑名单优先。"
         },
         "blacklist": {
           "type": "array",
@@ -71,7 +72,8 @@
             "minLength": 1
           },
           "default": [],
-          "x-line-separated": true
+          "x-line-separated": true,
+          "description": "每行一个会话 ID。QQ 群聊填群号、私聊填对方 QQ 号；Web 填聊天室顶部的会话 ID（含 group: 或 private: 前缀），不是会话名称。名单为空表示不限制，黑名单优先。"
         },
         "observation": {
           "type": "object",
@@ -191,7 +193,8 @@
             "minLength": 1
           },
           "default": [],
-          "x-line-separated": true
+          "x-line-separated": true,
+          "description": "每行一个会话 ID。QQ 群聊填群号、私聊填对方 QQ 号；Web 填聊天室顶部的会话 ID（含 group: 或 private: 前缀），不是会话名称。名单为空表示不限制，黑名单优先。"
         },
         "blacklist": {
           "type": "array",
@@ -201,7 +204,8 @@
             "minLength": 1
           },
           "default": [],
-          "x-line-separated": true
+          "x-line-separated": true,
+          "description": "每行一个会话 ID。QQ 群聊填群号、私聊填对方 QQ 号；Web 填聊天室顶部的会话 ID（含 group: 或 private: 前缀），不是会话名称。名单为空表示不限制，黑名单优先。"
         },
         "observation": {
           "type": "object",

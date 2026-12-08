@@ -195,6 +195,7 @@ class PromptPacket(Contract):
     sections: tuple[PromptSection, ...]
     hash: str
     template_id: str = 'nine-sections-v1'
+    generation_params: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
