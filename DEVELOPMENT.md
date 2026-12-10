@@ -33,11 +33,18 @@ Kernel 在取得会话锁后捕获配置、人格和插件 generation。配置�
 | GET `/config` | `{values, schema}`；provider 不返回 api_key，使用 api_key_configured 标记 |
 | PUT `/config` | 完整 values 对象；provider 可写 api_key；省略/空值保留，clear_api_key=true 清除；返回新 generation |
 | POST `/providers/test` | `{provider, timeout?}`；用未保存的表单值测试单个提供商，流式生成一次（最多 256 token）；不保存配置、不切换其他提供商；返回可用性、首字延迟、总耗时、服务端输出 token 与 token/s（无 usage 时为空，不按字符估算） |
-| GET `/personas` | id/name/version/aliases/trigger_names 列表 |
+| GET `/personas` | id/name/version/aliases/trigger_names/persona_mode/unit_count 列表 |
 | GET `/personas/default` | `{default}` 当前默认人格 |
 | PUT `/personas/default` | `{persona}`；保存后新会话使用，写入 config |
-| GET `/personas/{id}` | 人格详情与各文件正文（A/soul/user） |
-| PUT `/personas/{id}` | `{files?: {文件名: 正文}, trigger_names?: [...]}`；校验路径、A+soul 12000 字符、user.md 2000 字符 |
+| GET `/personas/{id}` | 人格详情：A/soul 文件、`persona_mode`、`units`、渲染预览 `preview`、字数与超限标志、单元预算 |
+| PUT `/personas/{id}` | `{files?, trigger_names?, persona_mode?, units?, unit_budget?}`；`units` 为 `PersonaUnit` 数组，至少一个 baseline；`user.md` 不属于人格，会被拒绝 |
+| POST `/personas/{id}/preview` | `{units?, scene?, unit_budget?, now?}`；按 scope/known_by/时效/替代过滤并返回渲染文本、选用/过滤单元、字数与超限标志（不裁剪），不保存 |
+| GET `/subjects` | 已知聊天对象（按会话消息枚举）：平台、会话类型、主体 ID、是否有档案、档案版本、subject_hash；不返回正文 |
+| POST `/subjects` | `{subject_id, text}`；新建空档案，`subject_id` 必须以 `person:` 或 `group:` 开头 |
+| GET/PUT/DELETE `/subjects/{subject_id}` | 读取（含版本）/保存/软删除该对象档案；档案按 subject 独立存储 |
+| POST `/subjects/merge` | `{source, target}`；合并/改绑，目标正文优先，冲突通过返回 `conflict` 提示；源档案保留审计并解析到目标 |
+| POST `/subjects/restore` | `{subject_id}`；撤销软删除或合并，恢复该 subject 自己的正文 |
+| GET `/relationships/migration` | v4 关系迁移报告：隔离表数量、备份/迁移详情；不返回旧关系正文 |
 | PUT `/personas/binding` | `{conversation_key, persona}`；空 persona 重置 |
 | GET `/plugins` | 插件状态、失败次数、`config`、`config_schema`、`attach` 挂载点 |
 | PUT `/plugins` | `{id, enabled, config}`；配置经 Schema 校验后立即重建 registry |
@@ -60,6 +67,32 @@ Kernel 在取得会话锁后捕获配置、人格和插件 generation。配置�
 触发名字由当前会话选中人格的 `trigger_names` 决定。旧的全局 `trigger.names` 已从默认配置和模板移除，加载或保存旧配置时会自动丢弃，不参与匹配。WebUI 聊天室对用户消息做本地即时显示，回合结束后以 SQLite 提交结果为准；失败或未提交的本地气泡会标为「未提交」。
 
 多提供商路由：`llm.primary` 指定核心模型（聊天回复与工具调用），空值表示使用提供商列表第一个；首选失败时仍按 `llm.attempts` 切换到其他提供商。记忆页可分别选择自动抽取模型（`aux.extract`）与「自然语言生成草稿」模型（`aux.compose`），留空表示跟随核心模型；辅助任务只调用所选提供商，不参与故障转移。三者均可在 WebUI 保存，核心配置页与记忆页互不影响。
+
+## 人设、聊天对象档案、关系与记忆 v4
+
+### 人设模式与单元化
+
+- `persona.yaml` 的 `persona_mode` 取 `legacy`（默认）或 `unitized`。legacy 只拼接排序后的 `A_*.md` 与 `soul.md`；unitized 读取 `persona_units.json`，不再依赖 A/soul，也不再要求角色目录存在 `user.md`。
+- 单元契约见 `core.contracts.PersonaUnit`：稳定 `id`、`type`（baseline/resident/trait/speech/value/boundary/state/event）、`text`、`scope`（`global` 或 `scene:<name>`）、`known_by`（`model/user/owner/others`）、`status`（active/revoked/superseded）、`priority`、`source`、`evidence`、`valid_from/valid_to`（epoch 秒，0 表示无界）、`supersedes`、`version`。
+- 渲染先过滤（superseded → status → scope → known_by → 时效），再按类型顺序/优先级/ID 稳定排序。**单元化人设不做单元级预算裁切**：所有生效单元全部拼接，`truncated` 恒为空；`PersonaRender` 仍含选用/过滤原因/hash，字数超限通过 `details`/preview 的 `over_legacy_cap`、`over_unit_cap`、`over_all_caps` 和 trace 的 `persona.legacy_exceeds_cap`/`persona.unitized_exceeds_cap`/`persona.all_exceeds_cap` 提示。
+- `PersonaUnit.label` 是管理端助记标签，支持数字字母开头、`. _ : -` 组成的 ID（如 `5-age`、`18.weight`）；标签不渲染进 Prompt。Web 人格页把已保存单元按摘要收起（ID · 标签 · 类型 · 范围 · 知悉边界 · 状态 · 优先级 · 字数），点击展开编辑；新增单元单独一栏。
+- Kernel 在回合开始时构造 `PersonaRender` 与 `SubjectSnapshot`，写入 `ctx.state` 与 trace；S5 只消费该快照，不重新读取注册表。UI 保存、通道人格变化、插件 hook 都不能改变在途回合。
+- Web 人格页通过 `/personas/{id}` 的 `units`/`preview` 编辑与预览；保存走 bulk PUT，没有单条单元 CRUD 路由（避免游离的中间状态）。
+
+### 聊天对象档案
+
+- `core.services.subject_profiles.SubjectProfiles` 以规范化 subject id 为键，文件名为其 sha256，正文存 `data/subject_profiles/<sha256>.json`，含 `version/updated_at/deleted/merged_into`。
+- subject id 组成：`person:<tenant>:<channel>:<stable person>`；群聊默认 `group:<tenant>:<channel>:<conversation id>:<platform user id>`，由 `subjects.group_isolation` 控制。机器人自身与空平台 ID 返回空。
+- S5 只加载当前发言者档案；无法解析时加载空内容并记录诊断，不回退角色目录或昵称匹配。`source=proactive` 的回合没有唯一当前发言人，Kernel 不解析也不注入个人档案，`turn.start` 记录 `subject_suppressed=proactive`。档案块是独立的锁定 section `user_profile`，但作为不可信动态区放在当前输入之后，按段落裁剪、在动态预算不足时整块丢弃，并计入 `subjects.profile_budget`。
+- 合并/改绑后源 subject 的 `merged_into` 会沿链解析到目标档案（带环/深度保护）；`POST /subjects/restore` 可撤销软删除或合并，恢复源自己的正文与版本。
+- 自动流程不写档案；只有管理员 API/UI 能保存、合并或软删除，操作写 audit（仅 subject hash 与长度，不写正文）。
+
+### 关系与记忆
+
+- 关系 key 为 `digest([tenant_id, person_id, persona_id])`；会话心情仍按会话 key。旧关系（仅 tenant+person 摘要）在 v4 迁移中隔离到 `relationships_legacy_v3*`，迁移前备份并写入 `migrations` 表，重复执行不重复隔离。
+- 记忆检索先执行所有权/租户/audience/证据/置信度/替代/过期过滤，再算分：`relevance × confidence × importance × decay`。`importance` 0–1；`importance_source` 记录 admin/extractor/migration/default；`decay = 2 ** (-age / half_life)`，半衰期默认 180 天并可按 kind 覆盖；pinned 只把 decay 下限提到 `pinned_decay_floor`（默认 1.0），不免除任何过滤。`MemoryHit.components` 保存四个分项，供 trace 与管理页解释排序。
+- 抽取模型只能建议 importance，`MemoryService.parse_facts` 依据 kind 基线、置信度、证据质量合成最终值；管理员编辑写 `importance_source=admin`。
+- `migrate_memory_v4` 为旧行补 `importance/importance_source/recalled_at/recall_count/decay_class`，缺失创建时间时用迁移时间并置 `migration_defaulted=true`，迁移前写 `.pre-memory-v4-*.bak`。升级前可用 `python -m core.cli --migration-report` 只读查看版本、旧关系行数与隔离表（不执行迁移）；确认后备份数据库，再启动服务完成迁移。回滚时停止服务并恢复 `.pre-memory-v4-*.bak`。
 
 ## 可信插件
 
@@ -168,7 +201,7 @@ python -m venv .venv
 
 ## 四层记忆 v3
 
-记忆是独立于聊天记录的结构化事实库，静态 `soul.md`/`A_*.md`/`user.md` 不会被记忆自动改写。
+记忆是独立于聊天记录的结构化事实库，静态 `soul.md`/`A_*.md` 不会被记忆自动改写；聊天对象档案也只由管理员 API/UI 保存，自动抽取不会写入。
 
 | 层 | owner | 可见性 |
 |---|---|---|

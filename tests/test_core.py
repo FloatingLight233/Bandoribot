@@ -67,8 +67,8 @@ async def test_private_interrupt_and_group_queue(app):
 
 
 async def test_persona_bytes_and_next_turn_binding(app):
-    root = Path(__file__).resolve().parents[1]
-    expected = (root/'personas/mashiro/A_仓田真白.md').read_bytes().decode() + (root/'personas/mashiro/soul.md').read_bytes().decode()
+    expected = ((app.root/'personas/mashiro/A_仓田真白.md').read_bytes().decode()
+                + (app.root/'personas/mashiro/soul.md').read_bytes().decode())
     assert app.personas.resolve('真白').text == expected
     folder = app.root/'personas/other'
     folder.mkdir()
@@ -77,7 +77,8 @@ async def test_persona_bytes_and_next_turn_binding(app):
     (folder/'soul.md').write_text('soul\n', encoding='utf-8')
     first = await app.kernel.handle(raw('/persona Other'))
     second = await app.kernel.handle(raw('hello'))
-    assert next(e for e in app.store.trace(first.turn_id) if e['event']=='turn.start')['persona'].startswith('mashiro@')
+    default = app.config.values['persona']['default']
+    assert next(e for e in app.store.trace(first.turn_id) if e['event']=='turn.start')['persona'].startswith(default+'@')
     assert next(e for e in app.store.trace(second.turn_id) if e['event']=='turn.start')['persona'].startswith('other@')
     assert app.store.binding('conversation', conversation_of(raw()).key) == 'other'
 

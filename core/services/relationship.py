@@ -15,8 +15,14 @@ def infer_emotion(text):
 
 class RelationshipService:
     def __init__(self,store):self.store=store
+    @staticmethod
+    def key_for(tenant_id, person_id, persona_id):
+        """Single source of truth for relationship ownership (v4 key)."""
+        return digest([tenant_id, person_id, persona_id or ''])
     def key(self,ctx):
-        return digest([ctx.person.tenant_id,ctx.person.person_id])
+        # Relationship state belongs to a specific persona-person pair.
+        return self.key_for(ctx.person.tenant_id, ctx.person.person_id,
+                            ctx.persona.id if ctx.persona else '')
     def current(self,ctx):
         config=ctx.config.values['relationship']
         baseline=100 if config['preset']=='lover' else 0

@@ -149,6 +149,10 @@
     },
     "tool_call_id": {
       "type": "string"
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": true
     }
   },
   "required": [

@@ -12,13 +12,14 @@ from core.sdk import PluginContext
 
 STAGES = ('ingress', 'normalize', 'session', 'trigger', 'context', 'prompt.compile',
           'llm.invoke', 'validate', 'delivery', 'send', 'commit')
-SUBSTEPS = ('commit.memory', 'commit.relation', 'commit.audit')
+COMMIT_SUB_STEPS = ('commit.memory', 'commit.relation', 'commit.audit')
 REPLACEABLE_SERVICES = frozenset({'proactive'})
 
 
 class PluginManager:
-    def __init__(self, root):
+    def __init__(self, root, api_version=1):
         self.root = Path(root)
+        self.api_version = api_version
         self.hooks = ()
         self.capabilities = {}
         self.items = []
@@ -72,7 +73,7 @@ class PluginManager:
                         raise ValueError('Conflicting service replacements: ' + name)
                     service_owners[name] = pid
             attach = []
-            if meta.get('api_version') != 1 or meta.get('runtime', 'in_process') != 'in_process':
+            if meta.get('api_version') != self.api_version or meta.get('runtime', 'in_process') != 'in_process':
                 raise ValueError('Unsupported plugin API/runtime')
             if meta.get('requires', {}).get('contracts', '>=1.0,<2.0') != '>=1.0,<2.0':
                 raise ValueError('Unsupported contract version range')
@@ -84,9 +85,9 @@ class PluginManager:
             for item in meta.get('attach', []):
                 declaration = {'phase': 'pre', 'priority': 100, **item}
                 stage, op = declaration['stage'], declaration['op']
-                if stage not in STAGES + SUBSTEPS or op not in ('observe', 'transform', 'around', 'replace', 'provide'):
+                if stage not in STAGES + COMMIT_SUB_STEPS or op not in ('observe', 'transform', 'around', 'replace', 'provide'):
                     raise ValueError('Invalid hook')
-                if (stage == 'commit') or (stage in SUBSTEPS and op not in ('observe', 'transform')):
+                if (stage == 'commit') or (stage in COMMIT_SUB_STEPS and op not in ('observe', 'transform')):
                     raise ValueError('S10 allows only observe/transform substeps')
                 if declaration['phase'] not in ('pre', 'post') or not isinstance(declaration['priority'], int):
                     raise ValueError('Invalid hook order')

@@ -46,3 +46,8 @@ input.key-clear{width:auto;margin-right:6px}
 /* Keep an inline badge from spilling into the heading below it. */
 .pill{display:inline-block}
 .hero .pill{margin-bottom:12px}
+
+/* Persona unit editor: each unit is an auditable card, not a markdown chunk. */
+.unit-row{border:1px solid var(--line);border-radius:12px;padding:14px;background:#fcfdff}.unit-row .row.between{gap:8px;flex-wrap:wrap}.unit-row textarea{min-height:110px;font-family:Consolas,'Microsoft YaHei',monospace;font-size:12px}
+
+.unit-row summary{cursor:pointer;display:flex;gap:10px;flex-wrap:wrap;align-items:baseline}.unit-row summary span{font-size:12px}.unit-row[open] summary{margin-bottom:12px}

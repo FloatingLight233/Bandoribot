@@ -19,7 +19,7 @@ def test_large_persona_load_and_save_preserve_exact_content(tmp_path):
     assert registry.resolve('small').text=='smallsoul\r\n'
     assert registry.details('large')['max_persona_chars'] is None
     before=(folder/'A_test.md').read_bytes()
-    registry.save('large',files={'user.md':'用户备注'},trigger_names=['长人格'])
+    registry.save('large',trigger_names=['长人格'])
     assert (folder/'A_test.md').read_bytes()==before
     edited=content+'新增原文\n'
     registry.save('large',files={'A_test.md':edited})
@@ -31,17 +31,19 @@ def test_personas_in_workspace_load_without_modifying_files():
     root=Path(__file__).resolve().parents[1]/'personas'
     before={path:path.read_bytes() for path in root.glob('*/*.md')}
     registry=PersonaRegistry(root)
-    assert registry.resolve('hoka').text
+    assert registry.resolve('shizuku').text
     assert all(path.read_bytes()==value for path,value in before.items())
 
 
-def test_unlimited_user_content_and_soft_lengths(tmp_path):
+def test_user_profile_is_not_a_persona_file(tmp_path):
+    import pytest
     make_persona(tmp_path,'large','a'*12001)
     registry=PersonaRegistry(tmp_path)
-    registry.save('large',files={'user.md':'u'*5000})
-    assert len(registry.resolve('large').user)==5000
-    info=registry.listing()[0]
-    assert info['over_recommended'] and info['user_chars']==5000
+    with pytest.raises(ValueError):
+        registry.save('large',files={'user.md':'u'*5000})
+    assert not (tmp_path/'large'/'user.md').exists()
+    info=next(row for row in registry.listing() if row['id']=='large')
+    assert info['over_recommended'] and info['persona_chars']==12007
 
 
 def test_create_import_and_duplicate_are_safe(tmp_path):

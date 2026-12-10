@@ -62,9 +62,14 @@ class BuiltinMemory:
                               [{'op': 'memory.upsert', 'item': plain(item)} for item in items])
 
 
+KIND_IMPORTANCE = {'profile': 0.6, 'preference': 0.55, 'relationship': 0.7,
+                   'favorite': 0.6, 'manual': 0.5, 'note': 0.4}
+
+
 class MemoryService:
-    def __init__(self, store, registry):
+    def __init__(self, store, registry, clock=None):
         self.store, self.registry = store, registry
+        self.now = clock or time.time
         self.builtin = BuiltinMemory(store)
         self.providers = {}
 
@@ -140,14 +145,46 @@ class MemoryService:
         grams = lambda value: {value[i:i + 2] for i in range(max(1, len(value) - 1))}
         query_grams = grams(text.casefold())
         hits = {layer: [] for layer in LAYERS}
+        default_half_life = float(settings.get('decay_half_life_days', 180))
+        by_kind = settings.get('decay_half_life_by_kind', {}) or {}
+        importance_weight = float(settings.get('importance_weight', 1.0))
+        pinned_floor = float(settings.get('pinned_decay_floor', 1.0))
+        now = self.now()
+        diagnostics = []
         for item in valid.values():
+            # Permission/ownership, supersede, evidence and confidence gates are applied
+            # before scoring: importance and freshness can never bypass them.
             if item.id in superseded or not item.evidence or item.confidence < settings['min_confidence']:
                 continue
-            score = len(query_grams & grams(item.content.casefold())) / max(1, len(query_grams))
-            hits[item.layer].append(MemoryHit(item, score, 'pinned' if item.pinned else 'owner'))
-        merged, seen, stats, reasons = [], set(), {}, []
+            relevance = len(query_grams & grams(item.content.casefold())) / max(1, len(query_grams))
+            created = item.created_at or 0.0
+            age = now - created if created else 0.0
+            if age < 0:
+                # Bounded tolerance for clocks that drifted; diagnosable, not trusted.
+                diagnostics.append('memory.future_timestamp')
+                age = 0.0
+            half_life = float(by_kind.get(item.kind, default_half_life)) * 86400.0
+            decay = 2 ** (-age / max(1.0, half_life))
+            decay = max(decay, pinned_floor if item.pinned else 0.0)
+            importance = min(1.0, max(0.0, float(item.importance)))
+            importance_factor = (1.0 + importance_weight * importance) / (1.0 + importance_weight)
+            confidence_factor = min(1.0, max(0.0, float(item.confidence)))
+            score = relevance * confidence_factor * importance_factor * decay
+            why = []
+            if item.pinned:
+                why.append('pinned')
+            if relevance >= 0.5:
+                why.append('relevance')
+            if importance >= 0.7:
+                why.append('importance')
+            if decay < 0.5:
+                why.append('decayed')
+            hits[item.layer].append(MemoryHit(item, score, ';'.join(why) or 'owner', {
+                'relevance': round(relevance, 6), 'confidence': round(confidence_factor, 6),
+                'importance': round(importance_factor, 6), 'decay': round(decay, 6)}))
+        merged, seen, stats, reasons = [], set(), {}, list(diagnostics)
         for layer in LAYERS:
-            ordered = sorted(hits[layer], key=lambda h: (h.score, h.item.pinned, h.item.created_at), reverse=True)
+            ordered = sorted(hits[layer], key=lambda h: (h.score, h.item.created_at), reverse=True)
             quota = limits.get(layer, 6 if layer == 'persona_session' else 4)
             selected = []
             for hit in ordered:
@@ -171,9 +208,12 @@ class MemoryService:
             stats[layer]['trimmed'] = stats[layer]['queried'] - stats[layer]['injected']
         ctx.state['memory_degrade_reason'] = list(dict.fromkeys(reasons))
         ctx.trace.append({'event': 'memory.retrieve', 'layers': stats,
-                          'items': [{'id': h.item.id, 'hash': digest(h.item.content), 'layer': h.item.layer} for h in result],
+                          'items': [{'id': h.item.id, 'hash': digest(h.item.content), 'layer': h.item.layer,
+                                     'score': round(h.score, 6), 'why': h.why,
+                                     'components': dict(h.components)} for h in result],
                           'persona_id': persona_id, 'person_hash': digest(person_id),
-                          'conversation_hash': digest(conversation.key), 'degrade_reason': list(dict.fromkeys(reasons))})
+                          'conversation_hash': digest(conversation.key), 'degrade_reason': list(dict.fromkeys(reasons)),
+                          'clock': now})
         return result
 
     def parse_facts(self, value, payload, config):
@@ -209,12 +249,22 @@ class MemoryService:
                 content = validate_fields(fact['kind'], content, confidence, False)
             except ValueError:
                 continue
+            # The extractor may only suggest importance; core derives the stored value
+            # from kind, confidence and evidence quality so a model cannot overrank a fact.
+            suggestion = fact.get('importance', 0.5)
+            if type(suggestion) not in (int, float) or not 0 <= suggestion <= 1:
+                suggestion = 0.5
+            base = KIND_IMPORTANCE.get(fact['kind'], 0.5)
+            evidence_quality = min(1.0, len(evidence) / 2.0)
+            importance = round(min(1.0, max(0.0, 0.5 * base + 0.2 * suggestion
+                                          + 0.2 * float(confidence) + 0.1 * evidence_quality)), 4)
             result.append(MemoryItem(
                 id=digest(['persona_session', persona_id, conv.key, actor.platform_user_id, content.strip().casefold()]),
                 tenant_id=conv.tenant_id, layer='persona_session', persona_id=persona_id,
                 person_id=memory_person_id, conversation_key=conv.key, actor_id=actor.platform_user_id,
                 audience='private', kind=fact['kind'], content=content, source='extractor',
-                confidence=confidence, created_at=time.time(), origin_conversation=conv.key, evidence=evidence))
+                confidence=confidence, created_at=self.now(), origin_conversation=conv.key, evidence=evidence,
+                importance=importance, importance_source='extractor'))
         return result
 
     async def apply_external(self, settings, items, job_id):

@@ -50,11 +50,12 @@ def check_type(value, expected):
 
 
 class Kernel:
-    def __init__(self, stages, config, plugins, personas, store, guard, identity=None):
+    def __init__(self, stages, config, plugins, personas, store, guard, identity=None, subjects=None):
         self.stages = tuple(stages)
         self.config, self.plugins, self.personas, self.store = config, plugins, personas, store
         self.guard = guard
         self.identity=identity
+        self.subjects=subjects
         self.locks, self.active = {}, {}
         self.active_stages = {}
         self.seen_inflight = set()
@@ -240,9 +241,36 @@ class Kernel:
                                      memory_person_id=self.identity.memory_person(actor) if self.identity else f'{actor.channel_id}:{actor.platform_user_id}')
                     epoch=self.epochs.setdefault(key,0)
                     ctx.state['is_current']=lambda:self.epochs.get(key)==epoch and not task.cancelling()
+                    # Freeze persona render and the current chat subject once per turn so
+                    # UI saves, binding changes or plugin hooks cannot change them mid-turn.
+                    scene = str(raw.raw_meta.get('scene') or conv.conversation_type)
+                    unit_budget = self.personas.unit_budget(
+                        persona.id, snapshot.values['persona'].get('unit_budget'))
+                    render = self.personas.render(persona, scene=scene, audience='model',
+                                                  now=time.time(), budget=unit_budget)
+                    ctx.state['persona_render'] = render
+                    subject = SubjectSnapshot()
+                    if self.subjects and invocation.source != 'proactive':
+                        subject_id = self.subjects.subject_id(
+                            conv, actor, ctx.state['memory_person_id'],
+                            bot_user_id=snapshot.values.get('bot_user_id', ''),
+                            group_isolation=snapshot.values['subjects']['group_isolation'])
+                        subject = self.subjects.snapshot(subject_id)
+                    elif invocation.source == 'proactive':
+                        # A proactive turn has no unique current speaker; never inject a
+                        # personal profile into a conversation (especially a group).
+                        ctx.state['subject_suppressed'] = 'proactive'
+                    ctx.state['subject'] = subject
                     event('回合开始', turn=tid, persona=persona.id, config_generation=snapshot.generation)
                     ctx.trace.append({'event': 'turn.start', 'config_generation': snapshot.generation,
-                                      'plugin_generation': generation, 'persona': persona.id + '@' + persona.version})
+                                      'plugin_generation': generation, 'persona': persona.id + '@' + persona.version,
+                                      'persona_mode': persona.persona_mode,
+                                      'persona_render_hash': render.render_hash,
+                                      'persona_units': list(render.unit_ids),
+                                      'persona_filtered': len(render.filtered),
+                                      'subject_hash': subject.subject_hash,
+                                      'subject_profile_version': subject.version,
+                                      'subject_suppressed': ctx.state.get('subject_suppressed', '')})
                     return await self._execute(ctx)
                 finally:
                     self.seen_inflight.discard(input_key)

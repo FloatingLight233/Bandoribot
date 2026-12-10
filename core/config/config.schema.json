@@ -45,10 +45,40 @@
         "default": {
           "type": "string",
           "minLength": 1
+        },
+        "unit_budget": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
         }
       },
       "required": [
-        "default"
+        "default",
+        "unit_budget"
+      ],
+      "additionalProperties": false
+    },
+    "subjects": {
+      "type": "object",
+      "properties": {
+        "group_isolation": {
+          "type": "boolean"
+        },
+        "profile_max_chars": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50000
+        },
+        "profile_budget": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50000
+        }
+      },
+      "required": [
+        "group_isolation",
+        "profile_max_chars",
+        "profile_budget"
       ],
       "additionalProperties": false
     },
@@ -121,6 +151,34 @@
         },
         "persona_person_enabled": {
           "type": "boolean"
+        },
+        "decay_half_life_days": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 36500
+        },
+        "importance_weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "pinned_decay_floor": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "migration_default_importance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "decay_half_life_by_kind": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 36500
+          }
         }
       },
       "required": [
@@ -132,7 +190,12 @@
         "min_confidence",
         "layer_limits",
         "total_top_k",
-        "persona_person_enabled"
+        "persona_person_enabled",
+        "decay_half_life_days",
+        "importance_weight",
+        "pinned_decay_floor",
+        "migration_default_importance",
+        "decay_half_life_by_kind"
       ],
       "additionalProperties": false
     },
@@ -460,6 +523,18 @@
         "additionalProperties": false
       }
     },
+    "compat": {
+      "type": "object",
+      "properties": {
+        "plugin_api_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "plugin_api_version"
+      ],
+      "additionalProperties": false
+    },
     "config_version": {
       "const": 2
     },
@@ -684,6 +759,7 @@
   "required": [
     "identity",
     "persona",
+    "subjects",
     "memory",
     "trigger",
     "proactive",
@@ -694,6 +770,7 @@
     "concurrency",
     "bot_user_id",
     "plugins",
+    "compat",
     "config_version",
     "aux",
     "compression",

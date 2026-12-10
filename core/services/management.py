@@ -78,6 +78,17 @@ class Management:
         origin = conversations.get(item.origin_conversation)
         value['origin_conversation_title'] = origin['title'] if origin else item.origin_conversation[:64]
         value['origin_conversation_missing'] = bool(item.origin_conversation and not origin)
+        memory = self.settings()
+        half_life = float((memory.get('decay_half_life_by_kind') or {}).get(
+            item.kind, memory.get('decay_half_life_days', 180))) * 86400.0
+        age = max(0.0, self.runtime.memory.now() - (item.created_at or self.runtime.memory.now()))
+        decay = 2 ** (-age / max(1.0, half_life))
+        if item.pinned:
+            decay = max(decay, float(memory.get('pinned_decay_floor', 1.0)))
+        value['age_days'] = round(age / 86400.0, 2)
+        value['decay_preview'] = round(decay, 4)
+        value['importance'] = item.importance
+        value['importance_source'] = item.importance_source
         return value
 
     async def list_memory(self, filters=None):
@@ -131,7 +142,7 @@ class Management:
         if not isinstance(body, dict):
             raise ValueError('Invalid memory')
         allowed = {'layer', 'persona_id', 'person_id', 'conversation_key', 'actor_id', 'origin_conversation',
-                   'audience', 'kind', 'content', 'confidence', 'pinned', 'supersedes'}
+                   'audience', 'kind', 'content', 'confidence', 'pinned', 'supersedes', 'importance'}
         if set(body) - allowed:
             raise ValueError('Unsupported memory field')
         layer = body.get('layer')
@@ -167,7 +178,8 @@ class Management:
                           audience=audience, kind=body.get('kind', 'note'), content=content, source='admin',
                           confidence=body.get('confidence', 1.0), created_at=time.time(),
                           origin_conversation=origin, evidence=('admin.manual',), pinned=body.get('pinned', False),
-                          supersedes=body.get('supersedes'))
+                          supersedes=body.get('supersedes'), importance=body.get('importance', 0.5),
+                          importance_source='admin')
         self._validate(item)
         return item
 
@@ -184,9 +196,11 @@ class Management:
             existing = await self._get(item_id)
             if not existing:
                 raise ValueError('Unknown memory')
-            if set(body) - {'content', 'kind', 'audience', 'confidence', 'pinned'}:
+            if set(body) - {'content', 'kind', 'audience', 'confidence', 'pinned', 'importance'}:
                 raise ValueError('Memory ownership is immutable')
             item = replace(existing, **body)
+            if 'importance' in body:
+                item = replace(item, importance_source='admin')
             item = replace(item, content=self._validate(item))
         else:
             item = self._build(body)
@@ -300,10 +314,16 @@ class Management:
         self.previews.pop(token, None)
         return {**result, 'skipped': len(preview['items']) - len(writes)}
 
+    def relationship_report(self):
+        """Read-only view of the v4 relationship migration: no secrets, no payloads."""
+        return {'migration': self.runtime.store.migration_report('memory_v4'),
+                'legacy_tables': self.runtime.store.legacy_relationship_tables(),
+                'hint': '旧关系无法从摘要键还原到 persona；已隔离保存，需人工确认归属。'}
+
     async def export_document(self, filters=None):
         items = await self.list_memory({**(filters or {}), 'limit': 10000})
         keys = ('layer', 'persona_id', 'person_id', 'conversation_key', 'actor_id', 'origin_conversation',
-                'audience', 'kind', 'content', 'confidence', 'pinned')
+                'audience', 'kind', 'content', 'confidence', 'pinned', 'importance')
         return {'schema_version': 1, 'items': [{k: i[k] for k in keys} for i in items]}
 
     def legacy_list(self):

@@ -8,7 +8,8 @@ def extend(defaults, schema):
     defaults['identity'].update(person_overrides={},conversation_overrides={})
     defaults['memory'].update(enabled=True,provider='',extract_after_turns=5,max_items=300,min_confidence=.6,
         layer_limits={'world':4,'persona':4,'persona_person':4,'persona_session':6},total_top_k=12,
-        persona_person_enabled=True)
+        persona_person_enabled=True,decay_half_life_days=180,importance_weight=1.0,pinned_decay_floor=1.0,
+        decay_half_life_by_kind={},migration_default_importance=0.5)
     defaults['aux']={'extract':'','compose':'','summary':'','judge':'','planner':'','proactive':'','relation':''}
     defaults['compression']={'enabled':True,'after_rounds':40,'keep_recent':20,'minimum_rounds':3,'interval_s':180,'model_window':32768}
     defaults['relationship']={'preset':'generic','enforce_floor':False,'floors':{'affection':0,'trust':0,'familiarity':0},'model_extract':False}
@@ -20,7 +21,12 @@ def extend(defaults, schema):
     schema['properties']['memory']=obj({'backend':{'enum':['builtin','provider']},'enabled':boolean,'provider':string,
        'extract_after_turns':integer(1,1000),'max_items':integer(1,100000),'min_confidence':{'type':'number','minimum':0,'maximum':1},
        'layer_limits':obj({k:integer(0,100) for k in ('world','persona','persona_person','persona_session')}),
-       'total_top_k':integer(1,100),'persona_person_enabled':boolean})
+       'total_top_k':integer(1,100),'persona_person_enabled':boolean,
+       'decay_half_life_days':{'type':'number','minimum':1,'maximum':36500},
+       'importance_weight':{'type':'number','minimum':0,'maximum':10},
+       'pinned_decay_floor':{'type':'number','minimum':0,'maximum':1},
+       'migration_default_importance':{'type':'number','minimum':0,'maximum':1},
+       'decay_half_life_by_kind':{'type':'object','additionalProperties':{'type':'number','minimum':1,'maximum':36500}}})
     schema['properties']['aux']=obj({k:string for k in defaults['aux']})
     schema['properties']['trigger']['properties']['judge']['properties']['mode']={'enum':['off','shadow','on']}
     schema['properties']['compression']=obj({'enabled':boolean,**{k:integer(1,1000000) for k in ('after_rounds','keep_recent','minimum_rounds','interval_s','model_window')}})

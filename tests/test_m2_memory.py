@@ -130,7 +130,7 @@ def test_migration_backups_existing_database_and_preserves_rows(tmp_path):
     store.close()
     updated=SQLiteStore(path)
     try:
-        assert updated.db.execute('PRAGMA user_version').fetchone()[0]==3
+        assert updated.db.execute('PRAGMA user_version').fetchone()[0]==4
         assert updated.conversations()[0]['title']=='old-title'
         backups=list(tmp_path.glob('*.bak'));assert backups
         conn=sqlite3.connect(backups[0]);assert conn.execute('SELECT title FROM conversations').fetchone()[0]=='old-title';conn.close()

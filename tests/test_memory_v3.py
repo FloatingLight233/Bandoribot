@@ -244,7 +244,7 @@ def test_real_v2_upgrade_backup_and_legacy_quarantine(tmp_path):
     db.execute('INSERT INTO memories VALUES(?,?,?,?,?)',('old','tenant','default','hash',json.dumps(legacy)));db.commit();db.close()
     store=SQLiteStore(path)
     try:
-        assert store.db.execute('PRAGMA user_version').fetchone()[0]==3
+        assert store.db.execute('PRAGMA user_version').fetchone()[0]==4
         assert store.memory_list()==[]
         assert json.loads(store.db.execute('SELECT payload FROM memories_legacy').fetchone()[0])==legacy
         backups=list(tmp_path.glob('*.pre-memory-v3-*.bak'));assert len(backups)==1

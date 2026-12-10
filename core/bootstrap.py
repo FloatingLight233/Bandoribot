@@ -6,6 +6,7 @@ from core.kernel import Kernel
 from core.plugins import PluginManager
 from core.services.storage import SQLiteStore
 from core.services.persona import PersonaRegistry
+from core.services.subject_profiles import SubjectProfiles
 from core.services.llm import ModelRouter
 from core.stages import DefaultStages
 from core.observability import event
@@ -30,9 +31,11 @@ class Application:
     def __init__(self, root, config_path=None, db_path=None, router=None, senders=None):
         self.root = Path(root)
         self.config = ConfigManager(config_path or self.root / 'config.yaml')
-        self.store = SQLiteStore(db_path or self.root / 'data' / 'chatbot.sqlite3')
+        self.store = SQLiteStore(db_path or self.root / 'data' / 'chatbot.sqlite3',
+                                 self.config.values['memory']['migration_default_importance'])
         self.personas = PersonaRegistry(self.root / 'personas')
-        self.plugins = PluginManager(self.root / 'plugins')
+        self.subject_profiles = SubjectProfiles(self.root / 'data' / 'subject_profiles')
+        self.plugins = PluginManager(self.root / 'plugins', self.config.values['compat']['plugin_api_version'])
         self.plugins.reload(self.config.values['plugins'])
         router=router or ModelRouter()
         self.identity=IdentityService(self.store)
@@ -45,7 +48,7 @@ class Application:
         self.agent=Agent(self,router)
         self.defaults = DefaultStages(self.store, self.personas, router,
                                       {'web': local_sender, 'cli': local_sender, **(senders or {})},self)
-        self.kernel = Kernel(self.defaults.specs(), self.config, self.plugins, self.personas, self.store, self.defaults.guard,self.identity)
+        self.kernel = Kernel(self.defaults.specs(), self.config, self.plugins, self.personas, self.store, self.defaults.guard,self.identity,self.subject_profiles)
         self.worker=BackgroundWorker(self)
         self.initiative=InitiativeScheduler(self)
         self.started=False
@@ -75,7 +78,7 @@ class Application:
         checked = self.config.validate(self.config.prepare_update(values))
         self.personas.reload()
         self.personas.resolve(checked['persona']['default'])
-        candidate = PluginManager(self.root / 'plugins')
+        candidate = PluginManager(self.root / 'plugins', checked['compat']['plugin_api_version'])
         candidate.reload(checked['plugins'])
         if checked['memory']['backend']=='provider':
             self.memory.backend(checked['memory'],candidate.capabilities)

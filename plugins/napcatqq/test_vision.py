@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import httpx
 import json
 import pytest
-from core.contracts import RawInput, Attachment, ContextSnapshot, BudgetPlan, StageSpec, TurnDecision
+from core.contracts import RawInput, Attachment, ContextSnapshot, BudgetPlan, StageSpec, TurnDecision, Message, ActorKey, conversation_of
 
 spec = importlib.util.spec_from_file_location('napcat_vision_test_host', Path(__file__).with_name('host.py'))
 host = importlib.util.module_from_spec(spec)
@@ -38,13 +38,69 @@ async def test_image_switch_skips_reference_fetch_and_vision(caplog):
 
 
 @pytest.mark.asyncio
+async def test_interleaved_media_annotations_return_to_source_messages(monkeypatch):
+    app,bot,ctx,decision=setup('vision')
+    app.config.values['plugins']['napcatqq']['config'].update(parse_voice=True)
+    conv=conversation_of(ctx.raw);actor=ActorKey('default','napcatqq','789')
+    entries=[('a','文字A'),('b','[图片]'),('c','文字C'),('d','[语音]')]
+    messages=tuple(Message(mid,conv,actor,text,metadata={'message_id':mid,'time':i+1,'types':['image' if mid=='b' else 'record' if mid=='d' else 'text']}) for i,(mid,text) in enumerate(entries))
+    async def original(decision,ctx):return ContextSnapshot(messages,(),BudgetPlan(10000,1000,{}))
+    app.defaults.context=original
+    host.install_vision(app,bot)
+    bot.image_windows[('group','123')]=[Attachment('image','id','https://example.com/image.png')]
+    bot.latest_image_ids[('group','123')]='b'
+    bot.message_info[('group','123','b')]={'time':2,'speaker_id':'789','types':['image']}
+    ctx.raw=RawInput('napcatqq','e','group','123','789','比较图片和语音',raw_meta={'qq_voice_transcripts':[
+        {'message_id':'d','text':'语音D转写','user_id':'789','origin':'napcat_user_message','at':4}]})
+    real=httpx.AsyncClient
+    monkeypatch.setattr(httpx,'AsyncClient',lambda **kw:real(transport=httpx.MockTransport(lambda r:httpx.Response(200,json={'choices':[{'message':{'content':'图片B描述'}}]})),**kw))
+    snapshot=await app.kernel.stages[0].default(decision,ctx)
+    assert [m.metadata['message_id'] for m in snapshot.history]==['a','b','c','d']
+    assert '图片B描述' in snapshot.history[1].text
+    assert '语音D转写' in snapshot.history[3].text
+    assert '图片B描述' not in snapshot.history[2].text
+
+
+@pytest.mark.asyncio
 async def test_voice_transcript_reaches_context_with_images_disabled():
     app,bot,ctx,decision=setup('')
     app.config.values['plugins']['napcatqq']['config'].update(parse_images=False,parse_voice=True)
     ctx.raw=RawInput('napcatqq','question','group','123','789','刚才说了什么',
-                     raw_meta={'qq_voice_transcripts':[{'message_id':'voice-1','text':'我喜欢音乐'}]})
+                     raw_meta={'qq_voice_transcripts':[{'message_id':'voice-1','text':'我喜欢音乐','user_id':'789','origin':'napcat_user_message'}]})
     snapshot=await app.kernel.stages[0].default(decision,ctx)
     assert any(b.source=='napcat.voice' and '我喜欢音乐' in b.text for b in snapshot.blocks)
+
+
+@pytest.mark.asyncio
+async def test_own_or_unverified_voice_metadata_is_not_injected():
+    app,bot,ctx,decision=setup('')
+    app.config.values['plugins']['napcatqq']['config'].update(parse_images=False,parse_voice=True)
+    bot.sent_voice_ids['own-gsv']=None
+    ctx.raw=RawInput('napcatqq','question','group','123','789','上一条语音',raw_meta={'qq_voice_transcripts':[
+        {'message_id':'old','text':'无来源的旧转写'},
+        {'message_id':'own-gsv','text':'机器人语音','origin':'napcat_user_message','user_id':'789'},
+        {'message_id':'other','text':'其他用户','origin':'napcat_user_message','user_id':'456'},
+    ]})
+    snapshot=await app.kernel.stages[0].default(decision,ctx)
+    assert not any(b.source=='napcat.voice' for b in snapshot.blocks)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('ignore_all',[True,False])
+async def test_self_voice_mode_excludes_all_or_latest(ignore_all):
+    app,bot,ctx,decision=setup('')
+    app.config.values['plugins']['napcatqq']['config'].update(parse_images=False,parse_voice=True,
+                                                            ignore_all_self_voice=ignore_all,voice_limit=2)
+    bot.own_voice[('group','123')]=[
+        {'message_id':'old-own','text':'较早自身语音','origin':'napcat_bot_voice','at':1},
+        {'message_id':'latest-own','text':'最新自身语音','origin':'napcat_bot_voice','at':2},
+    ]
+    ctx.raw=RawInput('napcatqq','question','group','123','789','上一条语音')
+    snapshot=await app.kernel.stages[0].default(decision,ctx)
+    records='\n'.join(b.text for b in snapshot.blocks if b.source=='napcat.voice')
+    assert 'latest-own' not in records
+    assert ('old-own' in records)==(not ignore_all)
+    assert any(b.source=='napcat.voice.policy' and '文字历史' in b.text for b in snapshot.blocks)
 
 
 @pytest.mark.asyncio

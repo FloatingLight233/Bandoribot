@@ -93,7 +93,10 @@ class BackgroundWorker:
             result=CompressionResult(summary,len(source),len(turns)-len(source),tuple(dict.fromkeys([*old.get('source_range',[]),*source])))
             return [{'op':'summary','conversation':conv.key,'value':{**plain(result),'at':time.time(),'fallback':fallback}}]
         if kind=='relation':
-            key=digest([payload['person']['tenant_id'],payload['person']['person_id']])
+            from core.services.relationship import RelationshipService
+            key=RelationshipService.key_for(payload['person']['tenant_id'],
+                                            payload['person']['person_id'],
+                                            payload.get('persona_id', ''))
             value=await runtime.aux.run('relation',[m['content'] for m in messages[-4:]],ctx)
             current=store.read_json('relationships','scope_key',key,{'affection':0,'trust':0,'familiarity':0})
             bounds={'affection':(-5,5),'trust':(-3,3),'familiarity':(0,3)}

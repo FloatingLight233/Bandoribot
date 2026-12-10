@@ -877,8 +877,14 @@ class GptsovitsVoicePlugin:
                   f"protocol_offset={len(packet.system)} protocol_chars={len(instruction)} "
                   f"messages={len(messages)} reminder_at_user_tail=True force_json={self.settings.force_json_output} target={self.settings.translate_language}")
         meta['core_translation_requested'] = True
-        from core.contracts import digest
-        return replace(packet, system=system, messages=messages, hash=digest(messages),
+        from core.contracts import PromptSection, digest
+        # A registered, non-locked plugin section keeps this output-format contract
+        # auditable and inside the core prompt budget; it can never replace persona,
+        # safety or subject-profile sections.
+        section = PromptSection('plugin:gptsovits_voice', instruction, locked=False,
+                                source='gptsovits_voice')
+        return replace(packet, system=system, messages=messages, sections=(*packet.sections, section),
+                       hash=digest(messages),
                        generation_params={**packet.generation_params, **({"response_format": {"type": "json_object"}} if self.settings.force_json_output else {})})
 
     def extract_core_translation(self, response, frame):

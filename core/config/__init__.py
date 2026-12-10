@@ -10,18 +10,20 @@ from core.observability import register_secrets
 
 DEFAULTS = {
     'identity': {'link_mode': 'separate'},
-    'persona': {'default': 'shizuku'},
+    'persona': {'default': 'shizuku', 'unit_budget': 12000},
+    'subjects': {'group_isolation': True, 'profile_max_chars': 2000, 'profile_budget': 2000},
     'memory': {'backend': 'builtin'},
     'trigger': {'judge': {'mode': 'off'}, 'prefixes': ['!'],
                 'random_probability': 0.0, 'whitelist': [], 'silent': False},
     'proactive': {'enabled': False, 'mode': 'rules'},
-    'budget': {'total': 14000, 'persona': 12000, 'history': 3000, 'dynamic': 3000,
+    'budget': {'total': 32000, 'persona': 12000, 'history': 3000, 'dynamic': 3000,
                'tools': 1000, 'reserved_output': 1000, 'history_rounds': 60, 'minimum_rounds': 6},
     'llm': {'providers': [], 'primary': '', 'timeout': 120, 'attempts': 3, 'fake_delay': 0.0},
     'delivery': {'mode': 'split', 'pattern': '\\n\\n+', 'delay_ms': 0, 'quote': False},
     'validation': {'blocked_terms': [], 'length_warning': 4000},
     'concurrency': {'private': 'interrupt', 'group': 'queue'},
     'bot_user_id': 'bandoribot', 'plugins': {},
+    'compat': {'plugin_api_version': 1},
 }
 
 
@@ -41,7 +43,11 @@ STR = {'type': 'string'}
 STRINGS = {'type': 'array', 'items': STR}
 SCHEMA = obj({
     'identity': obj({'link_mode': enum('separate')}),
-    'persona': obj({'default': {'type': 'string', 'minLength': 1}}),
+    'persona': obj({'default': {'type': 'string', 'minLength': 1},
+                    'unit_budget': number(1, 1000000)}),
+    'subjects': obj({'group_isolation': {'type': 'boolean'},
+                     'profile_max_chars': number(1, 50000),
+                     'profile_budget': number(1, 50000)}),
     'memory': obj({'backend': enum('builtin')}),
     'trigger': obj({'judge': obj({'mode': enum('off')}), 'prefixes': STRINGS,
                     'random_probability': number(0, 1, False), 'whitelist': STRINGS, 'silent': {'type': 'boolean'}}),
@@ -61,6 +67,7 @@ SCHEMA = obj({
     'bot_user_id': STR,
     'plugins': {'type': 'object', 'additionalProperties': obj({
         'enabled': {'type': 'boolean'}, 'config': {'type': 'object'}})},
+    'compat': obj({'plugin_api_version': {'const': 1}}),
 })
 SCHEMA['properties']['llm']['properties']['providers']['items']['required'] = ['id', 'base_url', 'model']
 from .m2 import extend

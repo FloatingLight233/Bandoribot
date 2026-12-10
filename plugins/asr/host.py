@@ -373,7 +373,10 @@ class Service:
         raw = RawInput(target.channel_id, 'voice:' + uuid.uuid4().hex,
                        target.conversation_type, target.conversation_id,
                        self.cfg('user_id', 'local'), text, thread_id=target.thread_id,
-                       raw_meta={'asr': True})
+                       # Transcription is a distinct input modality: core treats it as the
+                       # configured speaker's message, never as a profile fact by itself.
+                       raw_meta={'asr': True, 'modality': 'audio_transcription',
+                                 'asr_source': 'local_audio'})
         result = await self.app.kernel.handle(raw, invocation=TrustedInvocation('user', 'web' if target.channel_id == 'web' else 'deny'))
         self.last_turn = str(getattr(result, 'turn_id', ''))
         if getattr(result, 'outcome', 'ok') not in ('ok', 'skipped'):

@@ -195,7 +195,7 @@ async def test_ws_echo_routing():
 async def test_kernel_end_to_end(tmp_path, monkeypatch):
     # Isolated DB/config; never touches the user's database or configuration.
     from core.bootstrap import Application
-    from core.contracts import TrustedInvocation
+    from core.contracts import TrustedInvocation, conversation_of
     config = yaml.safe_load((host.ROOT / 'config.example.yaml').read_text('utf-8'))
     config['plugins'] = {'napcatqq': {'enabled': True, 'config': {'at_reply': True, 'vision_provider': 'vision'}}}
     config['llm']['providers'] = [{'id':'vision','model':'vision-test','base_url':'https://example.com/v1', 'key_env':'NAPCAT_TEST_KEY'}]
@@ -239,6 +239,9 @@ async def test_kernel_end_to_end(tmp_path, monkeypatch):
         assert result.outcome == 'ok', result.error
         assert sent and sent[0][0] == 'send_group_msg'
         assert result.committed
+        stored_history=app.store.history(conversation_of(raw),10)
+        assert stored_history[0].metadata['message_id']==raw.message_id
+        assert 'image' in stored_history[0].metadata['types']
         assert len(requests[0]['messages'][0]['content']) == 2  # text + default 1 image
         assert any('一只猫' in str(m['content']) for m in packets[0].messages)
         assert any('FloatingLight233' in str(m['content']) and '测试名片' in str(m['content']) for m in packets[0].messages)

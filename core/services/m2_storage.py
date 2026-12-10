@@ -7,10 +7,41 @@ import uuid
 from core.contracts import plain, digest, memory_owner_key, memory_content_hash, MemoryItem
 
 
+def inspect_database(path):
+    """Read-only pre-migration report; never creates or migrates the database."""
+    target = Path(path)
+    if not target.exists():
+        return {'database': str(target), 'exists': False}
+    db = sqlite3.connect(str(target))
+    db.row_factory = sqlite3.Row
+    try:
+        version = db.execute('PRAGMA user_version').fetchone()[0]
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        report = {'database': str(target), 'exists': True, 'user_version': version,
+                  'relationships_rows': None, 'memories_rows': None,
+                  'legacy_relationship_tables': {}, 'migration_report': {}}
+        if 'relationships' in tables:
+            report['relationships_rows'] = db.execute('SELECT COUNT(*) FROM relationships').fetchone()[0]
+        if 'memories' in tables:
+            report['memories_rows'] = db.execute('SELECT COUNT(*) FROM memories').fetchone()[0]
+        for name in sorted(tables):
+            if name.startswith('relationships_legacy_v3') and name.replace('_', '').isalnum():
+                report['legacy_relationship_tables'][name] = db.execute(
+                    f'SELECT COUNT(*) FROM {name}').fetchone()[0]
+        if 'migrations' in tables:
+            row = db.execute("SELECT applied_at,details FROM migrations WHERE id='memory_v4'").fetchone()
+            if row:
+                report['migration_report'] = {'applied_at': row[0], 'details': json.loads(row[1])}
+        report['pending_v4'] = version < 4
+        return report
+    finally:
+        db.close()
+
+
 class M2Storage:
     def migrate_m2(self, path, existing):
         version=self.db.execute('PRAGMA user_version').fetchone()[0]
-        if version>3: raise ValueError('Database version is newer than this application')
+        if version>4: raise ValueError('Database version is newer than this application')
         if version>=2:return
         if existing:
             target=Path(str(path)+'.pre-m2-'+str(time.time_ns())+'.bak')
@@ -61,6 +92,94 @@ class M2Storage:
             self.db.execute('PRAGMA user_version=3')
             self.audit('database.migrate',{'from':version,'to':3,'legacy_table':legacy})
 
+    def migrate_memory_v4(self, path=None, existing=False, default_importance=0.5):
+        version = self.db.execute('PRAGMA user_version').fetchone()[0]
+        if version >= 4:
+            return
+        if not isinstance(default_importance, (int, float)) or not 0 <= default_importance <= 1:
+            default_importance = 0.5
+        needs_backup = bool(self.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name IN "
+            "('relationships','memories') LIMIT 1").fetchone())
+        if existing and needs_backup and path is not None:
+            target = Path(str(path) + '.pre-memory-v4-' + str(time.time_ns()) + '.bak')
+            backup = sqlite3.connect(target)
+            try:
+                self.db.backup(backup)
+            finally:
+                backup.close()
+        report = {}
+        with self.transaction():
+            # Legacy relationship keys were only a digest of tenant+person, so they
+            # cannot be re-derived for a persona-person pair without guessing. Keep
+            # them in an isolated table for manual recovery; never read them live
+            # and never copy them to every persona.
+            self.db.execute('CREATE TABLE IF NOT EXISTS relationships(scope_key TEXT PRIMARY KEY,payload TEXT)')
+            if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='relationships'").fetchone():
+                rows = self.db.execute('SELECT COUNT(*) FROM relationships').fetchone()[0]
+                report['legacy_relationship_rows'] = rows
+                if rows:
+                    legacy = 'relationships_legacy_v3'
+                    if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                                       (legacy,)).fetchone():
+                        legacy = 'relationships_legacy_v3_' + str(time.time_ns())
+                    self.db.execute(f'ALTER TABLE relationships RENAME TO {legacy}')
+                    self.db.execute('CREATE TABLE relationships(scope_key TEXT PRIMARY KEY,payload TEXT)')
+                    report['legacy_relationship_table'] = legacy
+            if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memories'").fetchone():
+                migrated_at = time.time()
+                backfilled = 0
+                for row in self.db.execute('SELECT id,payload FROM memories').fetchall():
+                    try:
+                        payload = json.loads(row['payload'])
+                    except (ValueError, TypeError):
+                        continue
+                    if not isinstance(payload, dict):
+                        continue
+                    changed = False
+                    if 'importance' not in payload:
+                        payload['importance'] = default_importance
+                        payload['importance_source'] = 'migration'
+                        changed = True
+                    if 'importance_source' not in payload:
+                        payload['importance_source'] = 'migration'
+                        changed = True
+                    if 'recalled_at' not in payload:
+                        payload['recalled_at'] = 0.0
+                        changed = True
+                    if 'recall_count' not in payload:
+                        payload['recall_count'] = 0
+                        changed = True
+                    if 'decay_class' not in payload:
+                        payload['decay_class'] = ''
+                        changed = True
+                    if not payload.get('created_at'):
+                        # The real creation time is unknown; use migration time and
+                        # mark it instead of pretending the item is brand new.
+                        payload['created_at'] = migrated_at
+                        payload['migration_defaulted'] = True
+                        backfilled += 1
+                        changed = True
+                    elif 'migration_defaulted' not in payload:
+                        payload['migration_defaulted'] = False
+                        changed = True
+                    if changed:
+                        self.db.execute('UPDATE memories SET payload=? WHERE id=?',
+                                        (json.dumps(payload, ensure_ascii=False), row['id']))
+                report['created_at_backfilled'] = backfilled
+                report['importance_defaulted'] = default_importance
+            self.db.execute('CREATE TABLE IF NOT EXISTS migrations(id TEXT PRIMARY KEY, applied_at REAL, details TEXT)')
+            self.db.execute('INSERT OR REPLACE INTO migrations VALUES(?,?,?)',
+                            ('memory_v4', time.time(), json.dumps(report, ensure_ascii=False)))
+            self.db.execute('PRAGMA user_version=4')
+            self.audit('database.migrate', {'from': version, 'to': 4, **report})
+
+    def migration_report(self, name='memory_v4'):
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='migrations'").fetchone():
+            return {}
+        row = self.db.execute('SELECT applied_at,details FROM migrations WHERE id=?', (name,)).fetchone()
+        return {'applied_at': row[0], 'details': json.loads(row[1])} if row else {}
+
     def read_json(self, table, key_name, key, default=None):
         # Callers supply table/column constants, never user-provided identifiers.
         row=self.db.execute(f'SELECT payload FROM {table} WHERE {key_name}=?',(key,)).fetchone()
@@ -89,6 +208,8 @@ class M2Storage:
             raise ValueError('Invalid memory layer')
         from core.services.memory_validation import validate_fields
         validate_fields(item.kind, item.content, item.confidence, item.pinned)
+        if not isinstance(item.importance, (int, float)) or not 0 <= item.importance <= 1:
+            raise ValueError('Invalid memory importance')
         if not item.tenant_id:
             raise ValueError('Invalid memory')
         if item.layer == 'world':

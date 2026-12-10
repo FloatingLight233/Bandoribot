@@ -52,6 +52,13 @@ class Contract:
             object.__setattr__(self, f.name, freeze(getattr(self, f.name)))
 
 
+class PublicError(ValueError):
+    """A validation failure whose message is safe to show to the local operator."""
+    def __init__(self, message):
+        super().__init__(message)
+        self.public_message = message
+
+
 @dataclass(frozen=True)
 class TenantKey(Contract):
     tenant_id: str
@@ -127,10 +134,12 @@ class Message(Contract):
     reply_to: str | None = None
     mentions: tuple[str, ...] = ()
     source: str = 'user'
+    modality: Literal['text', 'audio_transcription'] = 'text'
     received_at: float = 0.0
     turn_id: str = ''
     tool_calls: tuple[Mapping[str, Any], ...] = ()
     tool_call_id: str = ''
+    metadata: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -292,15 +301,73 @@ class StageSpec:
     default: Callable[..., Awaitable[Any]]
 
 
+PERSONA_UNIT_TYPES = ('baseline', 'resident', 'trait', 'speech', 'value', 'boundary',
+                      'state', 'event')
+
+
+@dataclass(frozen=True)
+class PersonaUnit(Contract):
+    """One addressable persona unit (structured unit, not a markdown chunk).
+
+    `scope` limits the unit to a scene/state (``global`` means always applicable).
+    `known_by` is the knowledge boundary: the unit is renderable only when the
+    target audience (the model) is listed. `valid_from`/`valid_to` are epoch
+    seconds and 0 means "unbounded"; an expired state must never be rendered as
+    current fact. Superseded units stay for audit but are not rendered.
+    `label` is an operator-facing mnemonic, never rendered into the prompt.
+    """
+    id: str
+    type: Literal['baseline', 'resident', 'trait', 'speech', 'value', 'boundary',
+                  'state', 'event']
+    text: str
+    label: str = ''
+    scope: str = 'global'
+    known_by: tuple[str, ...] = ('model',)
+    status: Literal['active', 'revoked', 'superseded'] = 'active'
+    priority: int = 0
+    source: str = ''
+    evidence: tuple[str, ...] = ()
+    valid_from: float = 0.0
+    valid_to: float = 0.0
+    supersedes: str = ''
+    version: int = 1
+
+
+@dataclass(frozen=True)
+class PersonaRender(Contract):
+    """Frozen render of one persona for one turn. Values only, no live registry."""
+    persona_id: str
+    name: str
+    version: str
+    mode: Literal['legacy', 'unitized']
+    text: str
+    unit_ids: tuple[str, ...] = ()
+    filtered: tuple[tuple[str, str], ...] = ()
+    truncated: tuple[str, ...] = ()
+    scene: str = ''
+    render_hash: str = ''
+
+
 @dataclass(frozen=True)
 class PersonaText(Contract):
     id: str
     name: str
     version: str
     text: str
-    user: str = ''
     aliases: tuple[str, ...] = ()
     trigger_names: tuple[str, ...] = ()
+    persona_mode: Literal['legacy', 'unitized'] = 'legacy'
+    units: tuple[PersonaUnit, ...] = ()
+
+
+@dataclass(frozen=True)
+class SubjectSnapshot(Contract):
+    """Frozen per-turn chat-subject profile. Empty values mean "no profile"."""
+    subject_id: str = ''
+    subject_hash: str = ''
+    text: str = ''
+    version: int = 0
+    truncated: bool = False
 
 
 @dataclass(frozen=True)
@@ -330,6 +397,12 @@ class MemoryItem(Contract):
     supersedes: str | None = None
     evidence: tuple[str, ...] = ()
     pinned: bool = False
+    importance: float = 0.5
+    importance_source: Literal['default', 'admin', 'extractor', 'migration'] = 'default'
+    recalled_at: float = 0.0
+    recall_count: int = 0
+    decay_class: str = ''
+    migration_defaulted: bool = False
 
 
 @dataclass(frozen=True)
@@ -354,6 +427,8 @@ class MemoryImportItem(Contract):
     confidence: float = 1.0
     pinned: bool = False
     supersedes: str | None = None
+    importance: float = 0.5
+    importance_source: Literal['default', 'admin', 'extractor', 'migration'] = 'admin'
 
 
 @dataclass(frozen=True)
@@ -463,6 +538,7 @@ class MemoryHit(Contract):
     item: MemoryItem
     score: float
     why: str = ''
+    components: Mapping[str, float] = field(default_factory=dict)
 
 
 class MemoryStore(Protocol):

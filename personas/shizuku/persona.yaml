@@ -1,6 +1,15 @@
 id: shizuku
 name: 四宫宁月
-aliases: [宁月, shizuku]
-trigger_names: [宁月, 四宫宁月, shizuku]
+aliases:
+- 宁月
+- shizuku
+trigger_names:
+- 宁月
+- 四宫宁月
+- shizuku
 version: 1.0.0
-files: [A_四宫宁月.md, soul.md, user.md]
+files:
+- A_四宫宁月.md
+- soul.md
+- user.md
+persona_mode: unitized

@@ -8,7 +8,7 @@ from .m2_storage import M2Storage
 
 
 class SQLiteStore(M2Storage):
-    def __init__(self, path):
+    def __init__(self, path, migration_default_importance=0.5):
         existing=Path(path).exists()
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, isolation_level=None)
@@ -22,12 +22,14 @@ class SQLiteStore(M2Storage):
         CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, conversation_key TEXT, turn_id TEXT,
           role TEXT, content TEXT, actor TEXT, persona TEXT, receipt TEXT, created_at REAL);
         CREATE INDEX IF NOT EXISTS messages_conversation ON messages(conversation_key, created_at);
+        CREATE TABLE IF NOT EXISTS message_metadata(message_id TEXT PRIMARY KEY,payload TEXT);
         CREATE TABLE IF NOT EXISTS persona_bindings(scope TEXT, scope_key TEXT, persona_id TEXT,
           version TEXT, PRIMARY KEY(scope, scope_key));
         CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, action TEXT, detail TEXT, at REAL);
         ''')
         self.migrate_m2(path,existing)
         self.migrate_memory_v3(path,existing)
+        self.migrate_memory_v4(path,existing,migration_default_importance)
 
     def close(self):
         self.db.close()
@@ -70,6 +72,21 @@ class SQLiteStore(M2Storage):
             result.append(item)
         return result
 
+    def subject_rows(self):
+        """Distinct (conversation_key, actor) pairs that ever spoke as a user.
+
+        Used only to enumerate known chat subjects for the management UI; it never
+        returns message text and is not an identity source by itself.
+        """
+        return [dict(row) for row in self.db.execute(
+            "SELECT DISTINCT conversation_key, actor FROM messages WHERE role='user'")]
+
+    def legacy_relationship_tables(self):
+        tables = [row[0] for row in self.db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'relationships_legacy_v3%'")
+            if row[0].replace('_', '').isalnum()]
+        return {name: self.db.execute(f'SELECT COUNT(*) FROM {name}').fetchone()[0] for name in tables}
+
     def messages(self, conv_key):
         result = []
         for r in self.db.execute('''SELECT m.*,COALESCE(s.source,'user') AS source,t.result AS turn_result FROM messages m
@@ -97,7 +114,9 @@ class SQLiteStore(M2Storage):
                     result.append(Message(r['turn_id']+':tool:'+str(i),conv,actor,message.get('content') or '',source=message['role'],
                         received_at=r['created_at'],turn_id=r['turn_id'],tool_calls=tuple(message.get('tool_calls',())),tool_call_id=message.get('tool_call_id','')))
             if r['role']=='assistant':inject()
-            result.append(Message(r['id'],conv,actor,r['content'],source=r['role'],received_at=r['created_at'],turn_id=r['turn_id']))
+            meta = self.db.execute('SELECT payload FROM message_metadata WHERE message_id=?',(r['id'],)).fetchone()
+            metadata = json.loads(meta[0]) if meta else {}
+            result.append(Message(r['id'],conv,actor,r['content'],source=r['role'],received_at=metadata.get('time',r['created_at']),turn_id=r['turn_id'],metadata=metadata))
         return tuple(result)
 
     def binding(self, scope, key):
@@ -164,6 +183,7 @@ class SQLiteStore(M2Storage):
             for settings, item_id in external_memory_deletes:
                 self.enqueue('external_delete', {'settings': settings, 'id': item_id})
             self.db.execute('DELETE FROM conversations WHERE key=?', (conv.key,))
+            self.db.execute('DELETE FROM message_metadata WHERE message_id NOT IN (SELECT id FROM messages)')
             self.audit('conversation.delete', {'key_hash': digest(conv.key), 'turns': len(turn_ids)})
 
     def audit(self, action, detail):
@@ -199,6 +219,11 @@ class SQLiteStore(M2Storage):
                 self.db.execute('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?)', (
                     ctx.turn_id + ':user', ctx.conversation.key, ctx.turn_id, 'user', ctx.raw.text,
                     actor, persona, None, now))
+                meta = dict(ctx.raw.raw_meta.get('message_context', {}))
+                meta.update(message_id=ctx.raw.message_id, speaker_id=ctx.raw.user_id, channel=ctx.raw.channel,
+                            time=ctx.raw.received_at or now, reply_to=ctx.raw.reply_to, role='user')
+                meta.setdefault('types', ['text', *[a.type for a in ctx.raw.attachments]])
+                self.db.execute('INSERT INTO message_metadata VALUES(?,?)',(ctx.turn_id+':user',json.dumps(plain(meta),ensure_ascii=False)))
             # Only sent/attempted segments become assistant history; failed segments remain visible via receipts.
             if ctx.plan:
                 for i, (part, receipt) in enumerate(zip(ctx.plan.parts, receipts)):
@@ -206,6 +231,14 @@ class SQLiteStore(M2Storage):
                         self.db.execute('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?)', (
                             ctx.turn_id + ':' + str(i), ctx.conversation.key, ctx.turn_id, 'assistant', part.text,
                             actor, persona, json.dumps(plain(receipt)), now))
+                        meta = dict(message_id=receipt.message_id,speaker_id=ctx.config.values['bot_user_id'],
+                                    speaker_name=ctx.persona.name, role='assistant',channel=part.channel,
+                                    time=receipt.at or now,types=['text'],reply_to=part.quote)
+                        overrides = ctx.state.get('delivery_metadata', {}).get(i, {})
+                        for field in ('speaker_id','speaker_name','time','types','reply_to'):
+                            if field in overrides:
+                                meta[field] = overrides[field]
+                        self.db.execute('INSERT INTO message_metadata VALUES(?,?)',(ctx.turn_id+':'+str(i),json.dumps(meta,ensure_ascii=False)))
             pending_binding = ctx.state.get('persona_binding')
             if pending_binding is not None:
                 value = pending_binding

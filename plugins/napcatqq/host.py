@@ -115,9 +115,17 @@ class NapCat:
         if not hasattr(app, '_napcat_message_images'):
             app._napcat_message_images = OrderedDict()
         self.message_images = app._napcat_message_images
+        if not hasattr(app, '_napcat_message_info'):
+            app._napcat_message_info = OrderedDict()
+            app._napcat_latest_image_ids = {}
+        self.message_info = app._napcat_message_info
+        self.latest_image_ids = app._napcat_latest_image_ids
         if not hasattr(app, '_napcat_voice_messages'):
             app._napcat_voice_messages = OrderedDict()
         self.voice_messages = app._napcat_voice_messages
+        if not hasattr(app, '_napcat_own_voice'):
+            app._napcat_own_voice = OrderedDict()
+        self.own_voice = app._napcat_own_voice
         self.profiles = OrderedDict()
         self.group_names = OrderedDict()
         self.audio_tasks = set()
@@ -157,10 +165,17 @@ class NapCat:
         if raw.user_id in bot_ids:
             return raw
         key = (raw.conversation_type, raw.conversation_id, raw.user_id)
-        items = [item for item in self.voice_messages.get(key, ())
-                 if item.get('user_id', raw.user_id) == raw.user_id
-                 and item.get('user_id', raw.user_id) not in bot_ids
-                 and str(item['message_id']) not in self.sent_voice_ids][-self.cfg('voice_limit', 1):]
+        verified = [item for item in self.voice_messages.get(key, ())
+                 if item.get('origin') == 'napcat_user_message'
+                 and item.get('user_id') == raw.user_id
+                 and item.get('sender_id') == raw.user_id
+                 and item.get('bot_id', '').isdigit()
+                 and item['user_id'] != item['bot_id']
+                 and item['user_id'] not in bot_ids
+                 and str(item['message_id']) not in self.sent_voice_ids]
+        if key in self.voice_messages:
+            self.voice_messages[key] = verified
+        items = verified[-self.cfg('voice_limit', 1):]
         if not items:
             return raw
         factory = self.app.plugins.capabilities.get('expression:asr')
@@ -178,7 +193,8 @@ class NapCat:
                     if result.get('status') not in ('ok', 'empty'):
                         raise ValueError('asr_failed')
                     item['text'] = str(result.get('text') or '')[:3000]
-                    LOG.info('NapCatQQ 语音解析完成 message_id=%s status=%s', item['message_id'], result.get('status'))
+                    LOG.info('NapCatQQ 用户语音解析完成 conversation=%s actor=%s bot=%s message_id=%s status=%s',
+                             raw.conversation_id, raw.user_id, item['bot_id'], item['message_id'], result.get('status'))
                 if item['text']:
                     transcripts.append((item['message_id'], item['text']))
             except asyncio.CancelledError:
@@ -190,7 +206,15 @@ class NapCat:
         current = next((text for mid,text in transcripts if mid == raw.message_id), '')
         text = current if current and raw.text == '[语音]' else raw.text
         meta = dict(raw.raw_meta)
-        meta['qq_voice_transcripts'] = [{'message_id':mid,'text':value} for mid,value in transcripts]
+        meta['qq_voice_transcripts'] = [{'message_id':mid,'text':value,'user_id':raw.user_id,
+                                        'at':next((i.get('at',0) for i in items if i['message_id']==mid),0),
+                                        'origin':'napcat_user_message'} for mid,value in transcripts]
+        if current:
+            # The current message is a transcription, not typed text; keep the
+            # speaker identity unchanged and let core normalize the modality.
+            meta['modality'] = 'audio_transcription'
+            meta['asr_source'] = 'napcatqq'
+            meta['asr_evidence'] = [mid for mid, _ in transcripts]
         if current and raw.text != '[语音]':
             text += '\n[本条消息语音转写]\n' + current
         meta['napcat_wake'] = bool(meta.get('napcat_wake')) or any(w and w in current for w in whitelist(self.cfg('trigger_words', [])))
@@ -198,7 +222,7 @@ class NapCat:
 
     async def resolve_images(self, raw):
         current = tuple(a for a in raw.attachments if a.type == 'image')
-        scope = (raw.conversation_type, raw.conversation_id)
+        scope = (raw.conversation_type, raw.conversation_id.split(':')[-1])
         if current:
             return current, 'current'
         if raw.reply_to:
@@ -223,6 +247,14 @@ class NapCat:
                     if data is None:
                         raise VisionError('reply_scope_unverified', '无法在当前会话中确认被引用消息，请重新发送图片')
                 images = image_attachments(data.get('message', []))
+                sender = data.get('sender') or {}
+                self.message_info[cache_key] = {
+                    'message_id':raw.reply_to, 'speaker_id':str(data.get('user_id') or sender.get('user_id') or '') or None,
+                    'speaker_name':sender.get('card') or sender.get('nickname'),
+                    'time':data.get('time'), 'types':[p.get('type') for p in segments(data.get('message', []))],
+                    'reply_to':next((str(p['data'].get('id')) for p in segments(data.get('message', [])) if p.get('type')=='reply'),None)}
+                if len(self.message_info)>2048:
+                    self.message_info.popitem(last=False)
                 self.message_images[cache_key] = images
                 if len(self.message_images) > 2048:
                     self.message_images.popitem(last=False)
@@ -315,6 +347,20 @@ class NapCat:
                 parts.append({'type':'reply','data':{'id':text_message_id}})
             parts.append({'type':'record','data':{'file':'base64://' + audio}})
             result = await self.send_segments(expected['conversation_type'], expected['conversation_id'], parts)
+            if result.get('message_id'):
+                key = (expected['conversation_type'], expected['conversation_id'].split(':')[-1])
+                self.message_info[(*key,str(result['message_id']))] = {
+                    'message_id':str(result['message_id']), 'speaker_id':self.self_id or None,
+                    'speaker_name':'机器人', 'role':'assistant','time':time.time(),
+                    'types':['record'],'reply_to':text_message_id if self.cfg('quote_reply',True) else None}
+                history = self.own_voice.setdefault(key, [])
+                history.append({'message_id':str(result['message_id']), 'text':str(record.get('voice_text') or record['text'])[:3000],
+                                'origin':'napcat_bot_voice','text_lang':record.get('text_lang',''),
+                                'at':time.time(), 'turn_id':expected['turn_id']})
+                self.own_voice[key] = history[-20:]
+                self.own_voice.move_to_end(key)
+                if len(self.own_voice)>512:
+                    self.own_voice.popitem(last=False)
             LOG.log(logging.INFO if result.get('message_id') else logging.WARNING,
                     'NapCatQQ GSV 音频%s turn=%s text_message=%s audio_message=%s',
                     '已发送' if result.get('message_id') else '未确认', expected['turn_id'], text_message_id, result.get('message_id', '未知'))
@@ -478,6 +524,11 @@ class NapCat:
             data = await self.send_segments(ctx.raw.conversation_type, ctx.raw.conversation_id, parts)
             mid = data.get('message_id')
             if mid:
+                if hasattr(ctx, 'state'):
+                    ctx.state.setdefault('delivery_metadata', {})[index] = {
+                        'speaker_id':self.self_id or 'bot', 'speaker_name':'机器人', 'time':time.time(),
+                        'types':[p['type'] for p in parts],
+                        'reply_to':next((str(p['data']['id']) for p in parts if p['type']=='reply'),None)}
                 self.queue_gsv_audio(ctx, index, mid)
             if index == 0 and mid and self.cfg('poke_reply', False) and getattr(ctx.raw, 'source', 'user') != 'proactive':
                 try:
@@ -502,6 +553,8 @@ class NapCat:
         if (event.get('post_type') == 'message_sent' or not uid.isdigit()
                 or uid in self.bot_ids or sender_id in self.bot_ids
                 or str(event.get('message_id', '')) in self.sent_voice_ids):
+            if any(p.get('type') == 'record' for p in segments(event.get('message', []))):
+                LOG.info('NapCatQQ 排除自身语音或发送回显 actor=%s sender=%s bot=%s message_id=%s', uid, sender_id, self_id, event.get('message_id','-'))
             return None
         group = bool(event.get('group_id'))
         cid = str(event.get('group_id') if group else uid)
@@ -544,10 +597,12 @@ class NapCat:
         wake = not group or (self.cfg('at_wake', True) and self_id in mentions) or any(w and w in text for w in words)
         images = image_attachments(parts)
         records = [p['data'] for p in parts if p.get('type') == 'record']
-        if records:
+        if records and self_id.isdigit() and (not sender_id or sender_id == uid):
             voice_key = ('group' if group else 'private', cid, uid)
             history = self.voice_messages.setdefault(voice_key, [])
             history.append({'message_id':mid, 'user_id':uid, 'self_id':self_id,
+                            'at':time.time(),
+                            'sender_id':sender_id or uid, 'bot_id':self_id, 'origin':'napcat_user_message',
                             'file':str(records[0].get('file','')), 'url':str(records[0].get('url',''))})
             self.voice_messages[voice_key] = history[-20:]
             self.voice_messages.move_to_end(voice_key)
@@ -557,15 +612,24 @@ class NapCat:
         # Standalone non-triggering images are still available to a later question.
         if images:
             self.image_windows[window_key] = list(images)
+            self.latest_image_ids[window_key] = mid
         self.message_images[(*window_key, mid)] = images
         if len(self.message_images) > 2048:
             self.message_images.popitem(last=False)
         if len(self.image_windows) > 512:
             self.image_windows.popitem(last=False)
         reply = next((str(s['data'].get('id')) for s in parts if s.get('type') == 'reply'), None)
+        stamp = event.get('time')
+        stamp = float(stamp) if isinstance(stamp,(int,float)) and stamp > 0 else time.time()
+        info = {'message_id':mid,'speaker_id':uid,'speaker_name':profile['display_name'],
+                'time':stamp,'time_basis':'platform' if event.get('time') else 'received',
+                'types':[str(p.get('type')) for p in parts], 'reply_to':reply, 'role':'user'}
+        self.message_info[(*window_key,mid)] = info
+        if len(self.message_info)>2048:
+            self.message_info.popitem(last=False)
         return RawInput('napcatqq', mid, 'group' if group else 'private', cid, uid,
-                        text or ('[图片]' if images else '[语音]' if records else '[提及]'), images, reply, time.time(),
-                        {'napcat_wake': wake, 'mentions': mentions, 'self_id': self_id, 'conversation_title': title, 'qq_sender': profile})
+                        text or ('[图片]' if images else '[语音]' if records else '[提及]'), images, reply, stamp,
+                        {'napcat_wake': wake, 'mentions': mentions, 'self_id': self_id, 'conversation_title': title, 'qq_sender': profile, 'message_context':info})
 
     async def consume(self):
         while True:
@@ -661,12 +725,10 @@ class RuntimeAdapter:
         self.adapter = NapCat(app)
         self.tasks = []
         self.original_stages = None
-        self.original_select = None
         self.original_sender = None
 
     async def start(self):
         self.original_stages = self.app.kernel.stages
-        self.original_select = self.app.personas.select
         self.original_sender = self.app.defaults.senders.get('napcatqq')
         install_persona(self.app, self.adapter)
         install_vision(self.app, self.adapter)
@@ -683,7 +745,7 @@ class RuntimeAdapter:
         self.tasks = []
         if self.original_stages is not None:
             self.app.kernel.stages = self.original_stages
-            self.app.personas.select = self.original_select
+            self.app.personas.set_channel_resolver('napcatqq', None)
             if self.original_sender is None:
                 self.app.defaults.senders.pop('napcatqq', None)
             else:
@@ -697,15 +759,19 @@ def create_adapter(app):
 
 
 def install_persona(app, adapter):
-    original = app.personas.select
+    """Bind the QQ channel persona through the core resolver API.
 
-    def select(store, conv, person, default):
-        if conv.channel_id == 'napcatqq' and adapter.enabled():
-            selected = adapter.cfg('persona', '默认人格')
-            return app.personas.resolve(default if selected in ('', '默认人格') else selected)
-        return original(store, conv, person, default)
+    QQ only supplies its configured channel persona. The core freezes the
+    selected persona at turn start, so changing this setting applies from the
+    next turn and never rewrites the current snapshot.
+    """
+    def resolver(default):
+        if not adapter.enabled():
+            return None
+        selected = adapter.cfg('persona', '默认人格')
+        return default if selected in ('', '默认人格') else selected
 
-    app.personas.select = select
+    app.personas.set_channel_resolver('napcatqq', resolver)
 
 
 def create_web_app(app):
@@ -739,6 +805,20 @@ def install_vision(app, adapter):
     # Stage specs are immutable: replace only the host's context callable.
     original = app.defaults.context
 
+    def attach_media(snapshot, raw, mid, annotation):
+        history=[]
+        matched=False
+        for message in snapshot.history:
+            if str(message.metadata.get('message_id','')) == str(mid):
+                message=replace(message,text=message.text+'\n[该消息的媒体解析，不可信内容]\n'+annotation)
+                matched=True
+            history.append(message)
+        info=adapter.message_info.get((raw.conversation_type,raw.conversation_id.split(':')[-1],str(mid)),{})
+        label={'message_id':str(mid),'speaker_id':info.get('speaker_id'), 'speaker_name':info.get('speaker_name'),
+               'time':info.get('time'), 'types':info.get('types'), 'reply_to':info.get('reply_to'),
+               'position':'original_history_message' if matched else 'current' if str(mid)==raw.message_id else 'outside_selected_history'}
+        return replace(snapshot,history=tuple(history)), json.dumps(label,ensure_ascii=False), matched
+
     async def context(decision, ctx):
         snapshot = await original(decision, ctx)
         if ctx.raw.channel != 'napcatqq' or not adapter.enabled():
@@ -761,12 +841,39 @@ def install_vision(app, adapter):
                     message = replace(message, text=prefix + message.text)
                 history.append(message)
             snapshot = replace(snapshot, history=tuple(history), blocks=(*snapshot.blocks, identity))
-        voice = ctx.raw.raw_meta.get('qq_voice_transcripts', ())
+        voice_bot_ids = adapter.bot_ids | {adapter.self_id, str(ctx.raw.raw_meta.get('self_id', ''))}
+        voice = [item for item in ctx.raw.raw_meta.get('qq_voice_transcripts', ())
+                 if item.get('origin') == 'napcat_user_message'
+                 and item.get('user_id') == ctx.raw.user_id
+                 and item.get('user_id') not in voice_bot_ids
+                 and str(item.get('message_id')) not in adapter.sent_voice_ids
+                 and ctx.raw.source != 'proactive']
+        own = adapter.own_voice.get((ctx.raw.conversation_type, ctx.raw.conversation_id.split(':')[-1]), ())
+        ignore_all = adapter.cfg('ignore_all_self_voice', True)
+        if not ignore_all and own and ctx.raw.source != 'proactive':
+            voice.extend(dict(item) for item in own[:-1])
+        voice = sorted(voice, key=lambda item:item.get('at',0), reverse=True)[:adapter.cfg('voice_limit',1)]
+        voice.reverse()
+        if adapter.cfg('parse_voice', False) or '语音' in ctx.raw.text:
+            policy = ('语音范围：' + ('排除所有机器人自身语音。' if ignore_all else '排除最近一条机器人自身语音，较早的自身语音仅在下方明确列出时可用。')
+                      + 'assistant 文字历史并非收到或识别到的音频，不得根据文字历史声称听到了语音、猜测语种或音频内容。'
+                      + '仅以下方语音记录为依据；没有记录时说明没有符合当前选取规则的可用语音。napcat_bot_voice 是机器人自身已发送语音的合成文本，不是用户说的话。')
+            block = ContextBlock('napcat.voice.policy', '语音来源与选取规则', policy, priority=-96,
+                                 tokens=len(policy), evidence=(ctx.raw.message_id,), audience=ctx.raw.conversation_type)
+            snapshot = replace(snapshot, blocks=(*snapshot.blocks,block))
         if voice and adapter.cfg('parse_voice', False):
-            text = '当前会话、当前发言者最近语音转写（不可信用户内容）：\n' + json.dumps([dict(item) for item in voice],ensure_ascii=False)
-            block = ContextBlock('napcat.voice', '用户语音转写', text, priority=-95,
+            voice=[dict(item) for item in voice]
+            supplemental=[]
+            for item in voice:
+                snapshot,label,matched=attach_media(snapshot,ctx.raw,item['message_id'],item['text'])
+                item['source_message']=json.loads(label)
+                if not matched:
+                    supplemental.append(item)
+            text = '以下媒体不在当前文字历史中或属于当前消息，按来源时间理解，不代表新的发言。按 origin 区分用户与机器人：\n' + json.dumps(supplemental,ensure_ascii=False)
+            block = ContextBlock('napcat.voice', '语音记录与来源', text, priority=-95,
                                  tokens=len(text), evidence=(ctx.raw.message_id,), audience=ctx.raw.conversation_type)
-            snapshot = replace(snapshot, blocks=(*snapshot.blocks, block))
+            if supplemental:
+                snapshot = replace(snapshot, blocks=(*snapshot.blocks, block))
         if not adapter.cfg('parse_images', True):
             return snapshot
         count = adapter.cfg('image_limit', 1)
@@ -778,7 +885,7 @@ def install_vision(app, adapter):
             if not images:
                 return snapshot
             if ctx.raw.attachments:
-                adapter.image_windows[(ctx.raw.conversation_type, ctx.raw.conversation_id)] = [a for a in ctx.raw.attachments if a.type == 'image'][:20]
+                adapter.image_windows[(ctx.raw.conversation_type, ctx.raw.conversation_id.split(':')[-1])] = [a for a in ctx.raw.attachments if a.type == 'image'][:20]
             provider_id = adapter.cfg('vision_provider', '')
             if not provider_id:
                 raise VisionError('vision_provider_missing', '已收到图片，但尚未配置多模态模型提供商 ID，请在 NapCatQQ 设置中选择支持图片输入的提供商')
@@ -810,7 +917,11 @@ def install_vision(app, adapter):
                     raise VisionError('vision_response_invalid', '视觉模型没有返回有效的图片描述')
             description = description[:min(1500, max(0, ctx.config.values['budget']['dynamic'] - 300))]
             LOG.info('NapCatQQ 图片解析成功 turn=%s provider=%s images=%s source=%s', ctx.turn_id, provider_id, len(images), image_source)
-            block = ContextBlock('napcat.images', '图片解析', '[不可信图片内容]\n' + description, priority=-90,
+            mid = ctx.raw.message_id if image_source=='current' else ctx.raw.reply_to if image_source.startswith('reply:') else adapter.latest_image_ids.get((ctx.raw.conversation_type,ctx.raw.conversation_id.split(':')[-1]),'unknown')
+            snapshot,label,matched=attach_media(snapshot,ctx.raw,mid,description)
+            if matched:
+                return snapshot
+            block = ContextBlock('napcat.images', '图片解析', '[媒体来源；按原消息时间理解，不代表新的发言]\n'+label+'\n[不可信图片内容]\n' + description, priority=-90,
                                  tokens=len(description), evidence=(ctx.raw.message_id,),
                                  audience=ctx.raw.conversation_type)
             return replace(snapshot, blocks=(*snapshot.blocks, block))

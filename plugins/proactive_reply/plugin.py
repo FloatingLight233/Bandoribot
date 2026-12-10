@@ -132,9 +132,16 @@ def register(ctx):
                 messages[-1]=dict(messages[-1],content=filtered(original)+content[len(original):])
         if item['message'].source=='proactive' or item['random']:
             addition='\n[主动发言约束] 不复述近期自己的回复，不只做轻微改写；没有新的信息或自然接话内容时，按现有输出协议给出 NO_SPEAK。'
+            addition=addition[:400]
             messages[-1]=dict(messages[-1],content=messages[-1]['content']+addition)
+            from core.contracts import PromptSection
+            # Declare the injected constraint so it is visible in the prompt trace;
+            # it stays a bounded, untrusted user-side note and never a system rule.
+            sections=(*packet.sections,PromptSection('plugin:proactive_reply',addition,source='proactive_reply'))
+        else:
+            sections=packet.sections
         from core.contracts import digest
-        return replace(packet,messages=tuple(messages),hash=digest(messages))
+        return replace(packet,messages=tuple(messages),sections=sections,hash=digest(messages))
 
     @ctx.hook('validate', 'transform', phase='post', priority=9000)
     async def prevent_repeat(output, frame):

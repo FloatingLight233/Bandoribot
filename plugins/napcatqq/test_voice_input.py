@@ -77,3 +77,20 @@ async def test_sent_record_id_blocks_echo_even_if_author_is_incorrect():
     await bot.send_segments('group','300',[{'type':'record','data':{'file':'base64://YQ=='}}])
     assert bot.decode({'post_type':'message','self_id':100,'user_id':200,'group_id':300,'message_id':90,'message':'[CQ:record,file=base64://YQ==]'}) is None
     assert not bot.voice_messages
+
+
+@pytest.mark.asyncio
+async def test_legacy_or_forged_sender_cache_is_not_transcribed():
+    calls=[]
+    class ASR:
+        async def transcribe(self,*args,**kwargs):calls.append(args);raise AssertionError('Unverified audio must not reach ASR')
+    app=SimpleNamespace(config=SimpleNamespace(values={'plugins':{'napcatqq':{'enabled':True,'config':{'parse_voice':True}}}}),plugins=SimpleNamespace(capabilities={'expression:asr':lambda:ASR()}))
+    bot=host.NapCat(app)
+    question=bot.decode({'post_type':'message','self_id':100,'user_id':200,'group_id':300,'message_id':9,'message':'刚才语音说什么'})
+    key=('group','300','200')
+    bot.voice_messages[key]=[
+        {'message_id':'old','file':'base64://YQ==','text':'这是旧的机器人语音'},
+        {'message_id':'own','origin':'napcat_user_message','user_id':'200','sender_id':'100','bot_id':'100','file':'base64://YQ=='},
+    ]
+    result=await bot.transcribe_recent(question)
+    assert result is question and not calls and bot.voice_messages[key]==[]

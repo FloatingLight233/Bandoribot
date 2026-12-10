@@ -21,7 +21,7 @@ async def test_web_chat_config_and_trace(client, app):
     cfg = await (await client.get('/api/v1/config')).json()
     invalid=copy.deepcopy(cfg['values']);invalid['budget']['total']=0
     assert (await client.put('/api/v1/config',json=invalid)).status==400
-    assert app.config.values['budget']['total']==14000
+    assert app.config.values['budget']['total']==32000
     assert (await client.put('/api/v1/config',json=cfg['values'])).status==200
     conversation = await (await client.post('/api/v1/conversations',json={'title':'Test'})).json()
     cid=conversation['key']
@@ -140,14 +140,18 @@ async def test_persona_default_details_and_edit(client,app):
     assert set(tomori['trigger_names'])=={'灯','高松灯','tomori'}
 
     detail=await (await client.get('/api/v1/personas/tomori')).json()
-    assert [f['name'] for f in detail['files']]==['A_高松灯.md','soul.md','user.md']
+    assert [f['name'] for f in detail['files']]==['A_高松灯.md','soul.md']
+    assert 'user.md' not in {f['name'] for f in detail['files']}
     files={f['name']:f['text'] for f in detail['files']}
-    files['user.md']='测试用户设定'
+    files['soul.md']='修改后的灵魂设定'
     saved=await client.put('/api/v1/personas/tomori',json={'files':files,'trigger_names':['灯','测试']})
     assert saved.status==200
     body=await saved.json()
     assert body['trigger_names']==['灯','测试']
-    assert app.personas.resolve('tomori').user=='测试用户设定'
+    assert app.personas.resolve('tomori').text.endswith('修改后的灵魂设定')
+    # A character-local user.md is no longer a persona file.
+    rejected=await client.put('/api/v1/personas/tomori',json={'files':{'user.md':'不该写进角色'}})
+    assert rejected.status==400
 
     changed=await client.put('/api/v1/personas/default',json={'persona':'tomori'})
     assert changed.status==200
@@ -161,12 +165,14 @@ async def test_persona_default_details_and_edit(client,app):
 async def test_create_persona_import_http_and_length_warning(client,app):
     content='测试人格'*4000
     response=await client.post('/api/v1/personas',json={'id':'import_demo','name':'导入测试人格','trigger_names':['导入测试'],
-        'files':{'设定.md':content,'user.md':'u'*3000}})
+        'files':{'设定.md':content}})
     assert response.status==201
     detail=await response.json()
-    assert detail['over_recommended'] and detail['max_user_chars'] is None
+    assert detail['over_recommended'] and detail['max_persona_chars'] is None
     assert app.personas.resolve('import_demo').text==content
-    assert len(app.personas.resolve('import_demo').user)==3000
+    # user.md belongs to a chat subject, so importing it as a persona file fails closed.
+    assert (await client.post('/api/v1/personas',json={'id':'import_user','name':'导入用户',
+        'files':{'A_demo.md':'x','user.md':'u'*300}})).status==400
     assert (await client.post('/api/v1/personas',json={'id':'import_demo','name':'重复','files':{'a.md':'duplicate'}})).status==400
     assert (await client.post('/api/v1/personas',json={'name':'恶意路径','files':{'../../escape.md':'x'}})).status==400
     assert app.personas.resolve('import_demo').text==content
@@ -235,6 +241,26 @@ async def test_persona_save_preserves_unchanged_bytes(client,app):
     assert path.read_bytes()==before
 
 
+async def test_persona_save_units_does_not_switch_mode_and_explicit_switch_works(client,app):
+    units=[{'id':'base','type':'baseline','text':'核心身份','known_by':['model']},
+           {'id':'5-age','type':'resident','text':'年龄：17','label':'年龄'}]
+    saved=await client.put('/api/v1/personas/mashiro',json={'persona_mode':'legacy','units':units})
+    assert saved.status==200
+    detail=await saved.json()
+    # Saving units never switches the mode implicitly.
+    assert detail['persona_mode']=='legacy'
+    assert [row['id'] for row in detail['units']]==['base','5-age']
+    assert detail['units'][1]['label']=='年龄'
+    # Legacy rendering still uses A/soul and ignores the stored units.
+    legacy_preview=await (await client.post('/api/v1/personas/mashiro/preview',json={'scene':'private'})).json()
+    assert '核心身份' not in legacy_preview['render']['text']
+    switched=await client.put('/api/v1/personas/mashiro',json={'persona_mode':'unitized'})
+    assert switched.status==200
+    assert (await switched.json())['persona_mode']=='unitized'
+    preview=await (await client.post('/api/v1/personas/mashiro/preview',json={'scene':'private'})).json()
+    assert '核心身份' in preview['render']['text'] and '年龄：17' in preview['render']['text']
+
+
 async def test_conversation_rename_and_delete(client,app):
     cid=(await (await client.post('/api/v1/conversations',json={'title':'旧标题'})).json())['key']
     renamed=await client.put('/api/v1/conversations/'+quote(cid,safe=''),json={'title':'新标题'})
@@ -254,3 +280,93 @@ async def test_conversation_rename_and_delete(client,app):
     assert deleted.status==200
     assert not app.store.messages(cid)
     assert (await client.get('/api/v1/messages',params={'conversation_key':cid})).status==404
+
+
+async def test_persona_unit_preview_and_subject_profile_http(client,app):
+    legacy=await client.post('/api/v1/personas/tomori/preview',json={'scene':'private'})
+    assert legacy.status==200
+    assert (await legacy.json())['render']['mode']=='legacy'
+    units=[
+        {'id':'base','type':'baseline','text':'基线设定','scope':'global','known_by':['model']},
+        {'id':'secret','type':'state','text':'秘密状态','scope':'scene:secret','known_by':['model']},
+        {'id':'owner','type':'trait','text':'只有主人知道','scope':'global','known_by':['owner']},
+    ]
+    saved=await client.put('/api/v1/personas/tomori',json={'files':{},'persona_mode':'unitized','units':units})
+    assert saved.status==200
+    detail=await saved.json()
+    assert detail['persona_mode']=='unitized' and detail['unit_count']==3
+    preview=await (await client.post('/api/v1/personas/tomori/preview',json={'scene':'private','unit_budget':200})).json()
+    render=preview['render']
+    assert '基线设定' in render['text'] and '秘密状态' not in render['text'] and '只有主人知道' not in render['text']
+    assert {'secret','owner'} <= {row[0] for row in render['filtered']}
+    assert (await client.post('/api/v1/personas/tomori/preview',json={'units':[{'type':'trait','text':'x'}]})).status==400
+    assert (await client.post('/api/v1/personas/tomori/preview',json={'units':[],'scene':'x'})).status==400
+    # Restore the legacy persona so later tests share the original fixture state.
+    assert (await client.put('/api/v1/personas/tomori',json={'persona_mode':'legacy'})).status==200
+
+    cid=(await (await client.post('/api/v1/conversations',json={'title':'subject'})).json())['key']
+    tid=(await (await client.post('/api/v1/turns',json={'conversation_key':cid,'text':'你好'})).json())['turn_id']
+    for _ in range(100):
+        result=await (await client.get('/api/v1/turns/'+tid)).json()
+        if result['outcome']!='running':
+            break
+        await asyncio.sleep(.005)
+    assert result['outcome']=='ok'
+    subjects=await (await client.get('/api/v1/subjects')).json()
+    assert subjects and all(row['subject_hash'] for row in subjects)
+    import json as _json
+    conversation_id=_json.loads(cid)[3]
+    subject=next((row for row in subjects if row['conversation_id']==conversation_id), None)
+    assert subject, (cid, subjects)
+    sid=subject['subject_id']
+    saved_profile=await client.put('/api/v1/subjects/'+quote(sid,safe=''),json={'text':'喜欢绿茶。'})
+    assert saved_profile.status==200
+    assert (await saved_profile.json())['version']==1
+    fetched=await (await client.get('/api/v1/subjects/'+quote(sid,safe=''))).json()
+    assert fetched['text']=='喜欢绿茶。' and fetched['version']==1
+    second=await client.post('/api/v1/subjects',json={'subject_id':'person:default:web:other','text':'另一个对象'})
+    assert second.status==201
+    merged=await client.post('/api/v1/subjects/merge',json={'source':sid,'target':'person:default:web:other'})
+    assert merged.status==200
+    assert (await merged.json())['conflict'] is True
+    # A merged subject resolves to its target profile instead of vanishing.
+    assert (await (await client.get('/api/v1/subjects/'+quote(sid,safe=''))).json())['text']=='另一个对象'
+    restored=await client.post('/api/v1/subjects/restore',json={'subject_id':sid})
+    assert restored.status==200
+    assert (await (await client.get('/api/v1/subjects/'+quote(sid,safe=''))).json())['text']=='喜欢绿茶。'
+
+async def test_persona_transcribe_drafts_require_review(client, app, monkeypatch):
+    app.config.values['llm']['providers'] = [{'id':'test','model':'test','base_url':'https://unused.example/v1'}]
+    calls = []
+    async def generate(kind, data, ctx):
+        calls.append((kind, data))
+        return {'units':[{'type':'baseline','text':'测试身份'}, {'type':'speech','text':'说话简洁'}]}
+    monkeypatch.setattr(app.aux, 'run', generate)
+    before = app.personas.details('mashiro')
+    response = await client.post('/api/v1/personas/mashiro/transcribe', json={'text':'身份与说话风格', 'count':2})
+    assert response.status == 200
+    result = await response.json()
+    assert len(result['units']) == 2
+    assert result['units'][0]['id'].startswith('import-')
+    after = app.personas.details('mashiro')
+    assert after['units'] == before['units']
+    assert after['files'] == before['files']
+    assert after['persona_mode'] == before['persona_mode']
+    assert calls[0][0] == 'transcribe_units'
+    assert calls[0][1]['count'] == 2
+    assert (await client.post('/api/v1/personas/mashiro/transcribe', json={'text':'身份', 'count':1})).status == 400
+    for count in (0, 201, True, 1.5, '2'):
+        assert (await client.post('/api/v1/personas/mashiro/transcribe', json={'text':'身份','count':count})).status == 400
+    response = await client.post('/api/v1/personas/mashiro/transcribe', json={'text':'身份'})
+    assert response.status == 200
+    assert calls[-1][1]['count'] is None
+
+async def test_persona_transcribe_rejects_invalid_model_output(client, app, monkeypatch):
+    assert (await client.post('/api/v1/personas/mashiro/transcribe', json={'text':'身份'})).status == 400
+    app.config.values['llm']['providers'] = [{'id':'test','model':'test','base_url':'https://unused.example/v1'}]
+    async def generate(*args):
+        return {'units':[{'type':'trait','text':'缺少核心身份'}]}
+    monkeypatch.setattr(app.aux, 'run', generate)
+    response = await client.post('/api/v1/personas/mashiro/transcribe', json={'text':'身份'})
+    assert response.status == 400
+    assert 'baseline' in (await response.json())['error']

@@ -617,6 +617,27 @@ await application.kernel.handle(raw, invocation=TrustedInvocation('user', 'deny'
 
 人格预算 `budget.persona` 现在可在 WebUI“核心配置”的常用参数中调整。它是固定的提示阈值，不会自动增大或截断人格；`budget.total` 与输出预留仍决定整个回合的可用预算。增加人格预算不会自动增加总预算。
 
+### 10.3 通用消息来源标注与多模态时间线
+
+`Message` 新增可选 `metadata` 映射，默认空对象；原有字段和位置参数不变，旧消息及插件仍可加载。宿主通过 `RawInput.raw_meta['message_context']` 提供平台侧信息：
+
+```python
+raw_meta={'message_context': {
+    'message_id': '平台消息ID',
+    'speaker_id': '平台用户ID', 'speaker_name': '昵称或群名片',
+    'time': 1796899297.0, 'time_basis': 'platform',
+    'types': ['image', 'text'], 'reply_to': '被引用的平台消息ID或null',
+}}
+```
+
+- 时间使用 Unix 秒。平台无时间时用接收时间并标记 `time_basis='received'`；未知旧媒体时间留空，不得伪造为当前时间。`types` 按平台消息中媒体段顺序记录。
+- 核心提交时在独立 `message_metadata` 表保存这些信息，并以真实 RawInput 的消息 ID、发送者、通道、时间和引用关系覆盖对应归属字段。原有 `messages` 表及其内部消息 ID 不变，记忆 evidence、工具历史和其他插件无需更换 ID。读取 `store.history()` 时通过 `Message.metadata['message_id']` 获取平台消息 ID。
+- 用户与 assistant 历史消息在 Prompt 中附带来源标签；当前消息有 `message_context` 时也添加标签。标签是来源数据，不是系统指令。历史保持核心提交顺序及完整工具调用分组；同秒消息维持原顺序，不按平台消息 ID 数值排序。源时间用于判断平台原始先后，不能把解析完成时间当作发言时间。
+- 输出 sender 可在 `turn_ctx.state['delivery_metadata'][index]` 提供 `speaker_id/speaker_name/time/types/reply_to`，核心只读取这些显示字段。消息 ID仍来自成功的 Receipt；不要把触发回复的用户误标为 assistant 的发送者。
+- NapCatQQ 图片描述和语音转写使用平台消息 ID 关联历史消息，附在原消息文本之后，不单独插到最新发言的位置；不会移动或拆开工具调用组。原消息已被历史预算/压缩裁掉、或属于当前消息时，媒体补充上下文明确包含原消息 ID、发送者、时间、类型及引用，并标记位置，避免把补充描述当作新发言。
+- 旧数据库可自动建立独立元数据表；没有元数据的旧记录保持兼容，但不能还原原先未保存的平台消息 ID、昵称或媒体时间。自动标注不会恢复已丢失的原始附件，完整进程退出后的缓存限制仍适用。
+- 来源标签与媒体描述占用正常的历史/动态/总预算。`Message.metadata` 是可选扩展；已有 ASR、GSV、桌宠和主动插件不必提供该字段，仍可使用原有契约。
+
 ## 11. 插件示例
 
 ### 11.1 Prompt 风格（transform）
@@ -815,3 +836,35 @@ def log_event(name, *, color=None, level=logging.INFO, **fields):
 可信 `source=proactive` 回合仍跳过普通 ingress 默认实现、transform/around/replace 以及 normalize/session/trigger，避免重新执行用户命令或唤醒策略。但现在会按 registry 顺序执行 ingress 的 observe Hook（pre/post 均执行），让 GSV 等消费者通过同一接口取得回合会话元数据。观察器收到的 RawInput.source 仍为 proactive，不代表真实用户消息，不应据此记录用户活动、重置冷场计时或把合成 message_id 用作平台引用目标。
 
 GSV 的现有 ingress observe / delivery observe 因而同时支持普通和主动回合，不需要对具体主动回复插件 ID 添加判断。NO_SPEAK 不会进入语音排队；GSV 自身频道、名单、服务与音频长度限制继续生效。
+
+## 16. 人设、聊天对象档案与记忆 v4 的插件契约
+
+本节是 v4 的强制约束。插件不得再假设角色目录存在 `user.md`，也不得自行拼接 persona、读取 `persona.user` 或按昵称推断用户身份。
+
+### 16.1 Prompt 快照与可写范围
+
+- 每回合开始时核心冻结 `PersonaRender`（人设）与 `SubjectSnapshot`（当前聊天对象档案）。`prompt.compile` 的 `post` Hook 收到的是不可变 `PromptPacket`；`pre` Hook 收到的是 `ContextSnapshot`，不要把它当 Prompt。
+- 锁定 section：`persona`、`role`、`safety`、`user_profile`。任何 Hook 都不得改写这些 section 的文本，也不得让 `packet.system` 不再以核心 system 开头；核心 guard 会直接判定回合失败。
+- 插件新增 section 必须满足：`id` 以 `plugin:` 开头，`source` 等于该插件在 `manifest.yaml` 中的 `id`。未注册来源的 section 会被 guard 拒绝。新增文本仍计入总 Prompt 预算，超出时回合失败而不是静默裁掉核心内容。
+- 插件可以修改 `style`/`time`/`context` 等非锁定 section；不要新增会覆盖 `user_profile` 或把档案/聊天内容提升为 system 指令的逻辑。
+- 主动回复、语音格式等“必要提示”应作为 plugin section 加入，而不是直接改写 `packet.messages` 的 system/user 内容。历史做法（例如 GSV 的格式约束、主动回复的 `NO_SPEAK` 约束）已改为注册 section；新插件请沿用。
+
+### 16.2 身份与档案
+
+- 输入适配器只提供事实身份（平台、主体 ID、群 ID、发言人）；不要直接读/写 `user.md`，也不要自行把显示名当 person id。核心用 `subjects.group_isolation` 决定群档案隔离。
+- `PersonaText` 不再有 `user` 字段。需要用户信息时只能依赖核心注入的 `user_profile` 区；插件贡献的用户相关上下文必须带来源/证据、明确的 audience 与 untrusted 语义。
+- 人格切换：通道插件通过 `app.personas.set_channel_resolver(channel, resolver)` 注册解析器（`plugins/napcatqq` 已迁移）。resolver 在每回合开始时求值，因此只影响下一回合；不要 monkey-patch `Personas.select`，不要在一轮中途改人格。
+- 需要给模型增加语音/输出格式时，声明 `output_format`/格式 section 并接受预算与 guard 校验，不能改 persona snapshot。
+
+### 16.3 记忆与关系
+
+- `MemoryItem` 新增 `importance`（0–1）、`importance_source`、`created_at/recalled_at/recall_count`、`decay_class`、`migration_defaulted`；`MemoryHit` 新增 `components`。记忆后端插件只负责存储与取回，核心负责可见性、证据、替代/过期与排序；不得自行绕过过滤或把 importance 当作权限。
+- 抽取类插件只能建议 importance，不能决定最终落库值；不得直接写聊天对象档案，也不得把 ASR 转写、旁听消息或群成员私人内容写进共享记忆。
+- ASR 等输入插件通过 `RawInput.raw_meta.modality=audio_transcription` 标记转写；它仍是当前发言人的输入，不得覆盖发言者身份，也不构成用户档案事实。
+- 关系 key 只由核心 `RelationshipService` 计算（含 persona）；插件不得自行构造或迁移旧关系 key。
+
+### 16.4 兼容与禁用
+
+- 仍使用旧 `persona.user`、旧 PromptSection 顺序或旧关系 key 的插件不属于 v4 兼容范围；核心不会提供隐式回退。请按本节迁移，或在配置中明确禁用。
+- 核心配置 `compat.plugin_api_version` 与 manifest 的 `api_version` 必须一致（当前为 1）；不匹配的插件在 registry 重建时直接拒绝加载，并给出启动错误。`requires.contracts` 仍使用现有范围校验。
+- 现有示例插件 `example.prompt/example.memory/example.llm` 默认禁用，仅用于演示；生产不要启用会向 system 追加任意文本的示例。

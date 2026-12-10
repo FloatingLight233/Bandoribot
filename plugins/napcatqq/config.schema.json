@@ -166,6 +166,11 @@
       "default": 1,
       "minimum": 1,
       "maximum": 20
+    },
+    "ignore_all_self_voice": {
+      "type": "boolean",
+      "title": "忽略所有自己的语音（关闭时只忽略最近一条）",
+      "default": true
     }
   },
   "additionalProperties": false

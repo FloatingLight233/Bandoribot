@@ -58,8 +58,16 @@ def main():
     parser.add_argument('--message')
     parser.add_argument('--conversation', default='console')
     parser.add_argument('--log-level', choices=['DEBUG', 'INFO', 'WARNING', 'ERROR'], default='INFO')
+    parser.add_argument('--migration-report', action='store_true',
+                        help='只读输出数据库版本、旧关系隔离与 v4 迁移报告，不执行迁移')
     args = parser.parse_args()
     configure_logging(args.log_level)
+    if args.migration_report:
+        import json
+        from core.services.m2_storage import inspect_database
+        print(json.dumps(inspect_database(args.root / 'data' / 'chatbot.sqlite3'),
+                         ensure_ascii=False, indent=2))
+        raise SystemExit(0)
     raise SystemExit(0 if asyncio.run(run(args)) else 1)
 
 

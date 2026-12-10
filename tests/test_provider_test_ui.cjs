@@ -44,7 +44,7 @@ test('summarises availability, latency, tokens and speed',()=>{
 
 test('never invents token speed without server usage',()=>{
   const text=context.providerProbeSummary({ok:true,first_token_ms:100,total_ms:900,completion_tokens:null,tokens_per_second:null});
-  assert.match(text,/无法计算/);
+  assert.match(text,/提供商未返回输出 Token 用量/);
   assert.doesNotMatch(text,/Token\/s。/);
 });
 

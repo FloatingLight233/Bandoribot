@@ -4,6 +4,11 @@ identity:
   conversation_overrides: {}
 persona:
   default: shizuku
+  unit_budget: 12000
+subjects:
+  group_isolation: true
+  profile_max_chars: 2000
+  profile_budget: 2000
 memory:
   backend: builtin
   enabled: true
@@ -17,6 +22,11 @@ memory:
     persona_person: 4
     persona_session: 6
   persona_person_enabled: true
+  decay_half_life_days: 180
+  importance_weight: 1.0
+  pinned_decay_floor: 1.0
+  decay_half_life_by_kind: {}
+  migration_default_importance: 0.5
   min_confidence: 0.6
 trigger:
   judge:
@@ -38,7 +48,7 @@ proactive:
   poll_s: 30
   backoff_s: 300
 budget:
-  total: 14000
+  total: 32000
   persona: 12000
   history: 3000
   dynamic: 3000
@@ -98,3 +108,5 @@ tools:
   user_allowlist: []
 mcp:
   servers: []
+compat:
+  plugin_api_version: 1

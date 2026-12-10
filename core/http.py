@@ -3,7 +3,9 @@ import argparse
 import asyncio
 import copy
 import json
+from dataclasses import replace
 from pathlib import Path
+import time
 from urllib.parse import urlsplit
 import uuid
 import logging
@@ -11,7 +13,8 @@ import yaml
 from aiohttp import web
 from jsonschema import Draft202012Validator, ValidationError
 from core.bootstrap import Application
-from core.contracts import ConversationKey, RawInput, digest, plain, TrustedInvocation
+from core.contracts import (ActorKey, ConversationKey, PublicError, RawInput, digest, plain,
+                            TrustedInvocation)
 from core.config import SCHEMA
 from core.observability import configure_logging, event
 
@@ -66,6 +69,9 @@ async def boundary(request, handler):
         return web.json_response({'error': validation_message(exc)}, status=400)
     except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         event('请求无效', level=logging.WARNING, method=request.method, path=request.path, error=type(exc).__name__)
+        if isinstance(exc, PublicError):
+            # Explicitly safe validation text for local operator forms; never raw payloads.
+            return web.json_response({'error': exc.public_message}, status=400)
         # Do not echo submitted config, provider errors or arbitrary user text.
         return web.json_response({'error': '请求无效：' + type(exc).__name__}, status=400)
 
@@ -78,6 +84,15 @@ def create_app(runtime):
 
     def json_response(value, status=200):
         return web.json_response(plain(value), status=status)
+
+    def public_call(fn, *args, **kwargs):
+        """Run a local form operation and expose only its explicitly safe error text."""
+        try:
+            return fn(*args, **kwargs)
+        except PublicError:
+            raise
+        except ValueError as exc:
+            raise PublicError(str(exc)) from None
 
     def conversation(cid):
         if not any(r['key'] == cid for r in runtime.store.conversations()):
@@ -168,7 +183,10 @@ def create_app(runtime):
         pid = request.match_info['pid']
         if request.method == 'GET':
             try:
-                return json_response(runtime.personas.details(pid))
+                return json_response(runtime.personas.details(
+                    pid, runtime.personas.unit_budget(
+                        pid, runtime.config.values['persona'].get('unit_budget')),
+                    runtime.config.values['budget']['persona']))
             except ValueError:
                 raise web.HTTPNotFound() from None
         body = await request.json()
@@ -176,11 +194,88 @@ def create_app(runtime):
             raise ValueError('Invalid persona')
         files = body.get('files', {})
         trigger_names = body.get('trigger_names')
-        runtime.personas.save(pid, files, trigger_names)
+        public_call(runtime.personas.save, pid, files, trigger_names, body.get('persona_mode'),
+                    body.get('units'), body.get('unit_budget'))
         runtime.store.audit('persona.update', {
             'id': pid, 'files': sorted(files), 'hash': digest(files),
-            'trigger_names': trigger_names if trigger_names is not None else 'unchanged'})
-        return json_response(runtime.personas.details(pid))
+            'trigger_names': trigger_names if trigger_names is not None else 'unchanged',
+            'persona_mode': body.get('persona_mode') or 'unchanged',
+            'units': len(body.get('units') or []) if body.get('units') is not None else 'unchanged'})
+        return json_response(runtime.personas.details(
+            pid, runtime.personas.unit_budget(
+                pid, runtime.config.values['persona'].get('unit_budget')),
+            runtime.config.values['budget']['persona']))
+
+    async def persona_transcribe(request):
+        from types import SimpleNamespace
+        from core.services.persona import normalize_units, MAX_UNITS
+        persona = runtime.personas.resolve(request.match_info['pid'])
+        body = await request.json()
+        if not isinstance(body, dict) or set(body) - {'text', 'count'}:
+            raise PublicError('转写请求仅支持 text 和 count')
+        text, count = body.get('text'), body.get('count')
+        if not isinstance(text, str) or not text.strip():
+            raise PublicError('请填写待转写的人设文本')
+        if count is not None and (type(count) is not int or not 1 <= count <= MAX_UNITS):
+            raise PublicError('单元条数须为 1 到 200 的整数，或留空')
+        config = runtime.config.snapshot()
+        if not config.values['llm']['providers']:
+            raise PublicError('请先配置模型提供商再进行 LLM 转写')
+        ctx = SimpleNamespace(turn_id='persona-transcribe:' + uuid.uuid4().hex,
+                              trace=[], config=config)
+        try:
+            value = await runtime.aux.run('transcribe_units',
+                                          {'text': text, 'count': count, 'persona': persona.name}, ctx)
+        except Exception:
+            raise PublicError('LLM 转写失败，请检查模型配置或重试') from None
+        units = value.get('units') if isinstance(value, dict) else None
+        if not isinstance(units, list) or not units or len(units) > MAX_UNITS:
+            raise PublicError('模型未返回有效的人格单元列表，请重试')
+        if count is not None and len(units) != count:
+            raise PublicError('模型返回的单元条数与指定条数不符，请重试')
+        batch = uuid.uuid4().hex[:12]
+        drafts = []
+        for i, raw in enumerate(units):
+            if not isinstance(raw, dict):
+                raise PublicError('模型返回的人格单元格式无效，请重试')
+            drafts.append({**raw, 'id': f'import-{batch}-{i + 1}', 'source': 'llm-transcription'})
+        normalized = public_call(normalize_units, drafts)
+        return json_response({'units': normalized})
+
+    async def persona_preview(request):
+        from core.services.persona import normalize_units
+        pid = request.match_info['pid']
+        persona = runtime.personas.resolve(pid)
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError('Invalid persona preview')
+        if set(body) - {'units', 'scene', 'unit_budget', 'now'}:
+            raise ValueError('Unsupported persona preview field')
+        if body.get('units') is not None:
+            persona = replace(persona, units=public_call(normalize_units, body['units']),
+                              persona_mode='unitized')
+        scene = body.get('scene') or 'private'
+        if not isinstance(scene, str) or not scene or len(scene) > 200:
+            raise ValueError('Invalid scene')
+        budget = body.get('unit_budget', runtime.personas.unit_budget(
+            pid, runtime.config.values['persona'].get('unit_budget')))
+        if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int) or not 1 <= budget <= 1000000):
+            raise ValueError('Invalid unit budget')
+        now = body.get('now') or time.time()
+        if not isinstance(now, (int, float)) or now < 0:
+            raise ValueError('Invalid preview clock')
+        render = public_call(runtime.personas.render, persona, scene=scene, audience='model',
+                             now=now, budget=budget)
+        legacy_chars = runtime.personas.legacy_chars(pid)
+        unit_chars = sum(len(unit.text) for unit in persona.units) if persona.units else 0
+        persona_cap = runtime.config.values['budget']['persona']
+        over_legacy = bool(legacy_chars and legacy_chars > persona_cap)
+        over_unit = bool(persona.persona_mode == 'unitized' and budget and unit_chars > budget)
+        return json_response({'render': plain(render), 'budget': budget, 'chars': len(render.text),
+                              'legacy_chars': legacy_chars, 'unit_chars': unit_chars,
+                              'persona_cap': persona_cap, 'over_legacy_cap': over_legacy,
+                              'over_unit_cap': over_unit,
+                              'over_all_caps': over_legacy and over_unit})
 
     async def bind(request):
         body = await request.json()
@@ -379,11 +474,126 @@ def create_app(runtime):
             raise web.HTTPNotFound()
         return json_response(value)
 
+    def subject_id_for(conv, actor):
+        person_id = runtime.identity.memory_person(actor)
+        return runtime.subject_profiles.subject_id(
+            conv, actor, person_id, bot_user_id=runtime.config.values.get('bot_user_id', ''),
+            group_isolation=runtime.config.values['subjects']['group_isolation'])
+
+    async def subjects(request):
+        if request.method == 'POST':
+            body = await request.json()
+            sid = body.get('subject_id', '')
+            text = body.get('text', '')
+            if not isinstance(sid, str) or not sid or len(sid) > 512 or not (
+                    sid.startswith('person:') or sid.startswith('group:')):
+                raise PublicError('聊天对象 ID 无效')
+            data = public_call(runtime.subject_profiles.save, sid, text,
+                               max_chars=runtime.config.values['subjects']['profile_max_chars'])
+            runtime.store.audit('subject_profile.create', {'subject_hash': digest(sid), 'chars': len(text)})
+            return json_response({'subject_id': sid, 'version': data['version']}, status=201)
+        found, profiles = {}, {row['subject_id']: row for row in runtime.subject_profiles.listing()}
+        for row in runtime.store.subject_rows():
+            try:
+                conv = ConversationKey(*json.loads(row['conversation_key']))
+                actor = ActorKey(**json.loads(row['actor']))
+                sid = subject_id_for(conv, actor)
+            except (ValueError, TypeError, KeyError):
+                continue
+            if not sid:
+                continue
+            profile = profiles.get(sid)
+            found[sid] = {'subject_id': sid, 'channel': conv.channel_id,
+                          'conversation_type': conv.conversation_type,
+                          'conversation_id': conv.conversation_id,
+                          'platform_user_id': actor.platform_user_id,
+                          'display_name': actor.platform_user_id,
+                          'has_profile': bool(profile and profile['text']),
+                          'profile_version': profile['version'] if profile else 0,
+                          'deleted': bool(profile and profile['deleted']),
+                          'subject_hash': digest(sid)}
+        for sid, profile in profiles.items():
+            if sid in found:
+                found[sid].update(has_profile=bool(profile['text']), profile_version=profile['version'],
+                                  deleted=profile['deleted'])
+            else:
+                kind, _, rest = sid.partition(':')
+                found[sid] = {'subject_id': sid, 'channel': '', 'conversation_type': 'private' if kind == 'person' else 'group',
+                              'conversation_id': '', 'platform_user_id': rest.rsplit(':', 1)[-1],
+                              'display_name': rest.rsplit(':', 1)[-1],
+                              'has_profile': bool(profile['text']), 'profile_version': profile['version'],
+                              'deleted': profile['deleted'], 'subject_hash': digest(sid)}
+        return json_response(sorted(found.values(), key=lambda x: (x['channel'], x['display_name'], x['subject_id'])))
+
+    async def subject_profile(request):
+        sid = request.match_info['subject_id']
+        if not isinstance(sid, str) or not (sid.startswith('person:') or sid.startswith('group:')):
+            raise PublicError('聊天对象 ID 无效')
+        if request.method == 'GET':
+            data = runtime.subject_profiles.snapshot(sid)
+            return json_response({'subject_id': sid, 'text': data.text, 'version': data.version,
+                                  'subject_hash': data.subject_hash})
+        if request.method == 'DELETE':
+            public_call(runtime.subject_profiles.delete, sid)
+            runtime.store.audit('subject_profile.delete', {'subject_hash': digest(sid)})
+            return json_response({'subject_id': sid, 'deleted': True})
+        body = await request.json()
+        if set(body) - {'text'}:
+            raise PublicError('聊天对象档案只接受正文')
+        text = body.get('text', '')
+        data = public_call(runtime.subject_profiles.save, sid, text,
+                           max_chars=runtime.config.values['subjects']['profile_max_chars'])
+        runtime.store.audit('subject_profile.update', {'subject_hash': digest(sid),
+                                                       'chars': len(text), 'version': data['version']})
+        return json_response({'subject_id': sid, 'text': text, 'version': data['version']})
+
+    async def subject_merge(request):
+        body = await request.json()
+        if set(body) - {'source', 'target'}:
+            raise PublicError('合并请求只接受 source/target')
+        source, target = body.get('source'), body.get('target')
+        if (not isinstance(source, str) or not isinstance(target, str)
+                or not (source.startswith('person:') or source.startswith('group:'))
+                or not (target.startswith('person:') or target.startswith('group:'))):
+            raise PublicError('聊天对象 ID 无效')
+        result = public_call(runtime.subject_profiles.merge, source, target,
+                             max_chars=runtime.config.values['subjects']['profile_max_chars'])
+        runtime.store.audit('subject_profile.merge', {
+            'source_hash': digest(source), 'target_hash': digest(target),
+            'conflict': result['conflict'], 'version': result['target']['version']})
+        return json_response({'ok': True, 'conflict': result['conflict'],
+                              'version': result['target']['version']})
+
+    async def subject_restore(request):
+        body = await request.json()
+        if set(body) - {'subject_id'}:
+            raise PublicError('恢复请求只接受 subject_id')
+        sid = body.get('subject_id')
+        if (not isinstance(sid, str)
+                or not (sid.startswith('person:') or sid.startswith('group:'))):
+            raise PublicError('聊天对象 ID 无效')
+        data = public_call(runtime.subject_profiles.restore, sid)
+        runtime.store.audit('subject_profile.restore', {'subject_hash': digest(sid),
+                                                        'version': data['version']})
+        return json_response({'ok': True, 'version': data['version']})
+
+    async def relationships_migration(request):
+        return json_response(runtime.management.relationship_report())
+
     routes = [('GET', '/status', status), ('GET', '/flow', flow), ('GET', '/usage', usage),
               ('GET', '/config', config), ('PUT', '/config', config), ('POST', '/providers/test', provider_test),
-              ('GET', '/personas', personas), ('POST', '/personas', personas), ('GET', '/personas/default', persona_default),
+              ('GET', '/personas', personas), ('POST', '/personas', personas),
+              ('GET', '/subjects', subjects), ('POST', '/subjects', subjects),
+              ('POST', '/subjects/merge', subject_merge),
+              ('POST', '/subjects/restore', subject_restore),
+              ('GET', '/subjects/{subject_id}', subject_profile), ('PUT', '/subjects/{subject_id}', subject_profile),
+              ('DELETE', '/subjects/{subject_id}', subject_profile),
+              ('GET', '/relationships/migration', relationships_migration),
+              ('GET', '/personas/default', persona_default),
               ('PUT', '/personas/default', persona_default), ('PUT', '/personas/binding', bind),
               ('GET', '/personas/{pid}', persona_item), ('PUT', '/personas/{pid}', persona_item),
+              ('POST', '/personas/{pid}/preview', persona_preview),
+              ('POST', '/personas/{pid}/transcribe', persona_transcribe),
               ('POST', '/plugins/{pid}/editor', plugin_editor), ('GET', '/channels', input_channels), ('GET', '/plugins', plugins), ('PUT', '/plugins', plugins), ('POST', '/plugins/reload', reload_plugins),
               ('GET', '/conversations', conversations), ('POST', '/conversations', conversations),
               ('PUT', '/conversations/{key}', conversation_item), ('DELETE', '/conversations/{key}', conversation_item),
