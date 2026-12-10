@@ -1,6 +1,6 @@
 # Bandoribot
 
-基于 `chatbot_core_design_20261205` 的 M1 + M2 聊天核心、四层记忆 v3 与中文 WebUI。Python 3.12+，默认本地 SQLite；前端无需 Node 构建。当前集成 GPT-SoVITS 语音、Live2DViewerEX/LuvPet 角色联动、NapCatQQ WebSocket 与主动回复扩展；插件通过通用宿主接口加载，可替换主动调度等核心服务。不可信插件沙箱尚未实现。
+基于 `chatbot_core_design_20261205` 的 M1 + M2 聊天核心、四层记忆 v3 与中文 WebUI。Python 3.12+，默认本地 SQLite；前端无需 Node 构建。当前集成 GPT-SoVITS 语音、Live2DViewerEX/LuvPet 角色联动、NapCatQQ WebSocket 与主动回复扩展；插件通过通用宿主接口加载，可替换主动调度等核心服务。
 
 ## 启动
 
@@ -21,7 +21,7 @@ Windows 下也可以直接双击 `start.bat`，或在 PowerShell 中运行 `.\st
 
 打开 <http://127.0.0.1:8765>。本次实现已创建 `.venv` 并安装依赖，当前机器可直接运行最后一行。仅支持本机访问；不附带远程访问认证系统。
 
-未配置模型时显示 **演示模式**，回复由 Fake Provider 生成，用于检查流程。CLI 与 WebUI 共用内核：
+未配置模型时显示，回复由 Fake Provider 生成，用于检查流程。CLI 与 WebUI 共用内核：
 
 ```powershell
 .\.venv\Scripts\python.exe -m core.cli --message "你好"
@@ -38,7 +38,7 @@ Windows 下也可以直接双击 `start.bat`，或在 PowerShell 中运行 `.\st
 
 也保留环境变量方式：在启动服务的同一 PowerShell 中设置 `$env:OPENAI_API_KEY = "你的密钥"`，在「密钥环境变量名（可选）」填写 `OPENAI_API_KEY`。直接填写的 API Key 优先于环境变量；只修改环境变量时需重启服务。
 
-提供商的 id 自行命名，模型名填写实际模型，Base URL 填写 API 根地址（常见为 `https://api.openai.com/v1`）。程序追加 `/chat/completions`，使用非流式 Chat Completions 协议。配置真实提供商后失败会明确报错，不回退演示回复。
+提供商的 id 自行命名，模型名填写实际模型，Base URL 填写 API 根地址。程序追加 `/chat/completions`，使用非流式 Chat Completions 协议。配置真实提供商后失败会明确报错，不回退演示回复。
 
 配置通过 schema 校验后保存，新回合生效；在途回合保留原快照。未创建配置文件时使用内置默认值，可参考 `config.example.yaml`。
 
@@ -53,7 +53,7 @@ Windows 下也可以直接双击 `start.bat`，或在 PowerShell 中运行 `.\st
 .\.venv\Scripts\python.exe -m core.http --log-level WARNING
 ```
 
-CLI 同样支持 `--log-level`。日志现在包含聊天正文，这是本次按用户要求增加的控制台行为；持久 trace 仍只保存摘要与 hash。
+CLI 同样支持 `--log-level`。日志现包含聊天正文，持久 trace 只保存摘要与 hash。
 
 ## 已实现的核心
 
@@ -67,13 +67,13 @@ CLI 同样支持 `--log-level`。日志现在包含聊天正文，这是本次�
 | S8–S9 | 分段、引用、延迟、回执；明确失败重试一次，unknown 不重发 |
 | S10 | 原子幂等提交、消息/回执/关系/情绪/outbox/trace/审计与失败恢复 |
 
-按完整 ConversationKey（tenant/channel/type/id/thread）隔离。群聊排队，私聊默认打断；重复投递不会打断原回合，旧代次即使忽略取消也不能发送迟到回复。身份模式保留 separate（默认）、hybrid、same 用于旧身份与关系。四层记忆使用独立的角色/稳定用户/会话可见性；原话与摘要始终隔离。
+按完整 ConversationKey（tenant/channel/type/id/thread）隔离。群聊排队，私聊默认打断；重复投递不会打断原回合，旧代次即使忽略取消也不能发送迟到回复。身份模式保留 separate（默认）、hybrid、same 用于旧身份与关系（下次更新会删除）。四层记忆使用独立的角色/稳定用户/会话可见性；原话与摘要始终隔离。
 
 人格使用 `personas/<id>/persona.yaml`；`A_*.md` 按文件名排序后与 `soul.md` 按原字节解码拼接，随后加入可裁剪的 `user.md`。`/persona list`、`/persona 四宫宁月`、`/persona reset` 和 WebUI 会话选择均可用。触发名字来自当前选中人格的 `trigger_names`，切换人格后随之变化；默认人格、触发名字和 A/soul/user 正文可在「人格」页选择、展开并编辑。别名冲突启动/重载失败，切换不改写历史。内置四宫宁月用于测试。
 
 默认预算为 14000，预留输出 1000；历史最多 60 轮、3000 估算 token，尽量保留 6 轮。token 使用确定性的字符估算而非特定模型 tokenizer，trace 记录所有裁剪原因；A/soul 不裁改，当前消息与锁定内容超总预算时明确失败。模型上下文限制应在配置中留出余量。
 
-SafetyGate 是不可绕过的本地规则门：检测配置中的 `blocked_terms`、阻止进程密钥回显、清理控制字符与分析标签；它不提供完整语义内容审核。生产场景可通过可信审核插件扩展策略，但默认门仍会再次执行。
+SafetyGate 是不可绕过的本地规则门：检测配置中的 `blocked_terms`、阻止进程密钥回显、清理控制字符与分析标签，不提供完整语义内容审核。
 
 ## WebUI 与数据
 
@@ -96,7 +96,7 @@ API 及插件契约见 [DEVELOPMENT.md](DEVELOPMENT.md)，插件编写、配置 
 .\.venv\Scripts\python.exe -m pytest -q
 .\.venv\Scripts\lint-imports.exe
 node --check core/web/app.js
-node --check core/web/m2.js
+node --check core/web/memory.js
 node --check core/web/memory.js
 ```
 

@@ -729,16 +729,18 @@ async def test_broken_envelope_does_not_synthesize_error_message():
 
 
 @pytest.mark.asyncio
-async def test_core_translation_passes_json_mode_to_model_router():
+@pytest.mark.parametrize('force_json',[False,True])
+async def test_core_translation_passes_json_mode_to_model_router(force_json):
     from core.contracts import PromptPacket, LLMResponse
     from core.services.llm import ModelRouter
-    plugin, _ = make_plugin(translate_enabled=True)
+    plugin, _ = make_plugin(translate_enabled=True,force_json_output=force_json)
     plugin.remember_ingress(raw_message(), frame("json"))
     packet = PromptPacket("system", ({"role":"system","content":"system"},{"role":"user","content":"hi"}), (), "")
     prepared = plugin.prepare_core_translation(packet, frame("json"))
     class Provider:
         async def generate(self, request, endpoint, timeout):
-            assert request.params['response_format']['type'] == 'json_object'
+            if force_json: assert request.params['response_format']['type'] == 'json_object'
+            else: assert 'response_format' not in request.params
             return LLMResponse('{"reply":"你好","voice_translation":"こんにちは"}')
     config = {'llm':{'providers':[{'id':'test','model':'test'}], 'primary':'test', 'attempts':1, 'timeout':10}}
     context = SimpleNamespace(config=SimpleNamespace(values=config), turn_id='json', trace=[])

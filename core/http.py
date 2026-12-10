@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 import uuid
 import logging
+import yaml
 from aiohttp import web
 from jsonschema import Draft202012Validator, ValidationError
 from core.bootstrap import Application
@@ -391,6 +392,18 @@ def create_app(runtime):
               ('GET', '/traces', traces), ('GET', '/traces/{tid}', trace)]
     for method, route, handler in routes:
         app.router.add_route(method, prefix + route, handler)
+    async def plugin_asset(request):
+        key = (request.match_info['pid'], request.match_info['asset'])
+        path = runtime.plugins.web_assets.get(key)
+        if path is None:
+            raise web.HTTPNotFound()
+        # Recheck containment in case a declared file became a symlink after reload.
+        manifest_root = next((p.parent for p in runtime.plugins.root.glob('*/manifest.yaml')
+                              if yaml.safe_load(p.read_text('utf-8')).get('id') == key[0]), None)
+        if manifest_root is None or not path.resolve().is_relative_to(manifest_root.resolve()):
+            raise web.HTTPNotFound()
+        return web.FileResponse(path)
+    app.router.add_get(prefix + '/plugins/{pid}/assets/{asset:.+}', plugin_asset)
     webroot = Path(__file__).parent / 'web'
     async def index(request):
         return web.FileResponse(webroot / 'index.html')

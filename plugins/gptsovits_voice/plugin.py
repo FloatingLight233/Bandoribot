@@ -539,6 +539,7 @@ class Settings:
         self.auto_text_lang = as_bool(get("auto_text_lang", True), True)
 
         self.translate_enabled = as_bool(get("translate_enabled", False), False)
+        self.force_json_output = as_bool(get("force_json_output", False), False)
         self.translate_language = as_text(get("translate_language", "日语")) or "日语"
         if self.translate_language not in LANG_TO_API:
             self.translate_language = "日语"
@@ -874,11 +875,11 @@ class GptsovitsVoicePlugin:
         messages = tuple(messages)
         self._log(f"核心翻译协议已拼接 turn={frame.turn_id} system_chars={len(system)} "
                   f"protocol_offset={len(packet.system)} protocol_chars={len(instruction)} "
-                  f"messages={len(messages)} reminder_at_user_tail=True target={self.settings.translate_language}")
+                  f"messages={len(messages)} reminder_at_user_tail=True force_json={self.settings.force_json_output} target={self.settings.translate_language}")
         meta['core_translation_requested'] = True
         from core.contracts import digest
         return replace(packet, system=system, messages=messages, hash=digest(messages),
-                       generation_params={**packet.generation_params, "response_format": {"type": "json_object"}})
+                       generation_params={**packet.generation_params, **({"response_format": {"type": "json_object"}} if self.settings.force_json_output else {})})
 
     def extract_core_translation(self, response, frame):
         meta = self._turn_meta.get(as_text(frame.turn_id))

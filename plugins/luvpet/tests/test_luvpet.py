@@ -47,6 +47,9 @@ def test_plugin_loads():
     manager.reload({'luvpet':{'enabled':True,'config':{}}})
     assert 'expression:luvpet_bridge' in manager.capabilities
     assert 'luvpet' in manager.editor_specs
+    hooks = [h for h in manager.hooks if h.plugin_id == 'luvpet']
+    assert {h.stage for h in hooks} == {'ingress','validate','delivery','send','commit.audit'}
+    assert all(h.op == 'observe' for h in hooks)
 
 
 @pytest.mark.parametrize('modern', [False, True])

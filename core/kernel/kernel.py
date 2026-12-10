@@ -261,6 +261,12 @@ class Kernel:
             for spec in self.stages[:-1]:
                 if not ctx.state['is_current']():raise asyncio.CancelledError()
                 if ctx.state['source']=='proactive' and spec.name in ('ingress','normalize','session','trigger'):
+                    if spec.name=='ingress':
+                        # Metadata consumers (voice, tracing, etc.) also need trusted proactive inputs.
+                        # Never run ingress transforms/defaults or normal wake policies here.
+                        for hook in ctx.hooks:
+                            if hook.stage=='ingress' and hook.op=='observe':
+                                await self.call_hook(hook, ctx.raw, ctx)
                     if spec.name=='trigger':
                         ctx.state['message']=Message(ctx.raw.message_id,ctx.conversation,ctx.actor,ctx.raw.text,source='proactive')
                         payload=TurnDecision('respond','proactive')

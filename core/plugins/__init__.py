@@ -1,5 +1,6 @@
 from __future__ import annotations
 import ast
+import hashlib
 from dataclasses import replace
 import inspect
 import json
@@ -25,6 +26,7 @@ class PluginManager:
         self.host_specs = ()
         self.editor_specs = {}
         self.service_owners = {}
+        self.web_assets = {}
 
     def reload(self, settings):
         candidates, manifests = [], {}
@@ -56,6 +58,7 @@ class PluginManager:
         items = []
         editors = {}
         service_owners = {}
+        web_assets = {}
         for pid, (path, meta) in manifests.items():
             replacements = meta.get('replaces_services', [])
             if (not isinstance(replacements, list) or any(not isinstance(name, str) or name not in REPLACEABLE_SERVICES for name in replacements)
@@ -112,12 +115,36 @@ class PluginManager:
                 editors[pid] = (editor_path, factory)
             meta['_attach'] = attach
             meta['_schema'] = schema
+            ui = meta.get('web_ui')
+            public_ui = None
+            if ui is not None:
+                if not isinstance(ui, dict) or set(ui) - {'entry', 'slots', 'settings_when_disabled', 'assets'}:
+                    raise ValueError('Invalid web_ui declaration')
+                slots = ui.get('slots', [])
+                if (not isinstance(slots, list) or not slots or any(s not in ('chat', 'settings') for s in slots)
+                        or len(slots) != len(set(slots)) or not isinstance(ui.get('settings_when_disabled', False), bool)):
+                    raise ValueError('Invalid web_ui slots')
+                entry = ui.get('entry')
+                assets = ui.get('assets', [])
+                if not isinstance(entry, str) or not entry.endswith('.js') or not isinstance(assets, list):
+                    raise ValueError('Invalid web_ui entry/assets')
+                revision = hashlib.sha256()
+                for filename in [entry, *assets]:
+                    if not isinstance(filename, str) or '\\' in filename or Path(filename).is_absolute():
+                        raise ValueError('Invalid web_ui asset path')
+                    asset = (path.parent / filename).resolve()
+                    if (not asset.is_relative_to(path.parent.resolve()) or not asset.is_file()
+                            or asset.suffix.lower() not in ('.js', '.css', '.png', '.svg', '.jpg', '.webp')):
+                        raise ValueError('Invalid web_ui asset path')
+                    web_assets[(pid, filename)] = asset
+                    revision.update(asset.read_bytes())
+                public_ui = {**ui, 'revision': revision.hexdigest()[:16]}
             items.append({'id': pid, 'name': meta.get('name', pid), 'version': meta['version'],
                           'state': 'disabled', 'error': '', 'description': meta.get('description', ''),
                           'replaces_services': list(replacements),
                           'runtime': meta.get('runtime', 'in_process'), 'error_policy': meta.get('error_policy', 'skip'),
                           'permissions': list(meta.get('permissions', [])), 'attach': attach,
-                          'config_schema': schema, 'config': config})
+                          'config_schema': schema, 'config': config, 'web_ui': public_ui})
         states = {i['id']: i for i in items}
         hosts = []
         for pid in ordered:
@@ -172,6 +199,7 @@ class PluginManager:
         self.host_specs = tuple(hosts)
         self.editor_specs = editors
         self.service_owners = service_owners
+        self.web_assets = web_assets
         self.generation += 1
 
     def snapshot(self):

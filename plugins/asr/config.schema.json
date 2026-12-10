@@ -28,7 +28,11 @@
       "title": "主机麦克风名称",
       "default": -1,
       "minimum": -1,
-      "x-options-source": "asr_devices"
+      "x-options-source": "plugin",
+      "x-options-plugin": "asr",
+      "x-options-operation": "devices",
+      "x-options-items": "devices",
+      "x-options-default-label": "系统默认麦克风"
     },
     "model": {
       "type": "string",

@@ -53,3 +53,5 @@ Live2DViewerEX 仍保持原行为：没有可靠播放结束通知时保留令�
 当前开发环境未安装 faster-whisper、sounddevice、PyAV、NumPy，未下载模型，因此真实麦克风、真实模型转写、CPU 实机推理和浏览器界面操作尚未验证。设备、模型和播放生命周期测试使用模拟对象；不将模拟通过视为硬件联调完成。
 
 设备列表排障：ASR 卡片顶部显示运行环境与测试入口。未安装 sounddevice 时设备下拉直接提示缺少录音依赖，安装后点击刷新麦克风。当前工作区已安装 sounddevice 并成功枚举 Voicemeeter 和 Senary Audio 输入设备；真实转写仍需 faster-whisper 与模型。
+
+前端已通过 manifest.web_ui 挂载，源码位于 web/ui.js；后续界面修改只需更新本插件文件并重载，无需编辑核心 WebUI。

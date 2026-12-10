@@ -104,8 +104,7 @@ class DefaultStages:
         add(message.conversation.conversation_type == 'private', 1, 'direct')
         add(ctx.config.values['bot_user_id'] in message.mentions, 1, 'mention')
         add(any(message.text.startswith(p) for p in conf['prefixes'] if p), 1, 'prefix')
-        # Trigger names belong to the selected persona. config.trigger.names is kept
-        # only for old configuration files and no longer participates in matching.
+        # Trigger names belong to the selected persona.
         names = ctx.persona.trigger_names or ctx.persona.aliases or (ctx.persona.name,)
         add(any(n in message.text for n in names if n), .8, 'name')
         add(message.actor.platform_user_id in conf['whitelist'], .7, 'whitelist')
@@ -354,6 +353,8 @@ class DefaultStages:
             if any(p.channel != ctx.raw.channel or not p.text.strip() for p in payload.parts):
                 raise ValueError('Invalid delivery channel/text')
             valid_ids = {m['id'] for m in self.store.messages(ctx.conversation.key)}
+            # A reply may quote the current real input before S10 persists it.
+            if ctx.state.get('source') == 'user': valid_ids.add(ctx.raw.message_id)
             if any(p.quote and p.quote not in valid_ids for p in payload.parts):
                 raise ValueError('Invalid quote')
         if stage == 'send':

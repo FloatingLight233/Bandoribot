@@ -40,3 +40,40 @@ async def test_asr_switch_and_missing_provider(caplog):
     config['parse_voice']=True
     result=await bot.transcribe_recent(raw)
     assert 'asr_unavailable' in caplog.text and 'ASR 插件未启用' in result.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('group',[300,None])
+async def test_gsv_self_voice_is_excluded_before_recent_count_and_after_reload(group):
+    calls=[]
+    class ASR:
+        async def transcribe(self,audio,**kwargs):
+            calls.append(kwargs['request_id']);return {'status':'ok','text':'用户语音'}
+    app=SimpleNamespace(config=SimpleNamespace(values={'plugins':{'napcatqq':{'enabled':True,'config':{'parse_voice':True}}}}),
+                        plugins=SimpleNamespace(capabilities={'expression:asr':lambda:ASR()}))
+    bot=host.NapCat(app)
+    def event(mid,uid=200,**kw):
+        return dict(post_type='message',self_id=100,user_id=uid,group_id=group,message_id=mid,message='[CQ:record,file=base64://YQ==]',**kw)
+    bot.decode(event(1))
+    assert bot.decode(event(2,100)) is None
+    assert bot.decode(dict(event(3),post_type='message_sent')) is None
+    assert bot.decode(event(4,sender={'user_id':100})) is None
+    question=bot.decode(dict(event(5),message='刚才用户说了什么'))
+    result=await bot.transcribe_recent(question)
+    assert calls==['napcat:1']
+    assert result.raw_meta['qq_voice_transcripts'][0]['message_id']=='1'
+    # Host reload retains account identity even before its next lifecycle event.
+    new=host.NapCat(app)
+    missing_id=event(6,100);missing_id.pop('self_id')
+    assert new.decode(missing_id) is None
+
+
+@pytest.mark.asyncio
+async def test_sent_record_id_blocks_echo_even_if_author_is_incorrect():
+    app=SimpleNamespace(config=SimpleNamespace(values={'plugins':{}}))
+    bot=host.NapCat(app)
+    async def call(*args):return {'message_id':90}
+    bot.call=call
+    await bot.send_segments('group','300',[{'type':'record','data':{'file':'base64://YQ=='}}])
+    assert bot.decode({'post_type':'message','self_id':100,'user_id':200,'group_id':300,'message_id':90,'message':'[CQ:record,file=base64://YQ==]'}) is None
+    assert not bot.voice_messages

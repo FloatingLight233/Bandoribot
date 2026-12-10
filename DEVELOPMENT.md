@@ -57,7 +57,7 @@ Kernel 在取得会话锁后捕获配置、人格和插件 generation。配置�
 
 `/flow` 和 `/plugins` 的挂载点使用阶段名；WebUI 映射为 S0–S10。插件 `config_schema` 是可选的 JSON Schema，WebUI 根据 `boolean/string/enum/number/object` 渲染开关、文本框、选项框和数字框；保存后立即应用。`/usage` 从持久 trace 汇总，Agent 轮次只计一次模型调用，不重复计算最终 `llm.invoke`。
 
-触发名字现在由当前会话选中人格的 `trigger_names` 决定，`trigger.names` 仅保留为旧配置兼容字段，不参与匹配。WebUI 聊天室对用户消息做本地即时显示，回合结束后以 SQLite 提交结果为准；失败或未提交的本地气泡会标为「未提交」。
+触发名字由当前会话选中人格的 `trigger_names` 决定。旧的全局 `trigger.names` 已从默认配置和模板移除，加载或保存旧配置时会自动丢弃，不参与匹配。WebUI 聊天室对用户消息做本地即时显示，回合结束后以 SQLite 提交结果为准；失败或未提交的本地气泡会标为「未提交」。
 
 多提供商路由：`llm.primary` 指定核心模型（聊天回复与工具调用），空值表示使用提供商列表第一个；首选失败时仍按 `llm.attempts` 切换到其他提供商。记忆页可分别选择自动抽取模型（`aux.extract`）与「自然语言生成草稿」模型（`aux.compose`），留空表示跟随核心模型；辅助任务只调用所选提供商，不参与故障转移。三者均可在 WebUI 保存，核心配置页与记忆页互不影响。
 
@@ -179,7 +179,7 @@ python -m venv .venv
 
 核心字段包括 `tenant_id/layer/persona_id/person_id/conversation_key/actor_id/audience/kind/content/source/confidence/evidence/supersedes/pinned/origin_conversation`。`owner_key` 由服务端计算，不能由客户端提交；内容 hash 使用规范化正文的 SHA-256，同一 owner/内容去重。`supersedes` 只允许同一 owner，旧记录保留用于审计但检索时排除。
 
-`memory_person_id` 在 S2 由账号绑定解析，没有绑定时使用 `channel:user_id`；不要复用会在 `separate` 下随会话变化的旧 PersonKey。旧 identity 的 `separate/hybrid/same` 继续服务旧身份和关系功能，但不再决定四层记忆可见性。`memory.persona_person_enabled` 可关闭第三层查询；`auto_persona_person` 当前没有自动提升行为。
+`memory_person_id` 在 S2 由账号绑定解析，没有绑定时使用 `channel:user_id`；不要复用会在 `separate` 下随会话变化的旧 PersonKey。旧 identity 的 `separate/hybrid/same` 继续服务旧身份和关系功能，但不再决定四层记忆可见性。`memory.persona_person_enabled` 可关闭第三层查询。未实现的 `memory.auto_persona_person` 已移除；自动抽取仅写入 persona_session。旧 `memory.top_k` 在加载或保存时迁移到 `memory.total_top_k`（新字段优先），旧字段不再出现在有效配置中。
 
 自动抽取只写当前角色、当前会话、当前发言人的 `persona_session/private`，使用来源回合之前的当前发言人用户消息作为证据，不写群共享、角色自身或世界观。`world/persona/persona_person` 由管理员、自然语言生成确认或文件导入写入。自动抽取和手动导入都经 S10 outbox；外部 Provider 写入使用 durable `external_memory/external_delete` 后台任务，远程调用不在 SQLite 事务内。
 
@@ -254,7 +254,7 @@ MCP 只实现工具所需 stdio JSON-RPC：initialize、tools/list（分页）�
 .\.venv\Scripts\python.exe -m pytest -q
 .\.venv\Scripts\lint-imports.exe
 node --check core/web/app.js
-node --check core/web/m2.js
+node --check core/web/memory.js
 node --check core/web/memory.js
 ```
 

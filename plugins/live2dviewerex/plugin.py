@@ -5,11 +5,9 @@ import json
 import logging
 import re
 import random
-from dataclasses import replace
 from pathlib import Path
 
 LOG = logging.getLogger(__name__)
-TAG = re.compile(r"<l2d>(.*?)</l2d>", re.S)
 
 
 class ExConnectionError(Exception):
@@ -282,17 +280,6 @@ def register(ctx):
     bridge = Bridge(ctx)
     ctx.provide('expression:live2d_bridge', lambda: bridge)
     ctx.provide('expression:live2dviewerex_editor', lambda: bridge.editor)
-
-    @ctx.hook('prompt.compile', 'transform', phase='post', priority=950)
-    async def prompt(packet, frame):
-        # Runtime selection uses a separate call over the accepted final reply.
-        return packet
-
-    @ctx.hook('llm.invoke', 'transform', phase='post', priority=950)
-    async def extract(response, frame):
-        if TAG.search(response.text):
-            return replace(response, text=TAG.sub('', response.text).strip())
-        return response
 
     @ctx.hook('send', 'observe', phase='post', priority=10000)
     async def mirror(receipts, frame):

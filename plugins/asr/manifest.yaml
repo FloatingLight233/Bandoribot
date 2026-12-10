@@ -15,3 +15,8 @@ requires:
 permissions: [read:config, register:capability]
 config_schema: config.schema.json
 attach: []
+
+web_ui:
+  entry: web/ui.js
+  slots: [chat, settings]
+  settings_when_disabled: true

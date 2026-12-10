@@ -134,6 +134,12 @@
       "description": "主回复模型一次生成原文与语音译文；译文仅用于合成，不进入聊天正文。缺少译文时用原文合成，不再单独请求翻译 API。",
       "default": false
     },
+    "force_json_output": {
+      "type": "boolean",
+      "title": "翻译强制 JSON 模式",
+      "default": false,
+      "description": "默认关闭：仅用提示词要求原文与译文 JSON，避免部分提供商 JSON 模式空回复。开启会发送 response_format=json_object；关闭不影响 JSON 解析与语音译文提取。"
+    },
     "translate_language": {
       "type": "string",
       "title": "翻译目标语言",

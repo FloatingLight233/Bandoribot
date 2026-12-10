@@ -57,7 +57,10 @@ async def test_tools_tasks_summaries_and_mcp_endpoints(client):
     assert (await client.post('/api/v1/summaries',json=ctx)).status==202
     assert (await client.get('/api/v1/summaries',params=ctx)).status==200
     assert len(await (await client.get('/api/v1/jobs')).json())>=2
-    assert (await client.get('/static/m2.js')).status==200
+    page=await (await client.get('/')).text()
+    assert '/static/app.js' in page and '/static/m2.js' not in page
+    merged=await client.get('/static/app.js')
+    assert merged.status==200 and 'views.identity=' in await merged.text()
 
 
 async def test_settings_invalid_backend_does_not_replace_current(client,app):

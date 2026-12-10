@@ -1,5 +1,6 @@
 'use strict';
 // Optional UI adapter: no browser microphone access; all capture is on the host.
+let api, node, card, button, notice, state;
 const voiceController = crypto.randomUUID();
 let voiceTargetChoice = null;
 const voiceResolvedTarget = () => voiceTargetChoice === "__follow__" ? state.conversation : voiceTargetChoice;
@@ -89,26 +90,17 @@ function voicePanel(host, setup=false) {
     if(polling)return;polling=true;
     try{await refresh();}catch(e){status.textContent=e.message;}finally{polling=false;}
   },2000);
+  panel.dispose=()=>clearInterval(timer);
   return panel;
 }
-const voiceChatView=views.chat;
-views.chat=async function(host){
-  await voiceChatView(host);
-  const ps=await api('/plugins');
-  if(ps.some(p=>p.id==='asr'&&p.state==='enabled')){
-    voicePanel(host);
-    if(voiceTargetChoice==='__follow__')await voiceRequest('route',{owner:voiceController,target_key:state.conversation});
-  }
-};
-const voicePluginsView=views.plugins;
-views.plugins=async function(host){
-  await voicePluginsView(host);
-  const body=host.querySelector('[data-plugin-id="asr"] .plugin-body');
-  if(body){const panel=voicePanel(body,true);body.prepend(panel);}
-};
-function releaseVoiceCapture(){voiceRequest('stop',{owner:voiceController}).catch(()=>{});}
-window.addEventListener('hashchange',releaseVoiceCapture);
-window.addEventListener('pagehide',()=>{
-  fetch('/api/v1/plugins/asr/editor',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({operation:'stop',owner:voiceController}),keepalive:true}).catch(()=>{});
-});
+export async function mount(context) {
+  ({api,node,card,button,notice,state}=context);
+  const {host, slot, onCleanup} = context;
+  const panel=voicePanel(host,slot==='settings');
+  host.prepend(panel);
+  if(slot==='chat'&&voiceTargetChoice==='__follow__')await voiceRequest('route',{owner:voiceController,target_key:state.conversation});
+  const release=()=>voiceRequest('stop',{owner:voiceController}).catch(()=>{});
+  const hide=()=>{fetch('/api/v1/plugins/asr/editor',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'stop',owner:voiceController}),keepalive:true}).catch(()=>{});};
+  window.addEventListener('pagehide',hide);
+  onCleanup(()=>{panel.dispose();window.removeEventListener('pagehide',hide);if(!['chat','plugins'].includes(state.page))release();panel.remove();});
+}

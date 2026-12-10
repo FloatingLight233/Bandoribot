@@ -147,3 +147,16 @@ async def test_switch_off_skips_waiting_and_cancel_before_start_discards_job():
     bot.queue_gsv_audio(ctx,0,'text-id')
     await bot.stop_audio()
     assert 'turn' in discarded and not bot.audio_tasks
+
+@pytest.mark.asyncio
+async def test_proactive_text_does_not_quote_or_ping_synthetic_input():
+    app=SimpleNamespace(config=SimpleNamespace(values={'plugins':{'napcatqq':{'enabled':True,'config':{'quote_reply':True,'at_reply':True,'poke_reply':True}}}}))
+    bot=host.NapCat(app)
+    sent=[]
+    async def send(kind,cid,parts): sent.extend(parts);return {'message_id':123}
+    bot.send_segments=send
+    bot.queue_gsv_audio=lambda *args: None
+    raw=RawInput('napcatqq','synthetic-not-on-qq','group','123','42','internal',source='proactive')
+    receipt=await bot.sender(DeliveryPart('主动发言','napcatqq'),SimpleNamespace(raw=raw,turn_id='proactive'),0)
+    assert receipt.status=='delivered'
+    assert [part['type'] for part in sent]==['text']

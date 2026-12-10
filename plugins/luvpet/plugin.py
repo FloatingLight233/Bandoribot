@@ -8,14 +8,12 @@ import random
 import io
 import wave
 from contextlib import asynccontextmanager
-from dataclasses import replace
 from pathlib import Path
 from collections import OrderedDict
 from types import SimpleNamespace
 from core.contracts import conversation_of
 
 LOG = logging.getLogger(__name__)
-TAG = re.compile(r"<l2d>(.*?)</l2d>", re.S)
 
 
 class ExConnectionError(Exception):
@@ -324,17 +322,6 @@ def register(ctx):
     async def forget_turn(payload, frame):
         pending.pop(frame.turn_id, None)
 
-
-    @ctx.hook('prompt.compile', 'transform', phase='post', priority=950)
-    async def prompt(packet, frame):
-        # Runtime selection uses a separate call over the accepted final reply.
-        return packet
-
-    @ctx.hook('llm.invoke', 'transform', phase='post', priority=950)
-    async def extract(response, frame):
-        if TAG.search(response.text):
-            return replace(response, text=TAG.sub('', response.text).strip())
-        return response
 
     @ctx.hook('send', 'observe', phase='post', priority=10000)
     async def mirror(receipts, frame):

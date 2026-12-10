@@ -1,5 +1,36 @@
 # Bandoribot 插件编写指南
 
+## 通用 WebUI 扩展
+
+插件前端代码放在自己的目录中，不需要修改核心 WebUI 文件：
+
+```yaml
+web_ui:
+  entry: web/ui.js
+  slots: [chat, settings]
+  settings_when_disabled: true
+  assets: [web/style.css]
+```
+
+`entry` 为现有的插件内 ES 模块；`slots` 支持聊天室 `chat`、对应插件卡片内 `settings`。默认仅启用时挂载；`settings_when_disabled: true` 允许停用时显示设置和安装入口。`assets` 是额外资源白名单，支持 js/css/png/svg/jpg/webp，禁止越界路径，不要包含模型、密钥或配置。声明的文件通过同源 `/api/v1/plugins/{id}/assets/{路径}` 提供，内容摘要用于版本更新。
+
+```javascript
+export function mount(ctx) {
+  ctx.host.append(ctx.node('p', '插件界面'));
+  const timer = setInterval(() => { /* 更新状态 */ }, 2000);
+  ctx.onCleanup(() => clearInterval(timer));
+  // 也可返回清理函数，或异步返回清理函数。
+}
+```
+
+上下文包括专属容器 `host`、`slot`、插件元数据 `plugin`、卸载中止信号 `signal`、`onCleanup(fn)`、`assetURL(path)`，以及 `api`、`editor`、`node`、`card`、`button`、`notice`、共享界面 `state`。api 路径相对 /api/v1；editor(operation,data) 自动调用当前插件编辑器。state.conversation 为当前会话完整键。不要替换核心视图或声明冲突的全局变量。
+
+页面重建、离开页面、停用或注册表配置/资源变化时清理挂载并重新计算扩展；核心每两秒检查注册表变化。清理函数必须释放计时器、监听器和订阅，异步操作应检查 signal.aborted。模块可能被缓存，不要依赖顶层代码重复执行。后台录音仍需宿主管理租约，不依赖浏览器必定通知卸载。
+
+配置 Schema 的动态选项支持 `x-options-source: conversations`。插件提供的选项使用 `x-options-source: plugin`，另声明 `x-options-plugin`、`x-options-operation`、`x-options-items`（默认 items），编辑器返回该数组字段，元素为 `{id,name}`。显示 name、保存 id，integer 字段转换为数字；编辑器须支持停用时读取。失败保留原值并提示。ASR 的设备列表通过此通用机制实现，核心没有 ASR 特判。
+
+前端模块与可信 Python 插件一样不是沙箱，可调用同源接口、读取共享状态；只安装可信插件。资源白名单和 CSP 不构成插件权限隔离。扩展加载错误被隔离，不阻断核心页面。示例见 plugins/asr/web/ui.js。
+
 > 适用版本：M2 + 四层记忆 v3（`api_version: 1`）。
 > 读者：在本机编写、调试、安装可信插件的开发者。
 > 读完本文应能独立写出一个带配置界面、可被 WebUI 立即应用、能在运行流程图中看到挂载点的插件。
@@ -720,7 +751,7 @@ attach: []
 - 注册表切换后核心立即停止发起该服务工作；宿主按现有生命周期启动。停用或卸载并重载后所有权释放，核心在下一次轮询恢复。
 - 宿主启动失败时仍保留所有权，不自动恢复核心，以免两套策略意外同时运行。检查宿主状态/日志，修复或停用插件即可恢复。
 - 自定义宿主应记录创建时的 `application.plugins.generation`，每次检查以及模型判断后、发送前验证 generation 未改变，并确认仍为服务所有者；旧宿主不得在重载期间继续发起新发送。已经进入核心发送链的在途回合遵循原有回合生命周期。
-- 所有权仅代表调度接管，不授予额外发送权限。主动回合通过可信宿主调用 `kernel.handle(raw, invocation=TrustedInvocation('proactive', 'deny', expected_activity))`，保留核心校验、发送和 S10 事务。`expected_activity` 应取自核心主动状态的 `last_input`，避免判断期间用户活动变化后仍发言。总开关、会话许可、静默时段、每日上限等调度规则须由替代宿主落实。
+- 所有权仅代表调度接管，不授予额外发送权限。主动回合通过可信宿主调用 `kernel.handle(raw, invocation=TrustedInvocation('proactive', 'deny', expected_activity))`，保留核心校验、发送和 S10 事务。`expected_activity` 应取自核心主动状态的 `last_input`，避免判断期间用户活动变化后仍发言。调度开关、允许对象、静默时段、每日上限等规则由替代宿主落实，可使用插件自身配置，无需强制继承被替代核心服务的总开关或会话许可；核心发送安全和 S10 事务仍必须保留。
 
 参考 `plugins/proactive_reply`。后续替代主动调度插件只需增加插件目录，无需修改核心服务判断。
 
@@ -733,3 +764,54 @@ attach: []
 ```
 
 保存值是 provider 的 `id`，不是远端模型名称，不包含 API Key。空值、模型用途和失效 ID 的处理语义由插件定义；界面会保留已失效的选项以便用户修正。空选项显示当前 planner 提供商 ID；planner 为空时显示“跟随核心默认模型路由”。列表读取 `/config` 返回的 `values.llm.providers`，包含全部已配置提供商。其他用途请在字段说明中明确空值语义。数组字段配合 `x-line-separated: true` 则按每行一项读取并保存为数组。
+
+
+### 当前用户消息引用
+
+`delivery` 插件可将 DeliveryPart.quote 设为当前真实用户输入的 message_id。当前输入尚未在 S10 落库时也允许引用；其他引用仍必须是当前会话中已记录的消息。合成的 proactive 输入不会获得此豁免。
+
+
+## 插件控制台日志（通用方式，无需修改核心）
+
+普通插件和可信宿主都可通过 Python 标准 `logging` 输出日志。核心正常启动时已经配置 root logger、控制台 handler、时间/等级格式及密钥脱敏 formatter；插件使用命名 logger 并保持默认传播即可复用。无需按插件名称在核心添加分支、额外 handler 或控制台 `print()`。`color == 'red'`只是修改日志颜色的示范。
+
+```python
+import json
+import logging
+
+LOG = logging.getLogger('bandoribot.plugins.my_plugin')
+
+
+def log_event(name, *, color=None, level=logging.INFO, **fields):
+    # JSON 转义换行/控制字符，避免业务数据打乱控制台日志。
+    detail = json.dumps(fields, ensure_ascii=False, default=str)
+    message = name + ' ' + detail
+    if color == 'red':
+        message = '\033[31m' + message + '\033[0m'
+    LOG.log(level, '%s', message)
+
+
+# Hook 内可使用 frame.turn_id 关联核心回合。
+# log_event('触发回复', color='red', plugin='my_plugin',
+#           turn=frame.turn_id, source='群聊概率接话')
+```
+
+使用固定事件名，字段按需携带 `plugin`、`turn`、`source`、`channel`、`conversation`、`provider`。模型判断分别记录开始、结构化结果（action/reason/wait_seconds）和失败/超时/取消，发送后的实际结果单独记录；不要把决定 send 记成发送成功。不要记录模型内部推理链、密钥、完整请求、图片 URL/base64 或完整聊天正文。模型返回的简短 reason 也应限长。
+
+- 等级：常规过程用 INFO，异常用 WARNING/ERROR；核心日志级别高于 INFO 时，不显示过程日志。
+- 红色：可按示例使用 ANSI 红色并在末尾复位。终端需支持 ANSI；重定向到文本文件可能保留颜色转义符。
+- 不要调用 `logging.basicConfig(force=True)`、更改 root 等级、添加重复 handler、关闭 propagate 或自行重配核心日志系统。
+- 普通 `plugin.py` 可导入标准库 `logging/json`，仍不可导入 `core.observability` 等核心实现模块。核心自带控制台的 `SecretFormatter` 会在输出时脱敏，但额外的自定义 handler 不一定有该保证，所以插件应从源头避免记录敏感数据。
+- 可信 `host_entry` 可复用现有 `core.observability.event(name, level=..., **fields)` 记录普通结构化事件；该函数在创建 LogRecord 前脱敏并限制每字段长度。需要自定义颜色时，可像 `plugins/proactive_reply/host.py` 一样先调用 `redact()` 处理序列化字段，再使用命名 logger 输出。`redact/event` 是可信宿主可用的现有实现接口，不是普通 SDK 插件的导入入口。
+
+主动回复插件的红色日志由 `host.py` 的 `redlog()` 与 `plugin.py` 的 `report()` 实现，均复用上述日志链路；核心没有为本插件添加专用日志逻辑。此前核心的服务接管、引用校验、设置渲染等修改属于其他功能，与控制台日志输出无关。
+
+
+主动回复插件当前使用自身功能开关、名单及 schedule 调度限制，不依赖核心 proactive.enabled 或会话 proactive.enabled。schedule 包含 quiet_start/quiet_end/timezone/daily_cap；每日后台主动计数按插件时区查询已成功提交的 proactive 回合，不直接改写核心计数或权限。
+
+
+### 主动回合的 ingress 元数据观察
+
+可信 `source=proactive` 回合仍跳过普通 ingress 默认实现、transform/around/replace 以及 normalize/session/trigger，避免重新执行用户命令或唤醒策略。但现在会按 registry 顺序执行 ingress 的 observe Hook（pre/post 均执行），让 GSV 等消费者通过同一接口取得回合会话元数据。观察器收到的 RawInput.source 仍为 proactive，不代表真实用户消息，不应据此记录用户活动、重置冷场计时或把合成 message_id 用作平台引用目标。
+
+GSV 的现有 ingress observe / delivery observe 因而同时支持普通和主动回合，不需要对具体主动回复插件 ID 添加判断。NO_SPEAK 不会进入语音排队；GSV 自身频道、名单、服务与音频长度限制继续生效。

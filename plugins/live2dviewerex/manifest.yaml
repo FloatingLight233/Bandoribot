@@ -12,9 +12,13 @@ timeout: 10
 requires:
   contracts: ">=1.0,<2.0"
   plugins: []
-permissions: [read:context, read:config, write:prompt, write:output, register:capability, send:channel]
+permissions: [read:context, read:config, register:capability, send:channel]
 config_schema: config.schema.json
 attach:
-  - {stage: prompt.compile, op: transform, phase: post, priority: 950}
-  - {stage: llm.invoke, op: transform, phase: post, priority: 950}
   - {stage: send, op: observe, phase: post, priority: 10000}
+
+web_ui:
+  entry: web/ui.js
+  slots: [settings]
+  settings_when_disabled: true
+  assets: [web/style.css]

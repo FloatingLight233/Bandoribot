@@ -162,7 +162,7 @@ class MemoryService:
                 selected.append(hit)
             stats[layer] = {'queried': sum(i.layer == layer for i in valid.values()), 'selected': len(selected)}
             merged.extend(selected)
-        total = settings.get('total_top_k', settings.get('top_k', 12))
+        total = settings['total_top_k']
         if len(merged) > total:
             reasons.append('memory.total_budget')
         result = merged[:total]

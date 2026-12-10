@@ -102,7 +102,13 @@ class NapCat:
         self.seen = OrderedDict()
         self.cooldowns = OrderedDict()
         self.queue = asyncio.Queue(maxsize=512)
-        self.self_id = ''
+        self.self_id = getattr(app, '_napcat_self_id', '')
+        if not hasattr(app, '_napcat_bot_ids'):
+            app._napcat_bot_ids = set()
+        self.bot_ids = app._napcat_bot_ids
+        if not hasattr(app, '_napcat_sent_voice_ids'):
+            app._napcat_sent_voice_ids = OrderedDict()
+        self.sent_voice_ids = app._napcat_sent_voice_ids
         if not hasattr(app, '_napcat_image_windows'):
             app._napcat_image_windows = OrderedDict()
         self.image_windows = app._napcat_image_windows
@@ -147,8 +153,14 @@ class NapCat:
     async def transcribe_recent(self, raw):
         if not self.cfg('parse_voice', False):
             return raw
+        bot_ids = self.bot_ids | {self.self_id, str(raw.raw_meta.get('self_id', ''))}
+        if raw.user_id in bot_ids:
+            return raw
         key = (raw.conversation_type, raw.conversation_id, raw.user_id)
-        items = list(self.voice_messages.get(key, ()))[-self.cfg('voice_limit', 1):]
+        items = [item for item in self.voice_messages.get(key, ())
+                 if item.get('user_id', raw.user_id) == raw.user_id
+                 and item.get('user_id', raw.user_id) not in bot_ids
+                 and str(item['message_id']) not in self.sent_voice_ids][-self.cfg('voice_limit', 1):]
         if not items:
             return raw
         factory = self.app.plugins.capabilities.get('expression:asr')
@@ -419,6 +431,10 @@ class NapCat:
             raise
         LOG.info('NapCatQQ 发送 | %s=%s | 消息ID=%s | 消息=%s',
                  '群' if group else '私聊QQ', target, data.get('message_id', '未知'), message_log(parts))
+        if data.get('message_id') and any(p.get('type') == 'record' for p in parts):
+            self.sent_voice_ids[str(data['message_id'])] = None
+            if len(self.sent_voice_ids) > 2048:
+                self.sent_voice_ids.popitem(last=False)
         return data
 
     async def send_media(self, conversation_type, conversation_id, file, *, kind='image', emoji=False):
@@ -453,9 +469,9 @@ class NapCat:
     async def sender(self, part, ctx, index):
         # Text is always sent as a text segment. Never execute model-generated CQ.
         parts = []
-        if index == 0 and self.cfg('quote_reply', True) and not ctx.raw.raw_meta.get('poke'):
+        if index == 0 and self.cfg('quote_reply', True) and not ctx.raw.raw_meta.get('poke') and (getattr(ctx.raw, 'source', 'user') != 'proactive' or part.quote):
             parts.append({'type': 'reply', 'data': {'id': part.quote or ctx.raw.message_id}})
-        if index == 0 and ctx.raw.conversation_type == 'group' and self.cfg('at_reply', False):
+        if index == 0 and ctx.raw.conversation_type == 'group' and self.cfg('at_reply', False) and getattr(ctx.raw, 'source', 'user') != 'proactive':
             parts.append({'type': 'at', 'data': {'qq': ctx.raw.user_id}})
         parts.append({'type': 'text', 'data': {'text': part.text}})
         try:
@@ -463,7 +479,7 @@ class NapCat:
             mid = data.get('message_id')
             if mid:
                 self.queue_gsv_audio(ctx, index, mid)
-            if index == 0 and mid and self.cfg('poke_reply', False):
+            if index == 0 and mid and self.cfg('poke_reply', False) and getattr(ctx.raw, 'source', 'user') != 'proactive':
                 try:
                     await self.poke(ctx.raw.conversation_type, ctx.raw.conversation_id, ctx.raw.user_id)
                 except (TimeoutError, ConnectionError, aiohttp.ClientError, ValueError):
@@ -477,8 +493,15 @@ class NapCat:
 
     def decode(self, event):
         uid = str(event.get('user_id', ''))
-        self_id = str(event.get('self_id', self.self_id))
-        if not uid.isdigit() or uid == self_id:
+        self_id = str(event.get('self_id') or self.self_id)
+        if self_id.isdigit():
+            self.self_id = self_id
+            self.app._napcat_self_id = self_id
+            self.bot_ids.add(self_id)
+        sender_id = str((event.get('sender') or {}).get('user_id', ''))
+        if (event.get('post_type') == 'message_sent' or not uid.isdigit()
+                or uid in self.bot_ids or sender_id in self.bot_ids
+                or str(event.get('message_id', '')) in self.sent_voice_ids):
             return None
         group = bool(event.get('group_id'))
         cid = str(event.get('group_id') if group else uid)
@@ -524,7 +547,8 @@ class NapCat:
         if records:
             voice_key = ('group' if group else 'private', cid, uid)
             history = self.voice_messages.setdefault(voice_key, [])
-            history.append({'message_id':mid, 'file':str(records[0].get('file','')), 'url':str(records[0].get('url',''))})
+            history.append({'message_id':mid, 'user_id':uid, 'self_id':self_id,
+                            'file':str(records[0].get('file','')), 'url':str(records[0].get('url',''))})
             self.voice_messages[voice_key] = history[-20:]
             self.voice_messages.move_to_end(voice_key)
             if len(self.voice_messages) > 512:

@@ -3,9 +3,9 @@ const test = require('node:test');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
-const source = fs.readFileSync(path.join(__dirname, '../core/web/app.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../plugins/live2dviewerex/web/ui.js'), 'utf8');
 const start = source.indexOf('function resourceMeaningsValue(');
-const end = source.indexOf('function card(', start);
+const end = source.indexOf('function pluginModelOptions(', start);
 const context = {};
 vm.runInNewContext(source.slice(start, end), context);
 

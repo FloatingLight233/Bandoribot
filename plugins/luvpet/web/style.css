@@ -1,0 +1,17 @@
+.luvpet-l2d-editor-layout{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:20px}.luvpet-l2d-model-resources{min-width:0;display:flex;flex-direction:column;gap:10px}.luvpet-l2d-model-resources pre{max-height:420px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}.luvpet-l2d-editor-layout textarea{width:100%;box-sizing:border-box}@media(max-width:800px){.luvpet-l2d-editor-layout{grid-template-columns:1fr}}
+.luvpet-l2d-profile-group{grid-column:1 / -1;min-width:0;border:1px solid var(--line);border-radius:14px;padding:20px;background:#f8faff}
+.luvpet-l2d-profile-row{min-width:0;border:1px solid var(--line);border-radius:12px;padding:18px;background:white}
+.luvpet-l2d-editor-layout{grid-template-columns:minmax(0,1.4fr) minmax(300px,1fr);align-items:start;margin:18px 0}
+.luvpet-l2d-mapping-fields{display:flex;flex-direction:column;gap:12px;min-width:0}
+.luvpet-l2d-mapping-fields>p{margin:0}.luvpet-l2d-mapping-fields .config-json{min-height:260px;font-family:Consolas,monospace}
+.luvpet-l2d-model-resources{position:static;width:auto;padding:18px;background:#f3f6ff;border:1px solid #dce3f5;border-radius:12px;gap:14px}
+.luvpet-l2d-model-resources select{width:100%;min-width:0}.luvpet-l2d-model-resources label{min-width:0}.luvpet-l2d-model-resources button{white-space:normal}
+@media(max-width:1000px){.luvpet-l2d-editor-layout{grid-template-columns:1fr}.luvpet-l2d-profile-group{padding:12px}}
+.luvpet-l2d-package-tools{display:flex;flex-direction:column;gap:12px;padding:16px;border:1px solid var(--line);border-radius:12px;background:#f8faff;min-width:0}.luvpet-l2d-package-tools select{width:100%;min-width:0}.luvpet-l2d-package-tools p{margin:0;overflow-wrap:anywhere}
+.luvpet-l2d-mapping-fields textarea[data-config-key="resource_meanings"]{min-height:320px;line-height:1.6;font-family:Consolas,"Microsoft YaHei",monospace;white-space:pre;overflow:auto}
+.luvpet-config-editor{grid-column:1 / -1;min-width:0;width:100%;align-items:start}
+.luvpet-config-editor>label{min-width:0}
+.luvpet-config-editor .luvpet-l2d-mapping-fields>label{margin:0}
+
+/* Core grid/flex display rules override the browser's default [hidden] rule. */
+[data-plugin-id="luvpet"] > .plugin-body > [data-luvpet-suppressed="true"]{display:none!important}

@@ -12,7 +12,7 @@ DEFAULTS = {
     'identity': {'link_mode': 'separate'},
     'persona': {'default': 'shizuku'},
     'memory': {'backend': 'builtin'},
-    'trigger': {'judge': {'mode': 'off'}, 'prefixes': ['!'], 'names': ['真白'],
+    'trigger': {'judge': {'mode': 'off'}, 'prefixes': ['!'],
                 'random_probability': 0.0, 'whitelist': [], 'silent': False},
     'proactive': {'enabled': False, 'mode': 'rules'},
     'budget': {'total': 14000, 'persona': 12000, 'history': 3000, 'dynamic': 3000,
@@ -43,7 +43,7 @@ SCHEMA = obj({
     'identity': obj({'link_mode': enum('separate')}),
     'persona': obj({'default': {'type': 'string', 'minLength': 1}}),
     'memory': obj({'backend': enum('builtin')}),
-    'trigger': obj({'judge': obj({'mode': enum('off')}), 'prefixes': STRINGS, 'names': STRINGS,
+    'trigger': obj({'judge': obj({'mode': enum('off')}), 'prefixes': STRINGS,
                     'random_probability': number(0, 1, False), 'whitelist': STRINGS, 'silent': {'type': 'boolean'}}),
     'proactive': obj({'enabled': enum(False), 'mode': enum('rules')}),
     'budget': obj({key: number(1, 1000000) for key in DEFAULTS['budget']}),
@@ -74,6 +74,20 @@ def merge(base, override):
     return result
 
 
+def normalize_legacy(values):
+    values = copy.deepcopy(values)
+    trigger = values.get('trigger')
+    if isinstance(trigger, dict):
+        trigger.pop('names', None)
+    memory = values.get('memory')
+    if isinstance(memory, dict):
+        if 'top_k' in memory and 'total_top_k' not in memory:
+            memory['total_top_k'] = memory['top_k']
+        memory.pop('top_k', None)
+        memory.pop('auto_persona_person', None)
+    return values
+
+
 class ConfigManager:
     def __init__(self, path):
         self.path = Path(path)
@@ -86,7 +100,7 @@ class ConfigManager:
             backup=Path(str(self.path)+'.pre-m2.bak')
             if not backup.exists():shutil.copy2(self.path,backup)
         loaded['config_version']=2
-        self.values = self.validate(merge(DEFAULTS,loaded))
+        self.values = self.validate(merge(DEFAULTS, normalize_legacy(loaded)))
         self._register_keys()
 
     def _register_keys(self):
@@ -116,6 +130,7 @@ class ConfigManager:
 
     def validate(self, values):
         import re
+        values = normalize_legacy(values)
         Draft202012Validator(SCHEMA).validate(values)
         if values['budget']['reserved_output'] >= values['budget']['total']:
             raise ValueError('输出预留必须小于总预算')

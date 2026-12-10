@@ -20,9 +20,9 @@ const sandbox={crypto:{randomUUID:()=> 'browser'},window:{addEventListener(){}},
  views:{async plugins(){},async chat(){}},
  api:async(path)=>path==='/plugins'?[{id:'asr',config:{device:-1}}]:path==='/conversations'?[]:status};
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync('core/web/asr.js','utf8'),sandbox);
+vm.runInContext(fs.readFileSync('plugins/asr/web/ui.js','utf8').replace('export async function mount','async function mount'),sandbox);
 (async()=>{
- await sandbox.views.plugins(host);
+ await sandbox.mount({...sandbox,host:body,slot:'settings',onCleanup(){},state:{page:'plugins'}});
  await new Promise(setImmediate);
  assert.equal(body.children[0].dataset.asrPanel,'true');
  const all=[];function walk(n){all.push(n);n.children?.forEach(walk);}walk(body);

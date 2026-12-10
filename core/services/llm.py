@@ -57,6 +57,12 @@ class OpenAICompatibleProvider:
             text = choice['message'].get('content') or ''
             tool_calls=choice['message'].get('tool_calls') or ()
             if not isinstance(text, str) or (not text.strip() and not tool_calls):
+                message = choice['message']
+                event('模型空正文诊断', level=logging.WARNING, request_id=request.request_id, provider=endpoint.get('id',''),
+                      model=endpoint['model'], finish_reason=choice.get('finish_reason',''),
+                      content_type=type(message.get('content')).__name__, content_chars=len(text) if isinstance(text,str) else 0,
+                      reasoning_chars=len(message.get('reasoning_content') or '') if isinstance(message.get('reasoning_content'),str) else 0,
+                      has_refusal=bool(message.get('refusal')), response_format=plain(request.params.get('response_format',{})))
                 raise ProviderError('empty')
             usage = {k: v for k, v in (data.get('usage') or {}).items()
                      if isinstance(v, int) and not isinstance(v, bool) and v >= 0}

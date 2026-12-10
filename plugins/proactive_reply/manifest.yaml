@@ -2,13 +2,57 @@ id: proactive_reply
 name: 主动回复
 version: V1.0
 api_version: 1
+timeout: 120
 runtime: in_process
 entry: plugin.py:register
 host_entry: host.py:create_host
-replaces_services: [proactive]
-description: 接管核心主动调度；群聊与私聊独立设置，判断模型决定发言，核心对话模型生成正文。
+replaces_services:
+- proactive
+description: 对话触发与主动回复：响应开关、概率接话、旁听上下文、过滤和观察续聊。
 requires:
-  contracts: ">=1.0,<2.0"
-permissions: [read:context, read:config, send:channel]
+  contracts: '>=1.0,<2.0'
+permissions:
+- register:capability
+- read:context
+- read:config
+- send:channel
+- write:prompt
+- write:output
 config_schema: config.schema.json
-attach: []
+attach:
+- stage: normalize
+  op: observe
+  phase: post
+  priority: 9000
+- stage: trigger
+  op: around
+  phase: post
+  priority: 9000
+- stage: context
+  op: transform
+  phase: post
+  priority: 9000
+- stage: prompt.compile
+  op: transform
+  phase: post
+  priority: 9000
+- stage: delivery
+  op: transform
+  phase: post
+  priority: 9000
+- stage: send
+  op: observe
+  phase: post
+  priority: 9000
+- stage: trigger
+  op: transform
+  phase: post
+  priority: 9000
+- stage: ingress
+  op: observe
+  phase: post
+  priority: 9000
+- stage: validate
+  op: transform
+  phase: post
+  priority: 9000

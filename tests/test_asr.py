@@ -164,7 +164,7 @@ async def test_http_editor_remote_validation_and_disabled_setup(app):
         assert result['code'] == 'invalid_audio'
         result = await request('transcribe', audio_base64=base64.b64encode(b'audio').decode())
         assert result['code'] == 'disabled'
-        assert (await client.get('/static/asr.js')).status == 200
+        assert (await client.get('/api/v1/plugins/asr/assets/web/ui.js')).status == 200
     finally:
         await client.close()
 
