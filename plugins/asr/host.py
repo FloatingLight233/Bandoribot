@@ -82,9 +82,22 @@ class Service:
     def dependencies(self):
         return {name: importlib.util.find_spec(name) is not None for name in ('faster_whisper', 'sounddevice')}
 
+    def resolved_model_dir(self):
+        value = self.cfg('model_path', '').strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+            value = value[1:-1].strip()
+        path = Path(value).expanduser() if value else self.model_dir
+        if not path.is_absolute():
+            path = self.app.root / path
+        path = path.resolve()
+        # Accept Windows Explorer's copied file path as well as its directory.
+        if path.name.lower() == 'model.bin' and not path.is_dir():
+            path = path.parent
+        return path
+
     def status(self):
         return {'active': self.active, 'dependencies': self.dependencies(),
-                'model_path': str(self.cfg('model_path', '') or self.model_dir),
+                'model_path': str(self.resolved_model_dir()),
                 'model_loaded': self.model is not None, 'device': self.device,
                 'fallback_reason': self.fallback, 'error': self.error,
                 'mode': self.capture_mode, 'paused': bool(self.tokens),
@@ -141,9 +154,13 @@ class Service:
 
     def _recognize(self, audio, language):
         from faster_whisper import WhisperModel
-        path = Path(self.cfg('model_path', '') or self.model_dir).expanduser().resolve()
-        if not path.is_dir() or not (path / 'model.bin').is_file():
-            raise VoiceError('model_missing', '模型目录不存在或缺少 model.bin，请先下载或填写有效路径')
+        path = self.resolved_model_dir()
+        if path.is_file():
+            raise VoiceError('invalid_model_path', '请选择 faster-whisper 模型目录或 model.bin 文件；不支持单独的 .pt 等模型文件')
+        if not path.is_dir():
+            raise VoiceError('model_missing', '模型目录不存在，请检查服务所在主机上的路径')
+        if not (path / 'model.bin').is_file():
+            raise VoiceError('model_missing', '所选目录中没有 model.bin，请选择包含它的模型目录，或直接填写 model.bin 路径')
         samples = self._decode_audio(audio)
         key = str(path)
         if self.model_key != key:

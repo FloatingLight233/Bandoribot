@@ -64,9 +64,10 @@ async def test_remote_only_returns_text_and_cancel_does_not_unlock_model(service
     assert service.app.store.conversations() == []
 
 
-def test_cpu_only_model_loading_and_reuse(service, tmp_path, monkeypatch):
+@pytest.mark.parametrize('file_path', [False, True])
+def test_cpu_only_model_loading_and_reuse(service, tmp_path, monkeypatch, file_path):
     (tmp_path / 'model.bin').write_bytes(b'model')
-    service.app.config.values['plugins']['asr']['config']['model_path'] = str(tmp_path)
+    service.app.config.values['plugins']['asr']['config']['model_path'] = str(tmp_path / 'model.bin' if file_path else tmp_path)
     loads = []
     class Model:
         def __init__(self, path, device, compute_type, **kwargs):
@@ -83,6 +84,14 @@ def test_cpu_only_model_loading_and_reuse(service, tmp_path, monkeypatch):
     assert not service.fallback
     assert service._recognize(b'audio', 'zh') == '识别结果'
     assert loads == [('cpu', 'int8')]  # the resident model is reused
+
+
+def test_model_path_quotes_and_relative_root(service, tmp_path):
+    config = service.app.config.values['plugins']['asr']['config']
+    config['model_path'] = '"' + str(tmp_path / 'model.bin') + '"'
+    assert service.resolved_model_dir() == tmp_path.resolve()
+    config['model_path'] = 'data/faster_whisper/models/small/model.bin'
+    assert service.resolved_model_dir() == (service.app.root / 'data/faster_whisper/models/small').resolve()
 
 
 def test_model_errors_propagate_without_device_switch(service, tmp_path, monkeypatch):

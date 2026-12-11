@@ -49,7 +49,8 @@
     },
     "model_path": {
       "type": "string",
-      "title": "本地模型目录（优先，留空使用下载模型）",
+      "title": "本地模型目录或 model.bin 路径（优先）",
+      "description": "推荐填写包含 model.bin 的完整模型目录；也支持直接填写 model.bin 文件路径。留空使用下载模型。其他模型配套文件仍须位于同一目录。",
       "default": ""
     },
     "language": {
