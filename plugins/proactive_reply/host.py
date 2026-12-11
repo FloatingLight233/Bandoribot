@@ -102,6 +102,13 @@ class Host:
                 description = response.json()['choices'][0]['message']['content']
                 if not isinstance(description,str) or not description.strip(): raise ValueError('invalid_image_description')
             result = {'status':'described', 'message_id':message_id, 'description':description[:2000], 'untrusted':True}
+            if conv.channel_id == 'napcatqq':
+                if not hasattr(self.app, '_napcat_vision_descriptions'):
+                    self.app._napcat_vision_descriptions = OrderedDict()
+                shared = self.app._napcat_vision_descriptions
+                shared[(conv.key, ((image.id,image.url),), pid, endpoint['model'])] = description[:2000]
+                while len(shared)>64:
+                    shared.popitem(last=False)
             self.vision_cache[cache_key]=result
             while len(self.vision_cache)>64: self.vision_cache.popitem(last=False)
             redlog('planner 图片解析成功', **fields, images=1)

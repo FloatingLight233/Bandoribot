@@ -96,6 +96,92 @@ SafetyGate 是不可绕过的本地规则门：检测配置中的 `blocked_terms
 API 及插件契约见 [DEVELOPMENT.md](DEVELOPMENT.md)，插件编写、配置 Schema、能力与调试见 [PLUGIN_GUIDE.md](PLUGIN_GUIDE.md)
 
 
+## 插件使用方法
+
+
+### NapCatQQ：QQ 消息接入
+
+1. 启动 NapCat 并登录 QQ，开启WebSocket 服务端，地址应同时支持事件和 API，例如 `ws://127.0.0.1:3001`。
+2. 在插件页填写 WebSocket 地址和访问 Token。
+3. 按需配置群聊、私聊放行范围及唤醒规则，保存并启用。
+4. 需要识图时选择支持图片输入的视觉提供商；需要解析用户语音时，先准备并启用 ASR，再开启 QQ 插件的语音识别选项。
+5. 需要回复语音时，同时启用 GPT-SoVITS 和本插件的「发送 GSV 插件生成的音频」。
+
+详细配置、媒体上下文与排障见 [NapCatQQ 使用说明](plugins/napcatqq/README.md)。
+
+### GPT-SoVITS：回复语音生成
+
+1. 准备可用的 GPT-SoVITS 推理环境、模型、参考音频及对应参考文字，在插件页填写服务地址，例如 `http://127.0.0.1:9880/tts`。
+2. 设置允许生成语音的频道和群聊／私聊范围，保存并启用。
+3. 跨机器使用时填写 GSV 主机的实际 IP；模型和参考音频路径均以GSV主机为准。
+4. 在 NapCatQQ、LuvPet 或 Live2DViewerEX 插件中打开对应音频发送选项。GSV 本身只合成和提供音频，不直接向聊天通道发送消息。
+
+启动命令、远程部署及音频消费接口见 [GPT-SoVITS 使用说明](plugins/gptsovits_voice/README.md)。
+
+### LuvPet：桌宠气泡、动作与语音
+
+1. 在 LuvPet「设置 → ExAPI 本机控制」启用控制，将显示的地址填入插件。
+2. 新增配置方案，导入本机 LPK、WPK 或模型 JSON，点击「解析并分类」，按服装编辑动作、表情、心情映射及资源含义。
+3. 选择当前配置、服装和模型槽位；在 LuvPet 中手动加载匹配的模型与服装。设置镜像频道，例如 Web 聊天使用 `web`，QQ 使用 `napcatqq`。
+4. 保存并启用，先测试气泡连接，再发送聊天消息验证联动。需要说话时启用 GSV，并打开「发送对应 GSV 语音」。
+5. 配合语音输入或持续监听时可开启「使用 ASR」协调选项。
+
+资源导入、服装配置和播放协调见 [LuvPet 使用说明](plugins/luvpet/README.md)。
+
+### Live2DViewerEX：角色联动
+
+1. 在 Live2DViewerEX 中加载目标模型，插件填写同一模型的路径与槽位。
+2. 默认连接 `ws://127.0.0.1:10086/api`。若 EX 使用动态端口，可从 EX 托盘运行插件目录中的 `connect.cmd`，并改用中继地址 `ws://127.0.0.1:10087/api`；中继进程需持续运行。
+3. 选择配置方案并读取模型资源，设置动作和表情映射，或使用 LLM 选择模式；保存并启用。镜像频道需包含实际消息来源。
+4. 需要语音时先启用并配置 GSV，再打开 `send_audio`。传输完成不代表 EX 确认播放成功。
+
+Live2DViewerEX 和 QQ 等消费端可能清理同一份 GSV 音频，避免同时消费同一回合文件。连接、资源导出和配置示例见 [Live2DViewerEX 使用说明](plugins/live2dviewerex/README.md)。
+
+### ASR：语音转写
+
+1. 展开 ASR 插件，点击「一键安装依赖」，选择模型并下载，或指定兼容 faster-whisper 的本地模型目录。
+2. 配置目标通道、会话与用户 ID，启用插件。
+3. 在插件页先做录音／持续监听转文字测试，确认设备和模型可用。
+4. 在聊天室选择麦克风和目标会话，使用手动录音或持续监听。「跟随聊天室」会投递到当前浏览会话。
+5. QQ 音频转写无需主机麦克风，但仍需 ASR 依赖、模型与插件就绪，并在 NapCatQQ 中启用用户语音解析。
+
+模型准备、持续监听和监听暂停规则见 [ASR 使用说明](plugins/asr/README.md)。
+
+### 主动回复：冷场、观察与群聊接话
+
+本插件接管了核心「主动开口」功能，无需另外开启核心「主动开口」总开关或会话许可。
+
+1. 在插件页选择 planner 判断提供商,留空跟随核心模型。
+2. 分别配置「冷场主动回复」「发言后观察」「群聊接话」的开关和名单。三者名单独立，空白名单默认不放行；需要不限对象时显式开启对应的「允许所有会话」。黑名单始终优先。
+3. QQ 群填群号，QQ 私聊填对方 QQ 号；Web 填完整的 `private:…` 或 `group:…` 会话 ID。目标会话需先有消息记录。
+4. 设置概率、空闲阈值、间隔，以及插件内的静默时段、时区和每日上限，保存并启用。
+5. 启用后插件接管主动调度，核心调度器让出，停用插件后核心恢复自身调度。
+
+观察续聊、去重、视觉判断与排障见 [主动回复使用说明](plugins/proactive_reply/README.md)。
+
+### 开发示例插件
+
+以下示例用于本地开发验证，按需启用，日常聊天可保持关闭：
+
+| 插件 | 使用方法 |
+|---|---|
+| `example.prompt` | 在插件页配置语气提示并启用，演示 S5 Prompt transform。 |
+| `example.llm` | 配置固定回复并启用，替换 S6 模型调用；测试结束后关闭，以恢复真实模型聊天。 |
+| `example.memory` | 启用后注册独立 SQLite 记忆后端，再在记忆管理中选择对应 Provider。切换不自动搬迁旧数据，迁移应先预览并确认。 |
+
+开发接口和生命周期约束见 [插件开发说明](PLUGIN_GUIDE.md)。
+
+## 致谢
+
+感谢以下项目及其作者、维护者提供的创作、探索与参考：
+
+- **Bandori Sekai**
+- [LuvPet](https://github.com/jiangyunxi222/LuvPet-Windows)
+- [MashiroPet](https://github.com/mashirok015-eng/MashiroPet)
+- [BandoriPet](https://github.com/HELPMEEADICE/BANDORI-PET-REV)
+
+同时感谢 XcBot、GPT-SoVITS、NapCatQQ、Live2DViewerEX 及相关开源依赖的作者与维护者。各项目及相关资源的使用请遵循其各自的许可证和授权要求。
+
 ## 验证
 
 ```powershell

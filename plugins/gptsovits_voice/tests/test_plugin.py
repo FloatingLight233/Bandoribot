@@ -246,10 +246,13 @@ async def test_generates_wav_and_writes_consumer_index(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_model_selection_uses_xcbot_endpoint(monkeypatch):
-    captured = {}
+async def test_model_selection_uses_native_endpoints(monkeypatch):
+    captured = {"models": []}
 
     async def handler(request):
+        if request.method == 'GET':
+            captured['models'].append((request.url.path, request.url.params['weights_path']))
+            return httpx.Response(200, json={'message':'success'})
         captured["path"] = request.url.path
         captured["payload"] = json.loads(request.content)
         return httpx.Response(200, content=AUDIO)
@@ -262,9 +265,9 @@ async def test_model_selection_uses_xcbot_endpoint(monkeypatch):
 
     await run_hooks(plugin, ctx, text="测试")
 
-    assert captured["path"] == "/xcbot/tts"
-    assert captured["payload"]["gpt_weights_path"] == "GPT_weights/voice.ckpt"
-    assert captured["payload"]["sovits_weights_path"] == "SoVITS_weights/voice.pth"
+    assert captured["path"] == "/tts"
+    assert captured['models'] == [('/set_sovits_weights','SoVITS_weights/voice.pth'),('/set_gpt_weights','GPT_weights/voice.ckpt')]
+    assert 'gpt_weights_path' not in captured['payload']
     assert captured["payload"]["text_lang"] == "all_zh"
 
 
@@ -463,16 +466,9 @@ def test_clean_reply_text():
 
 
 def test_tts_endpoint_normalisation():
-    assert PLUGIN.tts_endpoint("http://127.0.0.1:9880/tts", True).endswith("/xcbot/tts")
-    assert PLUGIN.tts_endpoint("http://127.0.0.1:9880/xcbot/tts", False).endswith("/tts")
-    assert PLUGIN.tts_endpoint("http://127.0.0.1:9880", False).endswith("/tts")
-    assert PLUGIN.tts_endpoint("http://proxy.test/tts?key=demo", True).endswith(
-        "/xcbot/tts?key=demo"
-    )
-
-
-def test_bundled_gsv_server_exists():
-    assert (PLUGIN_DIR / "gsv_server.py").is_file()
+    assert PLUGIN.tts_endpoint("http://127.0.0.1:9880/tts").endswith("/tts")
+    assert PLUGIN.tts_endpoint("http://127.0.0.1:9880").endswith("/tts")
+    assert PLUGIN.tts_endpoint("http://proxy.test/api/tts?key=demo") == "http://proxy.test/api/tts?key=demo"
 
 
 def test_relative_gsv_command_and_config_copy():
@@ -482,13 +478,13 @@ def test_relative_gsv_command_and_config_copy():
     python_path = gsv_root / "runtime" / "python.exe"
     python_path.write_bytes(b"")
     (gsv_root / "api_v2.py").write_text("# fake\n", encoding="utf-8")
-    source_config = gsv_root / "tts_xcbot.yaml"
+    source_config = gsv_root / "tts_infer.yaml"
     source_config.write_text("custom:\n  version: v2ProPlus\n", encoding="utf-8")
 
     relative_gsv = os.path.relpath(gsv_root, plugin.settings.root)
     plugin, _ = make_plugin(
         gsv_path=relative_gsv,
-        gsv_config_path="tts_xcbot.yaml",
+        gsv_config_path="tts_infer.yaml",
         output_dir=str(plugin.settings.output_dir),
     )
 
@@ -497,7 +493,7 @@ def test_relative_gsv_command_and_config_copy():
     command, cwd = built
     assert cwd == gsv_root.resolve()
     assert command[0] == str(python_path.resolve())
-    assert command[1] == str((PLUGIN_DIR / "gsv_server.py").resolve())
+    assert command[1] == str((gsv_root / "api_v2.py").resolve())
     assert command[2:4] == ["-a", "127.0.0.1"]
     assert command[4:6] == ["-p", "9880"]
     copied_config = Path(command[-1])
@@ -586,8 +582,11 @@ async def test_wait_audio_missing_job_when_service_available():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reference", ["reference/voice.wav", "/srv/gsv/reference/voice.wav", r"D:\GSV\reference\voice.wav"])
 async def test_remote_gsv_preserves_server_paths_and_saves_locally(monkeypatch, reference):
-    captured = {}
+    captured = {"models": []}
     async def handler(request):
+        if request.method == 'GET':
+            captured['models'].append((request.url.path, request.url.params['weights_path']))
+            return httpx.Response(200, json={'message':'success'})
         captured["host"] = request.url.host
         captured["path"] = request.url.path
         captured["payload"] = json.loads(request.content)
@@ -606,9 +605,9 @@ async def test_remote_gsv_preserves_server_paths_and_saves_locally(monkeypatch, 
     await run_hooks(plugin, ctx, text="远程语音测试。")
     record = read_latest(plugin)
     assert captured["host"] == "192.0.2.10"
-    assert captured["path"] == "/xcbot/tts"
+    assert captured["path"] == "/tts"
     assert captured["payload"]["ref_audio_path"] == reference
-    assert captured["payload"]["gpt_weights_path"] == "GPT_weights/test.ckpt"
+    assert captured["models"][1] == ("/set_gpt_weights", "GPT_weights/test.ckpt")
     assert Path(record["absolute_file"]).read_bytes() == AUDIO
     assert record["template"]["ref_audio_path"] == reference
     assert record["template"]["absolute_ref_audio"] == ""
@@ -789,3 +788,32 @@ def test_translation_protocol_after_context_and_json_string_unwrapped():
     result = plugin.extract_core_translation(LLMResponse(json.dumps('你好',ensure_ascii=False)), frame('order'))
     assert result.text == '你好'
     assert 'core_voice_text' not in plugin._turn_meta['order']
+
+
+@pytest.mark.asyncio
+async def test_native_model_failure_prevents_tts(monkeypatch):
+    calls = []
+    async def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(400, json={'message':'load failed'})
+    install_transport(monkeypatch, handler)
+    plugin, ctx = make_plugin(gpt_weights_path='GPT_weights/a.ckpt', sovits_weights_path='SoVITS_weights/a.pth')
+    await run_hooks(plugin, ctx)
+    assert calls == ['/set_sovits_weights']
+    assert not plugin.settings.latest_json.exists()
+
+
+@pytest.mark.asyncio
+async def test_native_tts_error_retains_missing_reference_detail(monkeypatch):
+    async def handler(request):
+        return httpx.Response(400, json={'message':'tts failed','Exception':'reference/voice.wav not exists'})
+    install_transport(monkeypatch, handler)
+    plugin, _ = make_plugin()
+    with pytest.raises(PLUGIN.TTSHTTPError, match='reference/voice.wav not exists') as error:
+        await plugin._post_tts('http://127.0.0.1:9880/tts', {})
+    assert error.value.status == 400
+
+
+def test_api_error_detail_ignores_arbitrary_body_and_bounds_fields():
+    assert PLUGIN.api_error_detail(httpx.Response(500,text='<html>error</html>')) == ''
+    assert len(PLUGIN.api_error_detail(httpx.Response(400,json={'Exception':'x'*1000}))) == 600

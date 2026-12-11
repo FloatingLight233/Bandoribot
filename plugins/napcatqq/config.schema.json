@@ -171,6 +171,13 @@
       "type": "boolean",
       "title": "忽略所有自己的语音（关闭时只忽略最近一条）",
       "default": true
+    },
+    "vision_max_tokens": {
+      "type": "integer",
+      "title": "视觉模型输出预算（含模型可能使用的思考输出）",
+      "default": 4096,
+      "minimum": 256,
+      "maximum": 16384
     }
   },
   "additionalProperties": false

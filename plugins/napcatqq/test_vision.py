@@ -146,6 +146,49 @@ async def test_vision_http_failure_is_explicit(monkeypatch,caplog):
 
 
 @pytest.mark.asyncio
+async def test_reasoning_exhausted_budget_retries_once_and_accepts_text_blocks(monkeypatch,caplog):
+    app,bot,ctx,decision=setup('vision');requests=[]
+    real=httpx.AsyncClient
+    def response(request):
+        requests.append(json.loads(request.content))
+        if len(requests)==1:
+            return httpx.Response(200,json={'choices':[{'finish_reason':'length','message':{'content':None,'reasoning_content':'thinking'}}]})
+        return httpx.Response(200,json={'choices':[{'finish_reason':'stop','message':{'content':[{'type':'text','text':'有效图片描述'}]}}]})
+    monkeypatch.setattr(httpx,'AsyncClient',lambda **kw:real(transport=httpx.MockTransport(response),**kw))
+    snapshot=await app.kernel.stages[0].default(decision,ctx)
+    assert [r['max_tokens'] for r in requests]==[4096,8192]
+    assert any('有效图片描述' in b.text for b in snapshot.blocks)
+    assert 'finish_reason=length' in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_proactive_observation_reuses_only_matching_planner_description(monkeypatch):
+    from dataclasses import replace
+    app,bot,ctx,decision=setup('vision')
+    ctx.raw=replace(ctx.raw,source='proactive',text='没有合适内容时只输出 NO_SPEAK。')
+    conv=conversation_of(ctx.raw)
+    image=ctx.raw.attachments[0]
+    key=(conv.key,((image.id,image.url),),'vision','test')
+    app._napcat_vision_descriptions={key:'planner 识别的图片对象'}
+    async def forbidden(*args):raise AssertionError('Should reuse same image')
+    monkeypatch.setattr(bot,'describe_images',forbidden)
+    snapshot=await app.kernel.stages[0].default(decision,ctx)
+    assert any('planner 识别的图片对象' in b.text for b in snapshot.blocks)
+
+
+@pytest.mark.asyncio
+async def test_proactive_vision_does_not_receive_chat_decision_instruction(monkeypatch):
+    from dataclasses import replace
+    app,bot,ctx,decision=setup('vision')
+    ctx.raw=replace(ctx.raw,source='proactive',text='结合当前对话自然简短地开口；没有合适内容时只输出 NO_SPEAK。')
+    captured=[]
+    async def describe(endpoint,key,content,turn):captured.append(content);return '可见对象'
+    monkeypatch.setattr(bot,'describe_images',describe)
+    await app.kernel.stages[0].default(decision,ctx)
+    assert 'NO_SPEAK' not in str(captured)
+
+
+@pytest.mark.asyncio
 async def test_standalone_images_then_question_selects_latest_message(monkeypatch):
     selected=[]
     real=httpx.AsyncClient

@@ -4,13 +4,8 @@ The plugin watches the accepted reply at S8 (delivery plan), synthesizes a WAV
 in the background, and stores it together with consumer-friendly JSON indexes.
 It never sends QQ / L2DViewerEX messages itself.
 
-The GSV service is started by the plugin itself:
-
-    <GSV root>/runtime/python.exe <plugin>/gsv_server.py -a ... -p ... -c ...
-
-``gsv_server.py`` is bundled with the plugin.  It imports the installed
-``api_v2`` module from the GSV root and adds the per-request model-switching
-``/xcbot/tts`` route without modifying the GSV installation.
+The plugin launches the installation's native api_v2.py and uses only its
+/tts, /set_sovits_weights and /set_gpt_weights endpoints.
 
 All user-facing paths are relative by default.  ``gsv_path``, ``ref_audio_path``
 and ``output_dir`` are resolved against the Bandoribot root; ``gsv_python``,
@@ -48,7 +43,6 @@ from core.contracts import ConversationKey
 PLUGIN_ID = "gptsovits_voice"
 PLUGIN_VERSION = "V1.0"
 RECORD_VERSION = 2
-BUNDLED_SERVER = "gsv_server.py"
 
 DEFAULT_API_URL = "http://127.0.0.1:9880/tts"
 DEFAULT_GSV_PYTHON = "runtime/python.exe"
@@ -83,10 +77,22 @@ class ServiceNotStartedError(TTSError):
 
 
 class TTSHTTPError(TTSError):
-    def __init__(self, status: int, header_error: str = ""):
-        super().__init__(f"GPT-SoVITS HTTP {status}")
+    def __init__(self, status: int, detail: str = ""):
+        super().__init__(f"GPT-SoVITS HTTP {status}" + (f"：{detail}" if detail else ""))
         self.status = status
-        self.header_error = header_error
+        self.detail = detail
+
+
+def api_error_detail(response) -> str:
+    """Keep bounded native error fields instead of logging an arbitrary response body."""
+    try:
+        data = response.json()
+    except ValueError:
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    parts = [data[key] for key in ("message", "Exception", "detail") if isinstance(data.get(key), str)]
+    return re.sub(r"[\r\n\t]+", " ", "; ".join(parts))[:600]
 
 
 class _ConnectFailure(TTSError):
@@ -156,7 +162,7 @@ def match_id(config_value: str, actual: str) -> bool:
 
 
 def detect_text_language(text: str):
-    """Return ``(text_lang, counts)`` using the XcBot-compatible heuristic."""
+    """Return ``(text_lang, counts)`` using Unicode script counts."""
     counts = dict.fromkeys(("zh", "ja", "en", "ko", "unknown"), 0)
     for sentence in re.split(r"""[\r\n。！？.!?,，、；;：:“”‘’「」『』"'…]+""", text):
         scripts = []
@@ -237,32 +243,15 @@ def is_absolute_path(path: str) -> bool:
     )
 
 
-def tts_endpoint(api_url: str, use_model_selection: bool) -> str:
-    """Normalise ``/tts`` and ``/xcbot/tts`` for the selected mode."""
+def tts_endpoint(api_url: str) -> str:
+    """Accept a native /tts endpoint or an API base URL (including proxy prefix)."""
     parts = urlsplit(as_text(api_url))
-    if not parts.scheme or not parts.netloc:
+    if parts.scheme not in {"http", "https"} or not parts.netloc:
         raise ValueError("GPT-SoVITS API 地址无效")
-    path = parts.path.rstrip("/")
-    lower = path.lower()
-    model_suffix = "/xcbot/tts"
-    plain_suffix = "/tts"
-    if use_model_selection:
-        if lower.endswith(model_suffix):
-            pass
-        elif lower.endswith(plain_suffix):
-            path = path[: -len(plain_suffix)] + model_suffix
-        else:
-            path = path + model_suffix
-    else:
-        if lower.endswith(model_suffix):
-            path = path[: -len(model_suffix)] + plain_suffix
-        elif lower.endswith(plain_suffix):
-            pass
-        else:
-            path = path + plain_suffix
-    if not path.startswith("/"):
-        path = "/" + path
-    return urlunsplit((parts.scheme, parts.netloc, path, parts.query, parts.fragment))
+    path = parts.path.rstrip('/')
+    if not path.endswith('/tts'):
+        path += '/tts'
+    return urlunsplit((parts.scheme, parts.netloc, path, parts.query, ''))
 
 
 def safe_url(api_url: str) -> str:
@@ -660,7 +649,6 @@ class GptsovitsVoicePlugin:
             if root is None:
                 return None
             candidates = (
-                root / "tts_xcbot.yaml",
                 root / "tts_infer.yaml",
                 root / "GPT_SoVITS" / "configs" / "tts_infer.yaml",
             )
@@ -692,13 +680,10 @@ class GptsovitsVoicePlugin:
                 "ERROR",
             )
             return None
-        server_script = self.settings.plugin_dir / BUNDLED_SERVER
-        if not server_script.is_file():
-            self._log(f"未启动 GSV：插件缺少内置脚本 {BUNDLED_SERVER}", "ERROR")
-            return None
+        server_script = root / "api_v2.py"
         config_path = self._server_config()
         if config_path is None:
-            self._log("未启动 GSV：找不到 tts_xcbot.yaml / tts_infer.yaml 配置", "ERROR")
+            self._log("未启动 GSV：找不到 tts_infer.yaml 配置", "ERROR")
             return None
         parts = urlsplit(self.settings.api_url)
         host = parts.hostname or "127.0.0.1"
@@ -757,7 +742,7 @@ class GptsovitsVoicePlugin:
             self._write_pid(process.pid)
             self._service_requested = True
             self._log(
-                f"已启动内置 GSV 服务 pid={process.pid} "
+                f"已启动原生 GSV 服务 pid={process.pid} "
                 f"python={self.settings.gsv_python_path}"
             )
         except (OSError, ValueError) as exc:
@@ -1179,7 +1164,7 @@ class GptsovitsVoicePlugin:
 
         use_models = bool(self.settings.gpt_weights_path)
         try:
-            endpoint = tts_endpoint(self.settings.api_url, use_models)
+            endpoint = tts_endpoint(self.settings.api_url)
         except ValueError as exc:
             self._log(f"{label} 跳过语音：{exc}")
             return
@@ -1202,11 +1187,9 @@ class GptsovitsVoicePlugin:
             "split_bucket": False,
             "batch_size": 1,
         }
-        if use_models:
-            payload["gpt_weights_path"] = self.settings.gpt_weights_path
-            payload["sovits_weights_path"] = self.settings.sovits_weights_path
-
         await self._ensure_service()
+        if use_models:
+            await self._select_native_models(endpoint)
         audio = await self._request_complete_audio(endpoint, payload, label)
         info = wav_info(audio)
         record = self._save(
@@ -1321,6 +1304,27 @@ class GptsovitsVoicePlugin:
         text = re.sub(r"\n{3,}", "\n\n", text)
         return text.strip()
 
+    async def _select_native_models(self, endpoint):
+        """Native model selection is global; caller holds the synthesis lock."""
+        parts = urlsplit(endpoint)
+        base = parts.path[:-len('/tts')]
+        for route, weight in (("set_sovits_weights", self.settings.sovits_weights_path),
+                              ("set_gpt_weights", self.settings.gpt_weights_path)):
+            url = urlunsplit((parts.scheme, parts.netloc, base + '/' + route, parts.query, ''))
+            for attempt in range(2):
+                try:
+                    async with httpx.AsyncClient(timeout=self.settings.api_timeout, trust_env=False) as client:
+                        response = await client.get(url, params={"weights_path": weight})
+                    if response.status_code != 200:
+                        raise TTSError(f"原生模型切换失败 {route}: HTTP {response.status_code}：{api_error_detail(response)}")
+                    break
+                except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                    if attempt == 0 and await self._wait_for_service():
+                        continue
+                    raise ServiceNotStartedError() from exc
+                except httpx.HTTPError as exc:
+                    raise TTSError(f"原生模型切换请求失败 {type(exc).__name__}") from exc
+
     async def _request_complete_audio(self, endpoint, payload, label):
         # Each paragraph gets a complete WAV; concatenate PCM, never WAV headers.
         paragraphs = [part.strip() for part in re.split(r'\n+', payload['text']) if part.strip()]
@@ -1373,20 +1377,14 @@ class GptsovitsVoicePlugin:
 
     def _log_http_error(self, label: str, exc: TTSHTTPError) -> None:
         if exc.status == 404:
-            reason = "API 未提供 /xcbot/tts，请确认内置 gsv_server.py 已启动"
-        elif exc.header_error == "invalid-path":
-            reason = "模型路径无效，请填写 GSV 根目录内的 .ckpt / .pth"
-        elif exc.header_error == "load-failed":
-            reason = "模型加载失败，请检查权重是否配套和 API 日志"
-        elif exc.header_error == "unavailable":
-            reason = "模型不可用，请选择可加载的权重或重启 API"
+            reason = "原生 API 路由不存在，请确认 api_v2.py 服务和 API 地址"
         elif exc.status == 503:
             reason = "API 正在加载模型或暂时不可用"
         elif exc.status == 400:
             reason = "请求被 API 拒绝，请检查模板音频与参数"
         else:
             reason = f"HTTP {exc.status}"
-        self._log(f"{label} 语音合成失败：{reason}", "WARNING")
+        self._log(f"{label} 语音合成失败：{reason}" + (f"；服务详情：{exc.detail}" if exc.detail else ""), "WARNING")
 
     async def _post_tts(self, endpoint: str, payload: dict) -> bytes:
         timeout = httpx.Timeout(
@@ -1404,10 +1402,7 @@ class GptsovitsVoicePlugin:
                 async with client.stream("POST", endpoint, json=payload) as response:
                     if response.status_code != 200:
                         await response.aread()
-                        raise TTSHTTPError(
-                            response.status_code,
-                            response.headers.get("X-XcBot-Model-Error", ""),
-                        )
+                        raise TTSHTTPError(response.status_code, api_error_detail(response))
                     audio = bytearray()
                     async for chunk in response.aiter_bytes():
                         if not chunk:

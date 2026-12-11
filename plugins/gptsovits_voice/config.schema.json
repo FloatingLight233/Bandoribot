@@ -53,7 +53,7 @@
     "gsv_config_path": {
       "type": "string",
       "title": "GSV 推理配置（相对 GSV 根目录，可选）",
-      "description": "留空时依次查找 tts_xcbot.yaml、tts_infer.yaml、GPT_SoVITS/configs/tts_infer.yaml。插件会把它复制到自己的 data/server 目录后再启动，不改 GSV 安装。",
+      "description": "留空查找 tts_infer.yaml 或 GPT_SoVITS/configs/tts_infer.yaml；复制到插件数据目录供原生 api_v2.py 使用。",
       "default": "",
       "maxLength": 500
     },
@@ -66,7 +66,7 @@
     "api_url": {
       "type": "string",
       "title": "GSV 服务地址（IP 与端口）",
-      "description": "例如 http://192.168.1.100:9880/tts。非回环地址使用远程模式：不会启动本机 GSV，模型和模板路径均属于 GSV 机器。127.0.0.1 表示本机。",
+      "description": "原生 API，例如 http://192.168.1.100:9880/tts；也支持填写服务根地址。远程地址不启动本机 GSV，模型和模板路径属于服务端。",
       "default": "http://127.0.0.1:9880/tts",
       "maxLength": 500
     },
@@ -244,13 +244,13 @@
     "active_profile": {
       "type": "string",
       "title": "当前语音配置",
-      "description": "填写 voice_profiles 中的存档名；保存配置后下一轮生效。留空兼容旧版独立字段。",
+      "description": "通过配置管理中的下拉框选择当前启用配置；保存设置后下一轮生效。",
       "default": "",
       "maxLength": 100
     },
     "voice_profiles": {
       "type": "object",
-      "title": "语音配置",
+      "title": "语音配置管理",
       "description": "可新增多条模型和模板配置，并选择当前使用的一条。",
       "default": {},
       "additionalProperties": {
