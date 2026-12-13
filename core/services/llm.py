@@ -1,0 +1,144 @@
+import asyncio
+import os
+import time
+from dataclasses import replace
+import httpx
+from core.contracts import LLMRequest, LLMResponse, digest, plain
+from core.observability import event, register_secrets
+import logging
+
+
+class ProviderError(Exception):
+    def __init__(self, category, retryable=True, *, raw_payload=None):
+        super().__init__(category)
+        self.category, self.retryable = category, retryable
+        self.raw_payload = raw_payload
+
+
+class FakeProvider:
+    async def generate(self, request, delay=0):
+        await asyncio.sleep(delay)
+        text = request.messages[-1]['content'].split('\n\n[动态上下文]')[0]
+        return LLMResponse('【演示模式】收到你的消息：' + text,
+                           usage={},
+                           model='fake', finish_reason='stop')
+
+
+class OpenAICompatibleProvider:
+    def __init__(self, endpoint=None, timeout=120):
+        self.endpoint, self.timeout = endpoint, timeout
+
+    async def generate(self, request, endpoint=None, timeout=None):
+        endpoint = endpoint or self.endpoint
+        timeout = timeout or self.timeout
+        if endpoint is None:
+            raise ProviderError('missing_endpoint', False)
+        key = endpoint.get('api_key') or os.environ.get(endpoint.get('key_env', ''))
+        if not key:
+            raise ProviderError('missing_key', False)
+        register_secrets([key])
+        start = time.monotonic()
+        if request.params.get('response_format'):
+            event('模型结构化请求', request_id=request.request_id, model=endpoint['model'],
+                  response_format=plain(request.params['response_format']),
+                  message_count=len(request.messages),
+                  system_chars=sum(len(m.get('content') or '') for m in request.messages if m['role']=='system'),
+                  total_message_chars=sum(len(m.get('content') or '') for m in request.messages))
+        try:
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+                response = await client.post(endpoint['base_url'].rstrip('/') + '/chat/completions',
+                    headers={'Authorization': 'Bearer ' + key},
+                    json={'model': endpoint['model'], 'messages': plain(request.messages), 'stream': False,
+                          **({'tools':plain(request.tools)} if request.tools else {}),
+                          **plain(request.params)})
+            if response.status_code >= 400:
+                raise ProviderError('timeout' if response.status_code == 408 else 'rate_limit' if response.status_code == 429 else 'http_' + str(response.status_code),
+                                    response.status_code in (408, 429) or response.status_code >= 500)
+            data = response.json()
+            choice = data['choices'][0]
+            text = choice['message'].get('content') or ''
+            tool_calls=choice['message'].get('tool_calls') or ()
+            if not isinstance(text, str) or (not text.strip() and not tool_calls):
+                message = choice['message']
+                event('模型空正文诊断', level=logging.WARNING, request_id=request.request_id, provider=endpoint.get('id',''),
+                      model=endpoint['model'], finish_reason=choice.get('finish_reason',''),
+                      content_type=type(message.get('content')).__name__, content_chars=len(text) if isinstance(text,str) else 0,
+                      non_whitespace_chars=len(text.strip()) if isinstance(text,str) else 0,
+                      reasoning_chars=len(message.get('reasoning_content') or '') if isinstance(message.get('reasoning_content'),str) else 0,
+                      has_refusal=bool(message.get('refusal')), response_format=plain(request.params.get('response_format',{})))
+                raise ProviderError('empty' if isinstance(text, str) else 'invalid_content', raw_payload=data)
+            usage = {k: v for k, v in (data.get('usage') or {}).items()
+                     if isinstance(v, int) and not isinstance(v, bool) and v >= 0}
+            return LLMResponse(text, tool_calls=tuple(tool_calls), usage=usage, finish_reason=choice.get('finish_reason', ''),
+                               model=endpoint['model'], latency_ms=int((time.monotonic()-start)*1000), raw_ref=digest(data), raw_payload=data)
+        except httpx.TransportError as exc:
+            raise ProviderError('timeout' if isinstance(exc, httpx.TimeoutException) else 'network') from None
+        except (KeyError, IndexError, TypeError, ValueError):
+            raise ProviderError('invalid_response') from None
+
+
+class ModelRouter:
+    def __init__(self, fake=None, real=None):
+        self.fake = fake or FakeProvider()
+        self.real = real or OpenAICompatibleProvider()
+        self.blacklist = {}
+        self.publish = None
+
+    async def _attempt(self, request, packet, ctx, endpoint, timeout, role, purpose, requires_multimodal):
+        ctx.trace.append({'event':'model.request', 'provider':endpoint['id'], 'role':role,
+                          'multimodal':requires_multimodal, 'request':plain(request)})
+        if self.publish:
+            self.publish(ctx.turn_id, packet, request, role=role, purpose=purpose)
+        try:
+            async with asyncio.timeout(timeout):
+                result = await self.real.generate(request, endpoint, timeout)
+        except ProviderError as exc:
+            if exc.raw_payload is not None:
+                raw = exc.raw_payload
+                usage = {k:v for k,v in (raw.get('usage') or {}).items()
+                         if type(v) is int and v >= 0}
+                ctx.trace.append({'event':'model.response', 'provider':endpoint['id'], 'error':exc.category,
+                                  'response':{'usage':usage, 'raw_payload':raw}})
+            raise
+        ctx.trace.append({'event':'model.response', 'provider':endpoint['id'], 'response':plain(result)})
+        return result
+
+    async def generate(self, packet, ctx, *, tools=(), role='main', requires_multimodal=False):
+        config = ctx.config.values['llm']
+        endpoints = config['providers']
+        purpose = getattr(ctx, 'request_purpose', 'image' if packet.template_id == 'image-description-v1' else 'reply')
+        if role not in ('main', 'auxiliary'):
+            raise ValueError('Unknown model role')
+        if not endpoints and not requires_multimodal:
+            request = LLMRequest('fake', packet.messages, tools=tools, params=packet.generation_params, request_id=ctx.turn_id)
+            if self.publish:
+                self.publish(ctx.turn_id, packet, request, role=role, purpose=purpose)
+            return await self.fake.generate(request, config['fake_delay'])
+        ordered = [e for e in endpoints if role in e.get('roles', ('main', 'auxiliary'))
+                   and (not requires_multimodal or e.get('multimodal', False))]
+        for endpoint in ordered:
+            if self.blacklist.get(endpoint['id'], 0) > time.monotonic():
+                continue
+            timeout = endpoint.get('timeout', config['timeout'])
+            request = LLMRequest(endpoint['model'], packet.messages, tools=tools, params=packet.generation_params, request_id=ctx.turn_id)
+            try:
+                try:
+                    return await self._attempt(request, packet, ctx, endpoint, timeout, role, purpose, requires_multimodal)
+                except ProviderError as exc:
+                    if exc.category != 'empty' or request.params.get('response_format', {}).get('type') != 'json_object':
+                        raise
+                    # Keep all prompt instructions and tool schemas. Relax only the
+                    # transport flag for this attempt, never the saved configuration.
+                    params = plain(request.params)
+                    params.pop('response_format')
+                    request = replace(request, params=params)
+                    ctx.trace.append({'event':'llm.json_empty_fallback', 'provider':endpoint['id']})
+                    event('JSON 模式空白回复，兼容重试一次', level=logging.WARNING,
+                          turn=ctx.turn_id, provider=endpoint['id'])
+                    return await self._attempt(request, packet, ctx, endpoint, timeout, role, purpose, requires_multimodal)
+            except (ProviderError, TimeoutError) as exc:
+                category = exc.category if isinstance(exc, ProviderError) else 'timeout'
+                if category == 'timeout':
+                    self.blacklist[endpoint['id']] = time.monotonic() + config.get('blacklist_seconds', 300)
+                ctx.trace.append({'event': 'llm.retry', 'provider': endpoint['id'], 'category': category})
+        raise ProviderError('providers_exhausted', False)

@@ -1,0 +1,294 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "const": 1
+          },
+          "id": {
+            "type": "string"
+          },
+          "conversation": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "tenant_id": {
+                "type": "string"
+              },
+              "channel_id": {
+                "type": "string"
+              },
+              "conversation_type": {
+                "enum": [
+                  "group",
+                  "private"
+                ]
+              },
+              "conversation_id": {
+                "type": "string"
+              },
+              "thread_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "schema_version",
+              "tenant_id",
+              "channel_id",
+              "conversation_type",
+              "conversation_id",
+              "thread_id"
+            ],
+            "additionalProperties": false
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "tenant_id": {
+                "type": "string"
+              },
+              "channel_id": {
+                "type": "string"
+              },
+              "platform_user_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "schema_version",
+              "tenant_id",
+              "channel_id",
+              "platform_user_id"
+            ],
+            "additionalProperties": false
+          },
+          "text": {
+            "type": "string"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "schema_version": {
+                  "const": 1
+                },
+                "type": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "mime": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "schema_version",
+                "type",
+                "id",
+                "url",
+                "summary",
+                "mime",
+                "size"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "reply_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "source": {
+            "type": "string"
+          },
+          "modality": {
+            "enum": [
+              "text",
+              "audio_transcription"
+            ]
+          },
+          "received_at": {
+            "type": "number"
+          },
+          "turn_id": {
+            "type": "string"
+          },
+          "tool_calls": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": {}
+            }
+          },
+          "tool_call_id": {
+            "type": "string"
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "schema_version",
+          "id",
+          "conversation",
+          "actor",
+          "text",
+          "attachments",
+          "reply_to",
+          "mentions",
+          "source",
+          "modality",
+          "received_at",
+          "turn_id",
+          "tool_calls",
+          "tool_call_id",
+          "metadata"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "const": 1
+          },
+          "source": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "tokens": {
+            "type": "integer"
+          },
+          "audience": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "schema_version",
+          "source",
+          "title",
+          "text",
+          "priority",
+          "tokens",
+          "audience",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "budget": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "total": {
+          "type": "integer"
+        },
+        "reserved_output": {
+          "type": "integer"
+        },
+        "caps": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "degrade_reason": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "total",
+        "reserved_output",
+        "caps",
+        "degrade_reason"
+      ],
+      "additionalProperties": false
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "degrade_reason": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "history",
+    "blocks",
+    "budget",
+    "sources",
+    "degrade_reason"
+  ],
+  "additionalProperties": false
+}

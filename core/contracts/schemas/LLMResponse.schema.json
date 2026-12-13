@@ -1,0 +1,52 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "text": {
+      "type": "string"
+    },
+    "tool_calls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": {}
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer"
+      }
+    },
+    "finish_reason": {
+      "type": "string"
+    },
+    "model": {
+      "type": "string"
+    },
+    "latency_ms": {
+      "type": "integer"
+    },
+    "raw_ref": {
+      "type": "string"
+    },
+    "raw_payload": {
+      "type": "object",
+      "additionalProperties": {}
+    }
+  },
+  "required": [
+    "schema_version",
+    "text",
+    "tool_calls",
+    "usage",
+    "finish_reason",
+    "model",
+    "latency_ms",
+    "raw_ref",
+    "raw_payload"
+  ],
+  "additionalProperties": false
+}

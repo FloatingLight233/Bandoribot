@@ -1,0 +1,43 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "trace_id": {
+      "type": "string"
+    },
+    "turn_id": {
+      "type": "string"
+    },
+    "stage": {
+      "type": "string"
+    },
+    "plugin_id": {
+      "type": "string"
+    },
+    "contract_version": {
+      "type": "integer"
+    },
+    "deadline_ms": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "trace_id",
+    "turn_id",
+    "stage",
+    "plugin_id",
+    "contract_version",
+    "deadline_ms"
+  ],
+  "additionalProperties": false
+}

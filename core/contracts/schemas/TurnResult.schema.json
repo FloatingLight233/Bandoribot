@@ -1,0 +1,161 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "turn_id": {
+      "type": "string"
+    },
+    "outcome": {
+      "type": "string"
+    },
+    "committed": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "const": 1
+            },
+            "turn_id": {
+              "type": "string"
+            },
+            "accepted": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "schema_version": {
+                      "const": 1
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "actions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "emotion": {
+                      "type": "string"
+                    },
+                    "citations": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "outcome": {
+                      "enum": [
+                        "ok",
+                        "blocked",
+                        "empty",
+                        "error"
+                      ]
+                    },
+                    "notes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "schema_version",
+                    "text",
+                    "actions",
+                    "emotion",
+                    "citations",
+                    "outcome",
+                    "notes"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "receipts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "schema_version": {
+                    "const": 1
+                  },
+                  "channel": {
+                    "type": "string"
+                  },
+                  "message_id": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "delivered",
+                      "failed",
+                      "unknown"
+                    ]
+                  },
+                  "at": {
+                    "type": "number"
+                  },
+                  "error": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "schema_version",
+                  "channel",
+                  "message_id",
+                  "status",
+                  "at",
+                  "error"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "outcome": {
+              "type": "string"
+            },
+            "memory_refs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "schema_version",
+            "turn_id",
+            "accepted",
+            "receipts",
+            "outcome",
+            "memory_refs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "trace_id": {
+      "type": "string"
+    },
+    "error": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "turn_id",
+    "outcome",
+    "committed",
+    "trace_id",
+    "error"
+  ],
+  "additionalProperties": false
+}

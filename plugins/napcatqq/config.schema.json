@@ -1,0 +1,130 @@
+{
+  "type": "object",
+  "title": "NapCatQQ 设置",
+  "properties": {
+    "ws_url": {
+      "type": "string",
+      "title": "NapCat 正向 WebSocket 地址",
+      "default": "ws://127.0.0.1:3001",
+      "pattern": "^wss?://"
+    },
+    "token_env": {
+      "type": "string",
+      "title": "Token 环境变量名（不是 Token 本文）",
+      "default": "NAPCAT_TOKEN",
+      "pattern": "^([A-Za-z_][A-Za-z0-9_]*)?$"
+    },
+    "access_token": {
+      "type": "string",
+      "title": "访问 Token（可直接填写，优先于环境变量）",
+      "default": "",
+      "format": "password"
+    },
+    "trigger_words": {
+      "title": "额外唤醒词（每行一个，同时保留核心人格触发词）",
+      "default": "",
+      "maxLength": 20000,
+      "x-line-separated": true,
+      "type": "string"
+    },
+    "groups": {
+      "title": "允许的群号（每行一个，空为禁止接入）",
+      "default": "",
+      "maxLength": 20000,
+      "x-line-separated": true,
+      "type": "string",
+      "pattern": "^\\s*(?:[0-9]+[ \\t]*(?:\\r?\\n\\s*[0-9]+[ \\t]*)*)?\\s*$"
+    },
+    "users": {
+      "title": "允许的私聊 QQ 号（每行一个，留空允许全部私聊）",
+      "default": "",
+      "maxLength": 20000,
+      "x-line-separated": true,
+      "type": "string",
+      "pattern": "^\\s*(?:[0-9]+[ \\t]*(?:\\r?\\n\\s*[0-9]+[ \\t]*)*)?\\s*$",
+      "description": "留空或仅有空白时允许所有私聊接入及回复；填写后仅允许名单中的用户。群聊白名单留空仍禁止接入。"
+    },
+    "at_wake": {
+      "type": "boolean",
+      "title": "被 @ 唤醒",
+      "default": true
+    },
+    "poke_wake": {
+      "type": "boolean",
+      "title": "被戳唤醒",
+      "default": true
+    },
+    "quote_reply": {
+      "type": "boolean",
+      "title": "回复时引用消息（文本和 GSV 音频）",
+      "default": true
+    },
+    "at_reply": {
+      "type": "boolean",
+      "title": "回复时 @ 对方",
+      "default": false
+    },
+    "send_gsv_audio": {
+      "type": "boolean",
+      "title": "发送 GSV 插件生成的音频（文本先发，音频就绪后补发并清理）",
+      "default": false
+    },
+    "gsv_audio_timeout": {
+      "type": "integer",
+      "title": "等待 GSV 音频的最长秒数",
+      "default": 600,
+      "minimum": 1,
+      "maximum": 3600
+    },
+    "api_timeout": {
+      "type": "number",
+      "title": "OneBot API 超时秒数",
+      "default": 15,
+      "minimum": 1,
+      "maximum": 60
+    },
+    "reconnect_seconds": {
+      "type": "number",
+      "title": "断线重连间隔秒数",
+      "default": 3,
+      "minimum": 1,
+      "maximum": 60
+    },
+    "poke_cooldown": {
+      "type": "number",
+      "title": "同一用户戳一戳冷却秒数",
+      "default": 8,
+      "minimum": 0,
+      "maximum": 3600,
+      "description": "同一用户的唤醒间隔；冷却期间事件仍记录到上下文，并计入每分钟次数。"
+    },
+    "json_actions": {
+      "type": "boolean",
+      "title": "LLM JSON 回复动作（@、引用、戳一戳）",
+      "default": true
+    },
+    "poke_wake_limit": {
+      "type": "integer",
+      "title": "每分钟被戳／拍的唤醒熔断阈值",
+      "default": 3,
+      "minimum": 1,
+      "maximum": 1000,
+      "description": "按会话统计统计窗口内（默认 60 秒）内所有用户戳／拍机器人的次数。达到阈值的本次及后续事件不唤醒；默认第 3 次起忽略唤醒。被忽略事件仍保存为一轮输入并进入历史上下文。低于阈值后自动恢复。"
+    },
+    "send_poke": {
+      "type": "boolean",
+      "title": "允许主动戳一戳／拍一拍",
+      "default": false,
+      "description": "允许模型按语境主动戳／拍任意指定QQ用户，含系统主动发言；当前会话仍受白名单约束。关闭时阻止 LLM 和插件能力发送，不影响接收。"
+    },
+    "poke_wake_window_seconds": {
+      "type": "integer",
+      "title": "被戳／拍唤醒统计窗口（秒）",
+      "default": 60,
+      "minimum": 1,
+      "maximum": 3600,
+      "description": "滚动统计窗口，默认 60 秒。窗口内次数达到熔断阈值后只记录事件，不唤醒回复。"
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,155 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "item": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "id": {
+          "type": "string"
+        },
+        "tenant_id": {
+          "type": "string"
+        },
+        "layer": {
+          "enum": [
+            "world",
+            "user",
+            "session"
+          ]
+        },
+        "persona_id": {
+          "type": "string"
+        },
+        "person_id": {
+          "type": "string"
+        },
+        "conversation_key": {
+          "type": "string"
+        },
+        "actor_id": {
+          "type": "string"
+        },
+        "audience": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "confidence": {
+          "type": "number"
+        },
+        "created_at": {
+          "type": "number"
+        },
+        "origin_conversation": {
+          "type": "string"
+        },
+        "supersedes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "importance": {
+          "type": "number"
+        },
+        "source_conversation_key": {
+          "type": "string"
+        },
+        "importance_source": {
+          "enum": [
+            "default",
+            "admin",
+            "extractor",
+            "migration"
+          ]
+        },
+        "recalled_at": {
+          "type": "number"
+        },
+        "recall_count": {
+          "type": "integer"
+        },
+        "decay_class": {
+          "type": "string"
+        },
+        "migration_defaulted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schema_version",
+        "id",
+        "tenant_id",
+        "layer",
+        "persona_id",
+        "person_id",
+        "conversation_key",
+        "actor_id",
+        "audience",
+        "kind",
+        "content",
+        "source",
+        "confidence",
+        "created_at",
+        "origin_conversation",
+        "supersedes",
+        "evidence",
+        "pinned",
+        "importance",
+        "source_conversation_key",
+        "importance_source",
+        "recalled_at",
+        "recall_count",
+        "decay_class",
+        "migration_defaulted"
+      ],
+      "additionalProperties": false
+    },
+    "score": {
+      "type": "number"
+    },
+    "why": {
+      "type": "string"
+    },
+    "components": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "item",
+    "score",
+    "why",
+    "components"
+  ],
+  "additionalProperties": false
+}

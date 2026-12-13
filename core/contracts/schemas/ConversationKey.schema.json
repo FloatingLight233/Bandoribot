@@ -1,0 +1,42 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "tenant_id": {
+      "type": "string"
+    },
+    "channel_id": {
+      "type": "string"
+    },
+    "conversation_type": {
+      "enum": [
+        "group",
+        "private"
+      ]
+    },
+    "conversation_id": {
+      "type": "string"
+    },
+    "thread_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "tenant_id",
+    "channel_id",
+    "conversation_type",
+    "conversation_id",
+    "thread_id"
+  ],
+  "additionalProperties": false
+}

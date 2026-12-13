@@ -1,0 +1,34 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "emotion": {
+      "type": "string"
+    },
+    "intensity": {
+      "type": "integer"
+    },
+    "motion_tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "expression_tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "emotion",
+    "intensity",
+    "motion_tags",
+    "expression_tags"
+  ],
+  "additionalProperties": false
+}

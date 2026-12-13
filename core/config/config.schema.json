@@ -1,0 +1,1338 @@
+{
+  "type": "object",
+  "properties": {
+    "identity": {
+      "type": "object",
+      "properties": {
+        "link_mode": {
+          "const": "same"
+        },
+        "person_overrides": {
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "separate",
+              "hybrid",
+              "same"
+            ]
+          }
+        },
+        "conversation_overrides": {
+          "type": "object",
+          "additionalProperties": {
+            "enum": [
+              "separate",
+              "hybrid",
+              "same"
+            ]
+          }
+        }
+      },
+      "required": [
+        "link_mode",
+        "person_overrides",
+        "conversation_overrides"
+      ],
+      "additionalProperties": false
+    },
+    "persona": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unit_budget": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "read_mode": {
+          "enum": [
+            "all",
+            "on_demand"
+          ]
+        },
+        "match_threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "default",
+        "unit_budget"
+      ],
+      "additionalProperties": false
+    },
+    "subjects": {
+      "type": "object",
+      "properties": {
+        "group_isolation": {
+          "type": "boolean"
+        },
+        "profile_max_chars": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50000
+        },
+        "profile_budget": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50000
+        }
+      },
+      "required": [
+        "group_isolation",
+        "profile_max_chars",
+        "profile_budget"
+      ],
+      "additionalProperties": false
+    },
+    "memory": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "enum": [
+            "builtin",
+            "provider"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "extract_after_turns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "max_items": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "min_confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "layer_limits": {
+          "type": "object",
+          "properties": {
+            "world": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "user": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "session": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            }
+          },
+          "required": [
+            "world",
+            "user",
+            "session"
+          ],
+          "additionalProperties": false
+        },
+        "total_top_k": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "user_enabled": {
+          "type": "boolean"
+        },
+        "decay_half_life_days": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 36500
+        },
+        "importance_weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "pinned_decay_floor": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "migration_default_importance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "decay_half_life_by_kind": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 36500
+          }
+        },
+        "importance_strength": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "backend",
+        "enabled",
+        "provider",
+        "extract_after_turns",
+        "max_items",
+        "min_confidence",
+        "layer_limits",
+        "total_top_k",
+        "user_enabled",
+        "decay_half_life_days",
+        "importance_weight",
+        "pinned_decay_floor",
+        "migration_default_importance",
+        "decay_half_life_by_kind"
+      ],
+      "additionalProperties": false
+    },
+    "trigger": {
+      "type": "object",
+      "properties": {
+        "judge": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "enum": [
+                "off",
+                "shadow",
+                "on"
+              ]
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "additionalProperties": false
+        },
+        "prefixes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "random_probability": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "whitelist": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "silent": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "judge",
+        "prefixes",
+        "random_probability",
+        "whitelist",
+        "silent"
+      ],
+      "additionalProperties": false
+    },
+    "proactive": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "启用核心主动回复",
+          "default": false
+        },
+        "release_mode": {
+          "type": "string",
+          "title": "放行规则",
+          "enum": [
+            "llmplanner",
+            "direct",
+            "rules"
+          ],
+          "description": "llmplanner：命中概率后由 LLM planner 判断；direct：命中概率直接放行；rules：命中概率后评分达到阈值才放行。观察沿用进入观察概率及等待机制。",
+          "default": "llmplanner"
+        },
+        "rule_score_threshold": {
+          "type": "integer",
+          "title": "规则评分放行阈值（0~100）",
+          "default": 60,
+          "minimum": 0,
+          "maximum": 100,
+          "description": "仅 rules 模式生效。评分大于等于阈值时放行，分数及原因记录到日志。"
+        },
+        "planner_role": {
+          "type": "string",
+          "title": "planner 模型类型",
+          "enum": [
+            "auxiliary",
+            "main"
+          ],
+          "default": "auxiliary"
+        },
+        "planner_multimodal": {
+          "type": "boolean",
+          "title": "planner 仅使用多模态模型",
+          "default": false
+        },
+        "planner_timeout_s": {
+          "type": "number",
+          "title": "planner 总规划超时（秒）",
+          "default": 110,
+          "minimum": 1,
+          "maximum": 110,
+          "description": "包含请求及重试的总等待上限。"
+        },
+        "planner_interest": {
+          "type": "number",
+          "title": "planner 回答兴趣",
+          "default": 0.5,
+          "minimum": 0,
+          "maximum": 1,
+          "description": "0~1，越高越倾向在合适话题参与，越低越克制；不覆盖黑白名单、概率和安全限制，不保证必回。"
+        },
+        "planner_images": {
+          "type": "boolean",
+          "title": "planner 查看图片上下文",
+          "default": true
+        },
+        "deduplicate_replies": {
+          "type": "boolean",
+          "title": "拦截近期相同或高度相似的回复",
+          "default": false,
+          "description": "开启后对冷场、观察和概率接话去重，后台重复时暂停至用户新消息；默认关闭，不拦截生成结果。"
+        },
+        "dialogue": {
+          "type": "object",
+          "title": "对话与触发",
+          "default": {},
+          "additionalProperties": false,
+          "properties": {
+            "quote_random": {
+              "type": "boolean",
+              "title": "概率接话引用原消息",
+              "default": false
+            },
+            "context_limit": {
+              "type": "integer",
+              "title": "旁听最大条数",
+              "default": 30,
+              "minimum": 1,
+              "maximum": 200
+            },
+            "filter_enabled": {
+              "type": "boolean",
+              "title": "屏蔽词替换",
+              "default": false
+            },
+            "sensitive_words": {
+              "type": "string",
+              "title": "屏蔽词（每行 原词=替换词，只有原词则删除）",
+              "default": "",
+              "maxLength": 20000
+            },
+            "weak_enabled": {
+              "type": "boolean",
+              "title": "启用弱黑名单",
+              "default": false
+            },
+            "weak_users": {
+              "type": "array",
+              "title": "弱黑名单用户 ID",
+              "items": {
+                "type": "string"
+              },
+              "default": [],
+              "x-line-separated": true
+            },
+            "weak_probability": {
+              "type": "number",
+              "title": "弱黑名单放行概率（0~1 或百分数）",
+              "default": 0.5,
+              "minimum": 0,
+              "maximum": 100
+            },
+            "allow_all": {
+              "type": "boolean",
+              "title": "会话概率接话：允许所有会话",
+              "default": false,
+              "description": "开启后忽略本功能白名单，黑名单仍优先；关闭时空白名单不触发。"
+            },
+            "whitelist": {
+              "type": "array",
+              "title": "会话接话白名单",
+              "items": {
+                "type": "string"
+              },
+              "default": [],
+              "description": "每行一个会话 ID。推荐填写带通道的会话 ID：napcatqq:private:QQ号、napcatqq:group:群号、web:private:会话编号；每行一项。黑名单优先；未开启允许所有会话时，空白名单不触发。",
+              "x-line-separated": true
+            },
+            "blacklist": {
+              "type": "array",
+              "title": "会话接话黑名单",
+              "items": {
+                "type": "string"
+              },
+              "default": [],
+              "description": "每行一个会话 ID。推荐填写带通道的会话 ID：napcatqq:private:QQ号、napcatqq:group:群号、web:private:会话编号；每行一项。黑名单优先；未开启允许所有会话时，空白名单不触发。",
+              "x-line-separated": true
+            },
+            "reply_probability": {
+              "type": "number",
+              "title": "会话概率接话（0~1 或百分数）",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 100
+            },
+            "reply_enabled": {
+              "type": "boolean",
+              "title": "启用会话接话",
+              "default": false
+            },
+            "context_enabled": {
+              "type": "boolean",
+              "title": "会话上下文感知",
+              "default": true
+            }
+          },
+          "required": [
+            "quote_random",
+            "context_limit",
+            "filter_enabled",
+            "sensitive_words",
+            "weak_enabled",
+            "weak_users",
+            "weak_probability",
+            "allow_all",
+            "whitelist",
+            "blacklist",
+            "reply_probability",
+            "reply_enabled",
+            "context_enabled"
+          ]
+        },
+        "session": {
+          "type": "object",
+          "title": "会话冷场与观察",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "title": "启用冷场主动回复",
+              "default": false
+            },
+            "trigger_probability": {
+              "type": "number",
+              "title": "触发概率",
+              "default": 0.02,
+              "minimum": 0,
+              "maximum": 1
+            },
+            "check_interval_seconds": {
+              "type": "number",
+              "title": "检查间隔秒数",
+              "default": 60,
+              "minimum": 5,
+              "maximum": 86400
+            },
+            "idle_threshold_seconds": {
+              "type": "number",
+              "title": "空闲阈值秒数",
+              "default": 900,
+              "minimum": 0,
+              "maximum": 86400
+            },
+            "min_interval_between_proactive_seconds": {
+              "type": "number",
+              "title": "最小主动间隔秒数",
+              "default": 1800,
+              "minimum": 0,
+              "maximum": 86400
+            },
+            "max_consecutive_bot_messages": {
+              "type": "integer",
+              "title": "无人接话连发熔断",
+              "default": 3,
+              "minimum": 1,
+              "maximum": 100
+            },
+            "allow_all": {
+              "type": "boolean",
+              "title": "冷场主动回复：允许所有会话",
+              "default": false,
+              "description": "开启后忽略本功能白名单，黑名单仍优先；关闭时空白名单不触发。"
+            },
+            "whitelist": {
+              "type": "array",
+              "title": "白名单",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "default": [],
+              "x-line-separated": true,
+              "description": "每行一个会话 ID。推荐填写带通道的会话 ID：napcatqq:private:QQ号、napcatqq:group:群号、web:private:会话编号；每行一项。黑名单优先；未开启允许所有会话时，空白名单不触发。"
+            },
+            "blacklist": {
+              "type": "array",
+              "title": "黑名单",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "default": [],
+              "x-line-separated": true,
+              "description": "每行一个会话 ID。推荐填写带通道的会话 ID：napcatqq:private:QQ号、napcatqq:group:群号、web:private:会话编号；每行一项。黑名单优先；未开启允许所有会话时，空白名单不触发。"
+            },
+            "observation": {
+              "type": "object",
+              "title": "发言后观察",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "title": "发完后继续观察",
+                  "default": false
+                },
+                "trigger_probability": {
+                  "type": "number",
+                  "title": "发言后继续观察概率",
+                  "default": 0.3,
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "min_wait_seconds": {
+                  "type": "number",
+                  "title": "最少等待秒数",
+                  "default": 10,
+                  "minimum": 1,
+                  "maximum": 3600
+                },
+                "default_wait_seconds": {
+                  "type": "number",
+                  "title": "默认等待秒数",
+                  "default": 60,
+                  "minimum": 1,
+                  "maximum": 3600
+                },
+                "max_wait_seconds": {
+                  "type": "number",
+                  "title": "最多等待秒数",
+                  "default": 600,
+                  "minimum": 1,
+                  "maximum": 3600
+                },
+                "debounce_seconds": {
+                  "type": "number",
+                  "title": "接话后合并秒数",
+                  "default": 8,
+                  "minimum": 0,
+                  "maximum": 300
+                },
+                "max_debounce_seconds": {
+                  "type": "number",
+                  "title": "最多合并等待秒数",
+                  "default": 20,
+                  "minimum": 0,
+                  "maximum": 300
+                },
+                "min_continuation_interval_seconds": {
+                  "type": "number",
+                  "title": "续聊最小间隔秒数",
+                  "default": 30,
+                  "minimum": 1,
+                  "maximum": 3600
+                },
+                "allow_all": {
+                  "type": "boolean",
+                  "title": "发言后观察：允许所有会话",
+                  "default": false,
+                  "description": "开启后忽略本功能白名单，黑名单仍优先；关闭时空白名单不触发。"
+                },
+                "whitelist": {
+                  "type": "array",
+                  "title": "白名单",
+                  "items": {
+                    "type": "string"
+                  },
+                  "default": [],
+                  "description": "每行一个会话 ID。推荐填写带通道的会话 ID：napcatqq:private:QQ号、napcatqq:group:群号、web:private:会话编号；每行一项。黑名单优先；未开启允许所有会话时，空白名单不触发。",
+                  "x-line-separated": true
+                },
+                "blacklist": {
+                  "type": "array",
+                  "title": "黑名单",
+                  "items": {
+                    "type": "string"
+                  },
+                  "default": [],
+                  "description": "每行一个会话 ID。推荐填写带通道的会话 ID：napcatqq:private:QQ号、napcatqq:group:群号、web:private:会话编号；每行一项。黑名单优先；未开启允许所有会话时，空白名单不触发。",
+                  "x-line-separated": true
+                }
+              },
+              "additionalProperties": false,
+              "default": {},
+              "x-borderless": true,
+              "required": [
+                "enabled",
+                "trigger_probability",
+                "min_wait_seconds",
+                "default_wait_seconds",
+                "max_wait_seconds",
+                "debounce_seconds",
+                "max_debounce_seconds",
+                "min_continuation_interval_seconds",
+                "allow_all",
+                "whitelist",
+                "blacklist"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "default": {},
+          "required": [
+            "enabled",
+            "trigger_probability",
+            "check_interval_seconds",
+            "idle_threshold_seconds",
+            "min_interval_between_proactive_seconds",
+            "max_consecutive_bot_messages",
+            "allow_all",
+            "whitelist",
+            "blacklist",
+            "observation"
+          ]
+        },
+        "schedule": {
+          "type": "object",
+          "title": "后台调度限制（插件自身配置）",
+          "default": {},
+          "additionalProperties": false,
+          "properties": {
+            "quiet_start": {
+              "type": "string",
+              "title": "静默开始时间",
+              "default": "00:30",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+            },
+            "quiet_end": {
+              "type": "string",
+              "title": "静默结束时间",
+              "default": "08:00",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "description": "支持跨午夜；开始与结束相同表示不设静默。"
+            },
+            "timezone": {
+              "type": "string",
+              "title": "时区",
+              "default": "Asia/Shanghai"
+            },
+            "daily_cap": {
+              "type": "integer",
+              "title": "每会话每日后台主动消息上限",
+              "default": 8,
+              "minimum": 1,
+              "maximum": 1000,
+              "description": "冷场主动与观察续聊共用，按插件时区计数；不限制普通回复与会话概率接话。"
+            }
+          },
+          "required": [
+            "quiet_start",
+            "quiet_end",
+            "timezone",
+            "daily_cap"
+          ]
+        },
+        "rule_scoring": {
+          "type": "object",
+          "title": "规则加减分与词库",
+          "additionalProperties": false,
+          "properties": {
+            "base_score": {
+              "type": "integer",
+              "title": "基础分",
+              "default": 50,
+              "minimum": -100,
+              "maximum": 100,
+              "description": "有上下文时的起始分数。"
+            },
+            "no_context_score": {
+              "type": "integer",
+              "title": "无上下文分数",
+              "default": 0,
+              "minimum": -100,
+              "maximum": 100,
+              "description": "没有任何历史消息时直接采用此分数。"
+            },
+            "text_score": {
+              "type": "integer",
+              "title": "有效文本加减分",
+              "default": 10,
+              "minimum": -100,
+              "maximum": 100,
+              "description": "最新消息非机器人发言，且有文字或数字、去掉首尾空白后不少于 8 字符。"
+            },
+            "help_score": {
+              "type": "integer",
+              "title": "问句或求助加减分",
+              "default": 20,
+              "minimum": -100,
+              "maximum": 100,
+              "description": "包含求助词时加减一次；纯符号即使命中问号也不触发。"
+            },
+            "short_reply_score": {
+              "type": "integer",
+              "title": "简短应答或纯符号加减分",
+              "default": -35,
+              "minimum": -100,
+              "maximum": 100,
+              "description": "命中简短应答词，或消息只有符号/空白时加减一次；纯问号也属于此类。"
+            },
+            "quote_score": {
+              "type": "integer",
+              "title": "引用机器人加减分",
+              "default": 30,
+              "minimum": -100,
+              "maximum": 100,
+              "description": "引用最近一次机器人消息。"
+            },
+            "recent_reply_score": {
+              "type": "integer",
+              "title": "机器人发言后近期回应加减分",
+              "default": 20,
+              "minimum": -100,
+              "maximum": 100,
+              "description": "最新消息非机器人发言，且最近一次机器人发言距今不超过 180 秒。"
+            },
+            "consecutive_bot_score": {
+              "type": "integer",
+              "title": "无人回应的连续机器人发言（每条）",
+              "default": -20,
+              "minimum": -100,
+              "maximum": 100,
+              "description": "最新消息由机器人发送时，按末尾连续机器人消息数量乘此分值。"
+            },
+            "busy_chat_score": {
+              "type": "integer",
+              "title": "多人密集聊天加减分",
+              "default": -15,
+              "minimum": -100,
+              "maximum": 100,
+              "description": "最近 8 条消息中，30 秒内至少 5 条非机器人消息，来自至少 2 个发言者。"
+            },
+            "help_terms": {
+              "type": "array",
+              "title": "求助词",
+              "default": [
+                "?",
+                "？",
+                "怎么",
+                "如何",
+                "为什么",
+                "能否",
+                "帮忙",
+                "请问"
+              ],
+              "maxItems": 200,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "\\S"
+              },
+              "description": "每行一个，可添加、删除。包含匹配，忽略大小写；命中多个只计一次。纯符号不因问号而算求助。"
+            },
+            "short_reply_terms": {
+              "type": "array",
+              "title": "简短应答词",
+              "default": [
+                "嗯",
+                "哦",
+                "好",
+                "好的",
+                "哈哈",
+                "哈哈哈",
+                "ok",
+                "收到",
+                "谢谢"
+              ],
+              "maxItems": 200,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "\\S"
+              },
+              "description": "每行一个，可添加、删除。去掉标点和空白后进行完整匹配，忽略大小写。纯符号始终属于无意义应答，不依赖此词表。"
+            }
+          },
+          "required": [
+            "base_score",
+            "no_context_score",
+            "text_score",
+            "help_score",
+            "short_reply_score",
+            "quote_score",
+            "recent_reply_score",
+            "consecutive_bot_score",
+            "busy_chat_score",
+            "help_terms",
+            "short_reply_terms"
+          ]
+        }
+      },
+      "required": [
+        "enabled",
+        "release_mode",
+        "rule_score_threshold",
+        "planner_role",
+        "planner_multimodal",
+        "planner_timeout_s",
+        "planner_interest",
+        "planner_images",
+        "deduplicate_replies",
+        "dialogue",
+        "session",
+        "schedule",
+        "rule_scoring"
+      ]
+    },
+    "budget": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "persona": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "history": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "dynamic": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "tools": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "reserved_output": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "history_rounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "minimum_rounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        }
+      },
+      "required": [
+        "total",
+        "persona",
+        "history",
+        "dynamic",
+        "tools",
+        "reserved_output",
+        "history_rounds",
+        "minimum_rounds"
+      ],
+      "additionalProperties": false
+    },
+    "llm": {
+      "type": "object",
+      "properties": {
+        "providers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "base_url": {
+                "type": "string",
+                "pattern": "^https?://[^/\\s]+"
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1
+              },
+              "key_env": {
+                "type": "string",
+                "pattern": "^(?:[A-Za-z_][A-Za-z0-9_]*)?$"
+              },
+              "api_key": {
+                "type": "string",
+                "maxLength": 4096,
+                "not": {
+                  "pattern": "[\\r\\n]"
+                }
+              },
+              "roles": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "main",
+                    "auxiliary"
+                  ]
+                },
+                "minItems": 1,
+                "uniqueItems": true
+              },
+              "multimodal": {
+                "type": "boolean"
+              },
+              "timeout": {
+                "type": "number",
+                "minimum": 0.01,
+                "maximum": 600
+              }
+            },
+            "required": [
+              "id",
+              "base_url",
+              "model"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "primary": {
+          "type": "string"
+        },
+        "timeout": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 120
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "fake_delay": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "blacklist_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400
+        }
+      },
+      "required": [
+        "providers",
+        "primary",
+        "timeout",
+        "attempts",
+        "fake_delay",
+        "blacklist_seconds"
+      ],
+      "additionalProperties": false
+    },
+    "delivery": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "single",
+            "split",
+            "regex"
+          ]
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "delay_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "quote": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mode",
+        "pattern",
+        "delay_ms",
+        "quote"
+      ],
+      "additionalProperties": false
+    },
+    "validation": {
+      "type": "object",
+      "properties": {
+        "blocked_terms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "length_warning": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        }
+      },
+      "required": [
+        "blocked_terms",
+        "length_warning"
+      ],
+      "additionalProperties": false
+    },
+    "concurrency": {
+      "type": "object",
+      "properties": {
+        "private": {
+          "enum": [
+            "interrupt",
+            "queue"
+          ]
+        },
+        "group": {
+          "enum": [
+            "queue"
+          ]
+        }
+      },
+      "required": [
+        "private",
+        "group"
+      ],
+      "additionalProperties": false
+    },
+    "bot_user_id": {
+      "type": "string"
+    },
+    "plugins": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "enabled",
+          "config"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "compat": {
+      "type": "object",
+      "properties": {
+        "plugin_api_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "plugin_api_version"
+      ],
+      "additionalProperties": false
+    },
+    "config_version": {
+      "const": 2
+    },
+    "aux": {
+      "type": "object",
+      "properties": {
+        "extract": {
+          "type": "string"
+        },
+        "compose": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "judge": {
+          "type": "string"
+        },
+        "planner": {
+          "type": "string"
+        },
+        "proactive": {
+          "type": "string"
+        },
+        "relation": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "extract",
+        "compose",
+        "summary",
+        "judge",
+        "planner",
+        "proactive",
+        "relation"
+      ],
+      "additionalProperties": false
+    },
+    "compression": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "after_rounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "keep_recent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "minimum_rounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "interval_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "model_window": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        }
+      },
+      "required": [
+        "enabled",
+        "after_rounds",
+        "keep_recent",
+        "minimum_rounds",
+        "interval_s",
+        "model_window"
+      ],
+      "additionalProperties": false
+    },
+    "relationship": {
+      "type": "object",
+      "properties": {
+        "preset": {
+          "enum": [
+            "generic",
+            "lover"
+          ]
+        },
+        "enforce_floor": {
+          "type": "boolean"
+        },
+        "floors": {
+          "type": "object",
+          "properties": {
+            "affection": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "trust": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "familiarity": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            }
+          },
+          "required": [
+            "affection",
+            "trust",
+            "familiarity"
+          ],
+          "additionalProperties": false
+        },
+        "model_extract": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "preset",
+        "enforce_floor",
+        "floors",
+        "model_extract"
+      ],
+      "additionalProperties": false
+    },
+    "tools": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_rounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "timeout_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        },
+        "result_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8000
+        },
+        "approval_timeout_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120
+        },
+        "user_allowlist": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "enabled",
+        "max_rounds",
+        "timeout_s",
+        "result_limit",
+        "approval_timeout_s",
+        "user_allowlist"
+      ],
+      "additionalProperties": false
+    },
+    "mcp": {
+      "type": "object",
+      "properties": {
+        "servers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "command": {
+                "type": "string"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "env_names": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "enabled",
+              "command",
+              "args",
+              "env_names"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "servers"
+      ],
+      "additionalProperties": false
+    },
+    "media": {
+      "type": "object",
+      "properties": {
+        "image_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "skip_self_images": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "image_count",
+        "skip_self_images"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "identity",
+    "persona",
+    "subjects",
+    "memory",
+    "trigger",
+    "proactive",
+    "budget",
+    "llm",
+    "delivery",
+    "validation",
+    "concurrency",
+    "bot_user_id",
+    "plugins",
+    "compat",
+    "config_version",
+    "aux",
+    "compression",
+    "relationship",
+    "tools",
+    "mcp",
+    "media"
+  ],
+  "additionalProperties": false
+}

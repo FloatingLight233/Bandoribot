@@ -1,0 +1,4 @@
+[data-plugin-extension="gptsovits_voice"] .named-profile-editor{grid-column:1 / -1;min-width:0}
+[data-plugin-extension="gptsovits_voice"] .named-profile-editor details{padding:12px;border:1px solid var(--border,#ddd);border-radius:8px}
+[data-plugin-extension="gptsovits_voice"] .named-profile-editor summary{cursor:pointer;margin-bottom:10px}
+[data-plugin-id="gptsovits_voice"] .plugin-body > [data-gsv-suppressed="true"]{display:none!important}

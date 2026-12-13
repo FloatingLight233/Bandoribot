@@ -1,0 +1,36 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "action": {
+      "enum": [
+        "respond",
+        "wait",
+        "silent"
+      ]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "score": {
+      "type": "number"
+    },
+    "policy_id": {
+      "type": "string"
+    },
+    "budget_hint": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "action",
+    "reason",
+    "score",
+    "policy_id",
+    "budget_hint"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,489 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "enabled": {
+      "type": "boolean",
+      "title": "启用核心主动回复",
+      "default": false
+    },
+    "release_mode": {
+      "type": "string",
+      "title": "放行规则",
+      "enum": [
+        "llmplanner",
+        "direct",
+        "rules"
+      ],
+      "description": "llmplanner：命中概率后由 LLM planner 判断；direct：命中概率直接放行；rules：命中概率后评分达到阈值才放行。观察沿用进入观察概率及等待机制。",
+      "default": "llmplanner"
+    },
+    "rule_score_threshold": {
+      "type": "integer",
+      "title": "规则评分放行阈值（0~100）",
+      "default": 60,
+      "minimum": 0,
+      "maximum": 100,
+      "description": "仅 rules 模式生效。评分大于等于阈值时放行，分数及原因记录到日志。"
+    },
+    "planner_role": {
+      "type": "string",
+      "title": "planner 模型类型",
+      "enum": [
+        "auxiliary",
+        "main"
+      ],
+      "default": "auxiliary"
+    },
+    "planner_multimodal": {
+      "type": "boolean",
+      "title": "planner 仅使用多模态模型",
+      "default": false
+    },
+    "planner_timeout_s": {
+      "type": "number",
+      "title": "planner 总规划超时（秒）",
+      "default": 110,
+      "minimum": 1,
+      "maximum": 110,
+      "description": "包含请求及重试的总等待上限。"
+    },
+    "planner_interest": {
+      "type": "number",
+      "title": "planner 回答兴趣",
+      "default": 0.5,
+      "minimum": 0,
+      "maximum": 1,
+      "description": "0~1，越高越倾向在合适话题参与，越低越克制；不覆盖黑白名单、概率和安全限制，不保证必回。"
+    },
+    "planner_images": {
+      "type": "boolean",
+      "title": "planner 查看图片上下文",
+      "default": true
+    },
+    "deduplicate_replies": {
+      "type": "boolean",
+      "title": "拦截近期相同或高度相似的回复",
+      "default": false,
+      "description": "开启后对冷场、观察和概率接话去重，后台重复时暂停至用户新消息；默认关闭，不拦截生成结果。"
+    },
+    "dialogue": {
+      "type": "object",
+      "title": "对话与触发",
+      "default": {},
+      "additionalProperties": false,
+      "properties": {
+        "quote_random": {
+          "type": "boolean",
+          "title": "概率接话引用原消息",
+          "default": false
+        },
+        "context_limit": {
+          "type": "integer",
+          "title": "旁听最大条数",
+          "default": 30,
+          "minimum": 1,
+          "maximum": 200
+        },
+        "filter_enabled": {
+          "type": "boolean",
+          "title": "屏蔽词替换",
+          "default": false
+        },
+        "sensitive_words": {
+          "type": "string",
+          "title": "屏蔽词（每行 原词=替换词，只有原词则删除）",
+          "default": "",
+          "maxLength": 20000
+        },
+        "weak_enabled": {
+          "type": "boolean",
+          "title": "启用弱黑名单",
+          "default": false
+        },
+        "weak_users": {
+          "type": "array",
+          "title": "弱黑名单用户 ID",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "x-line-separated": true
+        },
+        "weak_probability": {
+          "type": "number",
+          "title": "弱黑名单放行概率（0~1 或百分数）",
+          "default": 0.5,
+          "minimum": 0,
+          "maximum": 100
+        },
+        "allow_all": {
+          "type": "boolean",
+          "title": "会话概率接话：允许所有会话",
+          "default": false,
+          "description": "开启后忽略本功能白名单，黑名单仍优先；关闭时空白名单不触发。"
+        },
+        "whitelist": {
+          "type": "array",
+          "title": "会话接话白名单",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "每行一个会话 ID。推荐填写带通道的会话 ID：napcatqq:private:QQ号、napcatqq:group:群号、web:private:会话编号；每行一项。黑名单优先；未开启允许所有会话时，空白名单不触发。",
+          "x-line-separated": true
+        },
+        "blacklist": {
+          "type": "array",
+          "title": "会话接话黑名单",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "每行一个会话 ID。推荐填写带通道的会话 ID：napcatqq:private:QQ号、napcatqq:group:群号、web:private:会话编号；每行一项。黑名单优先；未开启允许所有会话时，空白名单不触发。",
+          "x-line-separated": true
+        },
+        "reply_probability": {
+          "type": "number",
+          "title": "会话概率接话（0~1 或百分数）",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 100
+        },
+        "reply_enabled": {
+          "type": "boolean",
+          "title": "启用会话接话",
+          "default": false
+        },
+        "context_enabled": {
+          "type": "boolean",
+          "title": "会话上下文感知",
+          "default": true
+        }
+      }
+    },
+    "session": {
+      "type": "object",
+      "title": "会话冷场与观察",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "启用冷场主动回复",
+          "default": false
+        },
+        "trigger_probability": {
+          "type": "number",
+          "title": "触发概率",
+          "default": 0.02,
+          "minimum": 0,
+          "maximum": 1
+        },
+        "check_interval_seconds": {
+          "type": "number",
+          "title": "检查间隔秒数",
+          "default": 60,
+          "minimum": 5,
+          "maximum": 86400
+        },
+        "idle_threshold_seconds": {
+          "type": "number",
+          "title": "空闲阈值秒数",
+          "default": 900,
+          "minimum": 0,
+          "maximum": 86400
+        },
+        "min_interval_between_proactive_seconds": {
+          "type": "number",
+          "title": "最小主动间隔秒数",
+          "default": 1800,
+          "minimum": 0,
+          "maximum": 86400
+        },
+        "max_consecutive_bot_messages": {
+          "type": "integer",
+          "title": "无人接话连发熔断",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 100
+        },
+        "allow_all": {
+          "type": "boolean",
+          "title": "冷场主动回复：允许所有会话",
+          "default": false,
+          "description": "开启后忽略本功能白名单，黑名单仍优先；关闭时空白名单不触发。"
+        },
+        "whitelist": {
+          "type": "array",
+          "title": "白名单",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": [],
+          "x-line-separated": true,
+          "description": "每行一个会话 ID。推荐填写带通道的会话 ID：napcatqq:private:QQ号、napcatqq:group:群号、web:private:会话编号；每行一项。黑名单优先；未开启允许所有会话时，空白名单不触发。"
+        },
+        "blacklist": {
+          "type": "array",
+          "title": "黑名单",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": [],
+          "x-line-separated": true,
+          "description": "每行一个会话 ID。推荐填写带通道的会话 ID：napcatqq:private:QQ号、napcatqq:group:群号、web:private:会话编号；每行一项。黑名单优先；未开启允许所有会话时，空白名单不触发。"
+        },
+        "observation": {
+          "type": "object",
+          "title": "发言后观察",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "title": "发完后继续观察",
+              "default": false
+            },
+            "trigger_probability": {
+              "type": "number",
+              "title": "发言后继续观察概率",
+              "default": 0.3,
+              "minimum": 0,
+              "maximum": 1
+            },
+            "min_wait_seconds": {
+              "type": "number",
+              "title": "最少等待秒数",
+              "default": 10,
+              "minimum": 1,
+              "maximum": 3600
+            },
+            "default_wait_seconds": {
+              "type": "number",
+              "title": "默认等待秒数",
+              "default": 60,
+              "minimum": 1,
+              "maximum": 3600
+            },
+            "max_wait_seconds": {
+              "type": "number",
+              "title": "最多等待秒数",
+              "default": 600,
+              "minimum": 1,
+              "maximum": 3600
+            },
+            "debounce_seconds": {
+              "type": "number",
+              "title": "接话后合并秒数",
+              "default": 8,
+              "minimum": 0,
+              "maximum": 300
+            },
+            "max_debounce_seconds": {
+              "type": "number",
+              "title": "最多合并等待秒数",
+              "default": 20,
+              "minimum": 0,
+              "maximum": 300
+            },
+            "min_continuation_interval_seconds": {
+              "type": "number",
+              "title": "续聊最小间隔秒数",
+              "default": 30,
+              "minimum": 1,
+              "maximum": 3600
+            },
+            "allow_all": {
+              "type": "boolean",
+              "title": "发言后观察：允许所有会话",
+              "default": false,
+              "description": "开启后忽略本功能白名单，黑名单仍优先；关闭时空白名单不触发。"
+            },
+            "whitelist": {
+              "type": "array",
+              "title": "白名单",
+              "items": {
+                "type": "string"
+              },
+              "default": [],
+              "description": "每行一个会话 ID。推荐填写带通道的会话 ID：napcatqq:private:QQ号、napcatqq:group:群号、web:private:会话编号；每行一项。黑名单优先；未开启允许所有会话时，空白名单不触发。",
+              "x-line-separated": true
+            },
+            "blacklist": {
+              "type": "array",
+              "title": "黑名单",
+              "items": {
+                "type": "string"
+              },
+              "default": [],
+              "description": "每行一个会话 ID。推荐填写带通道的会话 ID：napcatqq:private:QQ号、napcatqq:group:群号、web:private:会话编号；每行一项。黑名单优先；未开启允许所有会话时，空白名单不触发。",
+              "x-line-separated": true
+            }
+          },
+          "additionalProperties": false,
+          "default": {},
+          "x-borderless": true
+        }
+      },
+      "additionalProperties": false,
+      "default": {}
+    },
+    "schedule": {
+      "type": "object",
+      "title": "后台调度限制（插件自身配置）",
+      "default": {},
+      "additionalProperties": false,
+      "properties": {
+        "quiet_start": {
+          "type": "string",
+          "title": "静默开始时间",
+          "default": "00:30",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "quiet_end": {
+          "type": "string",
+          "title": "静默结束时间",
+          "default": "08:00",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+          "description": "支持跨午夜；开始与结束相同表示不设静默。"
+        },
+        "timezone": {
+          "type": "string",
+          "title": "时区",
+          "default": "Asia/Shanghai"
+        },
+        "daily_cap": {
+          "type": "integer",
+          "title": "每会话每日后台主动消息上限",
+          "default": 8,
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "冷场主动与观察续聊共用，按插件时区计数；不限制普通回复与会话概率接话。"
+        }
+      }
+    },
+    "rule_scoring": {
+      "type": "object",
+      "title": "规则加减分与词库",
+      "additionalProperties": false,
+      "properties": {
+        "base_score": {
+          "type": "integer",
+          "title": "基础分",
+          "default": 50,
+          "minimum": -100,
+          "maximum": 100,
+          "description": "有上下文时的起始分数。"
+        },
+        "no_context_score": {
+          "type": "integer",
+          "title": "无上下文分数",
+          "default": 0,
+          "minimum": -100,
+          "maximum": 100,
+          "description": "没有任何历史消息时直接采用此分数。"
+        },
+        "text_score": {
+          "type": "integer",
+          "title": "有效文本加减分",
+          "default": 10,
+          "minimum": -100,
+          "maximum": 100,
+          "description": "最新消息非机器人发言，且有文字或数字、去掉首尾空白后不少于 8 字符。"
+        },
+        "help_score": {
+          "type": "integer",
+          "title": "问句或求助加减分",
+          "default": 20,
+          "minimum": -100,
+          "maximum": 100,
+          "description": "包含求助词时加减一次；纯符号即使命中问号也不触发。"
+        },
+        "short_reply_score": {
+          "type": "integer",
+          "title": "简短应答或纯符号加减分",
+          "default": -35,
+          "minimum": -100,
+          "maximum": 100,
+          "description": "命中简短应答词，或消息只有符号/空白时加减一次；纯问号也属于此类。"
+        },
+        "quote_score": {
+          "type": "integer",
+          "title": "引用机器人加减分",
+          "default": 30,
+          "minimum": -100,
+          "maximum": 100,
+          "description": "引用最近一次机器人消息。"
+        },
+        "recent_reply_score": {
+          "type": "integer",
+          "title": "机器人发言后近期回应加减分",
+          "default": 20,
+          "minimum": -100,
+          "maximum": 100,
+          "description": "最新消息非机器人发言，且最近一次机器人发言距今不超过 180 秒。"
+        },
+        "consecutive_bot_score": {
+          "type": "integer",
+          "title": "无人回应的连续机器人发言（每条）",
+          "default": -20,
+          "minimum": -100,
+          "maximum": 100,
+          "description": "最新消息由机器人发送时，按末尾连续机器人消息数量乘此分值。"
+        },
+        "busy_chat_score": {
+          "type": "integer",
+          "title": "多人密集聊天加减分",
+          "default": -15,
+          "minimum": -100,
+          "maximum": 100,
+          "description": "最近 8 条消息中，30 秒内至少 5 条非机器人消息，来自至少 2 个发言者。"
+        },
+        "help_terms": {
+          "type": "array",
+          "title": "求助词",
+          "default": [
+            "?",
+            "？",
+            "怎么",
+            "如何",
+            "为什么",
+            "能否",
+            "帮忙",
+            "请问"
+          ],
+          "maxItems": 200,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "description": "每行一个，可添加、删除。包含匹配，忽略大小写；命中多个只计一次。纯符号不因问号而算求助。"
+        },
+        "short_reply_terms": {
+          "type": "array",
+          "title": "简短应答词",
+          "default": [
+            "嗯",
+            "哦",
+            "好",
+            "好的",
+            "哈哈",
+            "哈哈哈",
+            "ok",
+            "收到",
+            "谢谢"
+          ],
+          "maxItems": 200,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "description": "每行一个，可添加、删除。去掉标点和空白后进行完整匹配，忽略大小写。纯符号始终属于无意义应答，不依赖此词表。"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "action": {
+      "enum": [
+        "observe",
+        "wait",
+        "send"
+      ]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "wait_seconds": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "action",
+    "reason",
+    "wait_seconds"
+  ],
+  "additionalProperties": false
+}

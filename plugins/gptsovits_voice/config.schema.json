@@ -1,0 +1,292 @@
+{
+  "type": "object",
+  "title": "GPT-SoVITS 语音生成设置",
+  "description": "LLM 回复通过校验并生成投递计划后，用 GPT-SoVITS 合成 WAV。发送由 QQ / L2DViewerEX 消费插件负责。所有路径默认使用相对路径。",
+  "properties": {
+    "enabled": {
+      "type": "boolean",
+      "title": "启用语音生成",
+      "description": "关闭后插件仍加载，但不会启动 GSV 服务、不会合成语音，也不会写 latest.json。",
+      "default": true
+    },
+    "whitelist_groups": {
+      "type": "string",
+      "title": "群聊白名单",
+      "description": "群号，用逗号、空格或换行分隔。支持 123、group:123 两种写法。留空时群聊不生成语音。",
+      "default": "",
+      "maxLength": 2000
+    },
+    "whitelist_users": {
+      "type": "string",
+      "title": "私聊用户白名单",
+      "description": "私聊用户 ID，用逗号、空格或换行分隔。仅在“允许所有私聊”关闭时生效。",
+      "default": "",
+      "maxLength": 2000
+    },
+    "allow_all_private": {
+      "type": "boolean",
+      "title": "允许所有私聊",
+      "description": "开启后所有私聊会话都会生成语音；仍受频道过滤限制。",
+      "default": false
+    },
+    "channels": {
+      "type": "string",
+      "title": "允许的输入频道",
+      "description": "逗号分隔的 RawInput.channel，例如 qq,napcatqq,l2dviewerex。填 * 表示所有频道。WebUI 测试时可加入 web、cli。",
+      "default": "web,cli,qq,napcatqq,l2dviewerex",
+      "maxLength": 200
+    },
+    "gsv_path": {
+      "type": "string",
+      "title": "GSV 软件根目录（相对路径）",
+      "description": "相对于 BandoriBotV2 根目录。目录内应有 api_v2.py 和 runtime/python.exe。例如 ../../../Mine/odd/GPT-SoVITS-v2pro-20250604-nvidia50。也可填绝对路径。",
+      "default": "",
+      "maxLength": 500
+    },
+    "gsv_python": {
+      "type": "string",
+      "title": "GSV Python（相对 GSV 根目录）",
+      "description": "GSV 自带的 Python 解释器，默认 runtime/python.exe。只有非标准安装才需要改。",
+      "default": "runtime/python.exe",
+      "maxLength": 300
+    },
+    "gsv_config_path": {
+      "type": "string",
+      "title": "GSV 推理配置（相对 GSV 根目录，可选）",
+      "description": "留空查找 tts_infer.yaml 或 GPT_SoVITS/configs/tts_infer.yaml；复制到插件数据目录供原生 api_v2.py 使用。",
+      "default": "",
+      "maxLength": 500
+    },
+    "auto_start_gsv": {
+      "type": "boolean",
+      "title": "随 Bandoribot 自动启动 GSV",
+      "description": "仅 API 地址为本机回环地址时生效；远程 IP 模式不会启动本机进程。",
+      "default": true
+    },
+    "api_url": {
+      "type": "string",
+      "title": "GSV 服务地址（IP 与端口）",
+      "description": "原生 API，例如 http://192.168.1.100:9880/tts；也支持填写服务根地址。远程地址不启动本机 GSV，模型和模板路径属于服务端。",
+      "default": "http://127.0.0.1:9880/tts",
+      "maxLength": 500
+    },
+    "text_lang": {
+      "type": "string",
+      "title": "目标文本语种（兜底）",
+      "description": "关闭自动匹配且翻译未生效时使用。自动匹配开启时会按正文覆盖。",
+      "enum": [
+        "all_zh",
+        "all_ja",
+        "all_ko",
+        "en"
+      ],
+      "default": "all_zh"
+    },
+    "auto_text_lang": {
+      "type": "boolean",
+      "title": "自动匹配目标语种",
+      "description": "按短句统计文字脚本；日语、英语或韩语占比严格超过 75% 时切换，否则按中文。翻译成功时以翻译目标语种为准。",
+      "default": true
+    },
+    "translate_enabled": {
+      "type": "boolean",
+      "title": "启用语音翻译",
+      "description": "主回复模型一次生成原文与语音译文；译文仅用于合成，不进入聊天正文。缺少译文时用原文合成，不再单独请求翻译 API。",
+      "default": false
+    },
+    "force_json_output": {
+      "type": "boolean",
+      "title": "翻译强制 JSON 模式",
+      "default": false,
+      "description": "默认关闭：仅用提示词要求原文与译文 JSON，避免部分提供商 JSON 模式空回复。开启会发送 response_format=json_object；关闭不影响 JSON 解析与语音译文提取。"
+    },
+    "translate_language": {
+      "type": "string",
+      "title": "翻译目标语言",
+      "description": "翻译成功后同时决定 text_lang。",
+      "enum": [
+        "中文",
+        "日语",
+        "英语",
+        "韩语"
+      ],
+      "default": "日语"
+    },
+    "max_text_chars": {
+      "type": "integer",
+      "title": "单次最多合成字符数",
+      "description": "超过则跳过本次语音，避免长文占用 GSV。",
+      "default": 300,
+      "minimum": 20,
+      "maximum": 2000
+    },
+    "clean_text": {
+      "type": "boolean",
+      "title": "合成前清理 Markdown",
+      "description": "移除代码块、URL、HTML 标签、强调符号，并把 <split> 转为换行。",
+      "default": true
+    },
+    "max_audio_mb": {
+      "type": "integer",
+      "title": "音频大小上限（MiB）",
+      "description": "超过则丢弃本次音频。",
+      "default": 16,
+      "minimum": 1,
+      "maximum": 64
+    },
+    "max_pending": {
+      "type": "integer",
+      "title": "最大排队合成数",
+      "description": "同时排队的合成任务超过此值时跳过新任务。",
+      "default": 3,
+      "minimum": 1,
+      "maximum": 16
+    },
+    "service_start_timeout": {
+      "type": "integer",
+      "title": "等待 GSV 启动（秒）",
+      "description": "首次连接失败且服务由插件拉起时，等待端口就绪的最长时间。首次加载大模型可能需要更久。",
+      "default": 180,
+      "minimum": 10,
+      "maximum": 600
+    },
+    "api_timeout": {
+      "type": "integer",
+      "title": "GSV 合成超时（秒）",
+      "description": "包含首次加载模型的时间。",
+      "default": 120,
+      "minimum": 10,
+      "maximum": 600
+    },
+    "connect_timeout": {
+      "type": "integer",
+      "title": "GSV 连接超时（秒）",
+      "default": 5,
+      "minimum": 1,
+      "maximum": 60
+    },
+    "output_dir": {
+      "type": "string",
+      "title": "音频输出目录（相对 BandoriBotV2 根目录）",
+      "description": "默认 data/gptsovits_voice。相对路径按 BandoriBotV2 根目录解析；绝对路径也可用。",
+      "default": "data/gptsovits_voice",
+      "maxLength": 500
+    },
+    "active_profile": {
+      "type": "string",
+      "title": "当前语音配置",
+      "description": "通过配置管理中的下拉框选择当前启用配置；保存设置后下一轮生效。",
+      "default": "默认配置",
+      "maxLength": 100,
+      "minLength": 1
+    },
+    "voice_profiles": {
+      "type": "object",
+      "title": "语音配置管理",
+      "description": "可新增多条模型和模板配置，并选择当前使用的一条。",
+      "default": {
+        "默认配置": {
+          "gpt_weights_path": "",
+          "sovits_weights_path": "",
+          "ref_audio_path": "",
+          "prompt_text": "",
+          "prompt_lang": "all_ja"
+        }
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "gpt_weights_path": {
+            "type": "string",
+            "title": "GPT 模型（.ckpt，相对 GSV 根目录）",
+            "description": "例如 GPT_weights_v2ProPlus/xxx.ckpt。可留空以使用 GSV 配置当前加载的模型。与 SoVITS 路径必须同时填写。 远程模式填写 GSV 服务器内的路径，不要求机器人机器存在文件；两项留空可使用服务当前模型。",
+            "default": "",
+            "maxLength": 500
+          },
+          "sovits_weights_path": {
+            "type": "string",
+            "title": "SoVITS 模型（.pth，相对 GSV 根目录）",
+            "description": "例如 SoVITS_weights_v2ProPlus/xxx.pth。与 GPT 路径必须同时填写。 远程模式填写 GSV 服务器内的路径，不要求机器人机器存在文件；两项留空可使用服务当前模型。",
+            "default": "",
+            "maxLength": 500
+          },
+          "ref_audio_path": {
+            "type": "string",
+            "title": "模板音频路径（GSV 服务可读取）",
+            "description": "远程 IP 模式：原样发送，填写 GSV 机器上的绝对路径或相对 GSV 工作目录路径，音频须事先放在服务器。本机模式：相对 BandoriBotV2 根目录解析。",
+            "default": "",
+            "maxLength": 500
+          },
+          "prompt_text": {
+            "type": "string",
+            "title": "模板音频文本",
+            "description": "模板音频中实际说出的文字，必须与音频一致。",
+            "default": "",
+            "maxLength": 500
+          },
+          "prompt_lang": {
+            "type": "string",
+            "title": "模板音频语种",
+            "description": "模板音频的语种。all_ja 日语、all_zh 中文、all_ko 韩语、en 英语。",
+            "enum": [
+              "all_zh",
+              "all_ja",
+              "all_ko",
+              "en"
+            ],
+            "default": "all_ja"
+          }
+        },
+        "required": [
+          "gpt_weights_path",
+          "sovits_weights_path",
+          "ref_audio_path",
+          "prompt_text",
+          "prompt_lang"
+        ],
+        "additionalProperties": false
+      },
+      "x-profile-selector": "active_profile",
+      "minProperties": 1
+    },
+    "auto_cleanup_audio": {
+      "type": "boolean",
+      "title": "自动清理过期未使用音频",
+      "description": "默认关闭。开启后启动时及每分钟清理超过保留时长未使用的本机生成音频，并清理匹配索引。",
+      "default": false
+    },
+    "audio_retention_minutes": {
+      "type": "integer",
+      "title": "未使用音频保留时长（分钟）",
+      "description": "从生成或最近一次 wait_audio/touch_audio 使用时间计算；消费者取音频后额外保护 10 分钟。只清理本插件验证通过的 WAV 和配套记录。",
+      "default": 60,
+      "minimum": 1,
+      "maximum": 43200
+    }
+  },
+  "required": [
+    "enabled",
+    "whitelist_groups",
+    "whitelist_users",
+    "allow_all_private",
+    "channels",
+    "gsv_path",
+    "gsv_python",
+    "gsv_config_path",
+    "auto_start_gsv",
+    "api_url",
+    "text_lang",
+    "auto_text_lang",
+    "translate_enabled",
+    "translate_language",
+    "max_text_chars",
+    "clean_text",
+    "max_audio_mb",
+    "max_pending",
+    "service_start_timeout",
+    "api_timeout",
+    "connect_timeout",
+    "output_dir"
+  ],
+  "additionalProperties": false
+}

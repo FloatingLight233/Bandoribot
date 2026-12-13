@@ -1,0 +1,56 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "model": {
+      "type": "string"
+    },
+    "messages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": {}
+      }
+    },
+    "tools": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": {}
+      }
+    },
+    "params": {
+      "type": "object",
+      "additionalProperties": {}
+    },
+    "stream": {
+      "type": "boolean"
+    },
+    "deadline_ms": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "request_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "model",
+    "messages",
+    "tools",
+    "params",
+    "stream",
+    "deadline_ms",
+    "request_id"
+  ],
+  "additionalProperties": false
+}

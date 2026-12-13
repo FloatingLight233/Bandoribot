@@ -1,0 +1,51 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "tenant_id": {
+      "type": "string"
+    },
+    "layer": {
+      "type": "string"
+    },
+    "persona_id": {
+      "type": "string"
+    },
+    "person_id": {
+      "type": "string"
+    },
+    "conversation_key": {
+      "type": "string"
+    },
+    "actor_id": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    },
+    "kinds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "limit": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "tenant_id",
+    "layer",
+    "persona_id",
+    "person_id",
+    "conversation_key",
+    "actor_id",
+    "text",
+    "kinds",
+    "limit"
+  ],
+  "additionalProperties": false
+}

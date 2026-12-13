@@ -1,0 +1,34 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "total": {
+      "type": "integer"
+    },
+    "reserved_output": {
+      "type": "integer"
+    },
+    "caps": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer"
+      }
+    },
+    "degrade_reason": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "total",
+    "reserved_output",
+    "caps",
+    "degrade_reason"
+  ],
+  "additionalProperties": false
+}

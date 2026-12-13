@@ -1,0 +1,785 @@
+'use strict';
+const $ = s => document.querySelector(s);
+const pendingMedia=[];
+const state = {page:'', conversation:null, conversations:[], personas:[], active:new Map(), config:null, dirty:false, draft:'', trace:null, optimistic:[], flowTimer:null};
+// Page titles and workspace navigation share this single ordered definition.
+const titles = {overview:'概览',chat:'聊天室',config:'核心配置',personas:'人格',plugins:'插件',trace:'运行追踪',flow:'运行流程',memory:'记忆',identity:'身份共享',relationships:'关系与情绪',proactive:'主动回复',tools:'工具与 MCP',summaries:'摘要与冷历史',jobs:'后台任务'};
+function node(tag, text, cls) { const n=document.createElement(tag); if(text!==undefined)n.textContent=text; if(cls)n.className=cls; return n; }
+function renderNavigation(){
+  const links=Object.entries(titles).map(([key,title])=>{
+    const link=node('a',title);link.href='#'+key;return link;
+  });
+  $('#workspace-nav').replaceChildren(...links);
+}
+function notice(text=''){ $('#notice').textContent=text; }
+async function api(path, method='GET', data){ const r=await fetch('/api/v1'+path,{method,headers:method==='GET'?{}:{'Content-Type':'application/json'},body:method==='GET'?undefined:JSON.stringify(data??{})}); 
+const type=r.headers.get('content-type')||''; 
+const value=type.includes('application/json')?await r.json():{error:await r.text()}; 
+if(!r.ok)throw Error(value.error||'请求失败'); return value; }
+function button(text, fn, cls=''){
+  const b=node('button',text,cls);
+  b.addEventListener('click',async()=>{b.disabled=true;notice();try{await fn();}catch(e){notice(e.message);}finally{if(!b.dataset.managed)b.disabled=false;}});return b;}
+function pluginModelOptions(response,value){
+  return [{value:'main',label:'主回复'}, {value:'auxiliary',label:'辅助'}];
+}
+function card(title,desc){const c=node('div',undefined,'card');if(title)c.append(node('h2',title));if(desc)c.append(node('p',desc,'muted'));return c;}
+function field(parent,label,value,type='text'){const l=node('label',label);const input=node('input');input.type=type;input.value=value; l.append(input);parent.append(l);return input;}
+async function refreshStatus(){try{const s=await api('/status');$('#mode').textContent=s.demo?'演示模式':'真实模型已配置';$('#mode').classList.toggle('demo',s.demo);return s;}catch(e){$('#mode').textContent='连接失败';throw e;}}
+async function render(){
+  if(state.flowTimer){clearInterval(state.flowTimer);state.flowTimer=null;}
+  const page=location.hash.slice(1)||'overview';
+  if(state.dirty&&page!==state.page&&!confirm('配置尚未保存，确定离开？')){location.hash=state.page;return;}state.dirty=false;state.page=page in titles?page:'overview';
+  $('#title').textContent=titles[state.page];document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.hash==='#'+state.page));
+  document.body.classList.remove('menu-open');const content=$('#content');
+  content.replaceChildren();content.className='';notice();
+  try{await refreshStatus();await views[state.page](content);}catch(e){notice(e.message);}}
+function readProvider(c){
+  const provider=Object.fromEntries(Object.entries(c.refs).map(([key,input])=>[key,input.value.trim()]));
+  provider.roles=c.roleInputs.filter(i=>i.checked).map(i=>i.value);
+  provider.multimodal=c.multimodal.checked;
+  provider.clear_api_key=c.clearKey.checked&&!provider.api_key;
+  return provider;
+}
+function providerProbeSummary(result){
+  if(!result.ok)return '测试失败：'+(result.error||'提供商未返回有效回复');
+  const ms=value=>typeof value==='number'&&Number.isFinite(value)?Math.round(value)+' ms':'未提供';
+  const speedValue=value=>typeof value==='number'&&Number.isFinite(value)?value.toFixed(2)+' Token/s':'无法计算';
+  const speed=typeof result.tokens_per_second==='number'&&Number.isFinite(result.tokens_per_second)
+    ?speedValue(result.tokens_per_second)+'，端到端 '+speedValue(result.overall_tokens_per_second)
+    :'提供商未返回输出 Token 用量';
+  return '可用 · 首字延迟 '+ms(result.first_token_ms)+' · 总耗时 '+ms(result.total_ms)+' · 输出 '+(result.completion_tokens??'未知')+' Token · 生成速度 '+speed+'。';
+}
+function providerChoiceOptions(values,fallback,selected){
+  const providers=values.llm?.providers||[];
+  const options=[{value:'',label:fallback},...providers.map(p=>({value:p.id,label:p.id+' · '+(p.model||'未命名模型')}))];
+  if(selected&&!providers.some(p=>p.id===selected))options.push({value:selected,label:selected+'（不存在，请重新选择）'});
+  return options;
+}
+function personaCreateForm(host){
+  const panel=node('details',undefined,'card');panel.append(node('summary','＋ 新增人格'));
+  const name=field(panel,'人格名称','');const id=field(panel,'人格 ID（可选，留空自动生成）','');
+  const triggers=field(panel,'触发词（逗号分隔，留空使用人格名称）','');
+  const label=node('label','导入 .md（UFT-8）');const upload=node('input');upload.type='file';upload.accept='.md';upload.multiple=true;label.append(upload);panel.append(label);
+  panel.append(node('p','普通 .md 自动作为 A_ 人设文件；soul.md 会一起渲染。user.md 属于聊天对象，不能作为人格文件导入。','muted'));
+  const editors=node('div');panel.append(editors);let entries=[];
+  function show(files){const allowed=Object.fromEntries(Object.entries(files).filter(([filename])=>filename.toLowerCase()!=='user.md'));if(!Object.keys(allowed).length)throw Error('user.md 属于聊天对象，不能作为人格文件导入');editors.replaceChildren();entries=Object.entries(allowed).map(([filename,text])=>{
+    const l=node('label',filename);const area=node('textarea');area.className='persona-text';area.value=text;area.setAttribute('aria-label','新人格 '+filename);l.append(area);editors.append(l);
+    return {filename,original:text,initial:area.value,area};
+  });}
+  show({'A_persona.md':''});
+  upload.addEventListener('change',async()=>{
+    try{const files={};for(const f of upload.files){if(!f.name.toLowerCase().endsWith('.md'))throw Error('只允许导入 .md 文件');if(Object.hasOwn(files,f.name))throw Error('文件名重复');files[f.name]=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await f.arrayBuffer());}if(Object.keys(files).length)show(files);state.dirty=true;notice();}
+    catch(e){upload.value='';notice('导入失败：请使用 UTF-8 编码的 .md 文件。');}
+  });
+  panel.append(button('创建人格',async()=>{
+    const files=Object.fromEntries(entries.map(e=>[e.filename,e.area.value===e.initial?e.original:e.area.value]));
+    const words=triggers.value.split(/[,，\n]/).map(t=>t.trim()).filter(Boolean);
+    await api('/personas','POST',{name:name.value.trim(),...(id.value.trim()?{id:id.value.trim()}:{}),files,...(words.length?{trigger_names:words}:{})});
+    state.dirty=false;await render();notice('人格已创建');
+  },'primary'));panel.addEventListener('input',()=>state.dirty=true);host.append(panel);
+}
+const unitTypes=['baseline','resident','trait','speech','value','boundary','state','event'];
+const unitStatuses=['active','revoked','superseded'];
+function epochToIso(value){if(!value)return '';const d=new Date(value*1000);const off=d.getTimezoneOffset()*60000;return new Date(d.getTime()-off).toISOString().slice(0,16);}
+function isoToEpoch(value){if(!value)return 0;const ms=Date.parse(value);if(!Number.isFinite(ms))throw Error('日期时间格式无效');return ms/1000;}
+function unitSummary(unit){
+  return [unit.label?('标签：'+unit.label):'（无标签）',unit.type,unit.scope,
+    (unit.known_by||[]).join('/'),unit.status,'优先级 '+(unit.priority??0),(unit.text||'').length+' 字'].join(' · ');
+}
+function fillUnitFields(target,unit,onChange){
+  const fs=node('div',undefined,'fields');
+  const type=selectField(fs,'类型',unitTypes.map(value=>({value,label:value})),unit.type||'trait');
+  const id=field(fs,'单元 ID（字母/数字开头，可含 . _ : -，如 5-age、18.weight；留空自动生成）',unit.id||'');
+  const label=field(fs,'标签（助记/检索用，不渲染）',unit.label||'');
+  const scope=field(fs,'范围（global 或 scene:group / scene:private / scene:<自定义 raw_meta.scene>）',unit.scope||'global');
+  const known=field(fs,'知悉边界（逗号分隔：model,user,owner,others）',(unit.known_by||['model']).join(','));
+  const status=selectField(fs,'状态',unitStatuses.map(value=>({value,label:value})),unit.status||'active');
+  const priority=field(fs,'优先级（-1000 到 1000，越大越靠前）',unit.priority??0,'number');
+  const validFrom=field(fs,'生效时间（可选，留空立即有效）',epochToIso(unit.valid_from||0),'datetime-local');
+  const validTo=field(fs,'失效时间（可选，留空长期有效）',epochToIso(unit.valid_to||0),'datetime-local');
+  const source=field(fs,'来源',unit.source||'');
+  const evidence=field(fs,'证据（逗号分隔）',(unit.evidence||[]).join(','));
+  const supersedes=field(fs,'替代的单元 ID（可选）',unit.supersedes||'');
+  const text=node('textarea');text.className='persona-text';text.value=unit.text||'';text.setAttribute('aria-label','单元正文');
+  const sync=()=>{unit.type=type.value;unit.id=id.value.trim();unit.label=label.value.trim();unit.scope=scope.value.trim()||'global';unit.known_by=known.value.split(/[,，\n]/).map(x=>x.trim()).filter(Boolean);unit.status=status.value;unit.priority=Number(priority.value||0);unit.source=source.value.trim();unit.evidence=evidence.value.split(/[,，\n]/).map(x=>x.trim()).filter(Boolean);unit.supersedes=supersedes.value.trim();unit.text=text.value;unit.valid_from=isoToEpoch(validFrom.value);unit.valid_to=isoToEpoch(validTo.value);unit.version=unit.version||1;onChange&&onChange();};
+  for(const input of [type,id,label,scope,known,status,priority,validFrom,validTo,source,evidence,supersedes])input.addEventListener('input',sync);
+  text.addEventListener('input',sync);
+  target.append(fs,node('label','正文'),text);
+}
+function unitEditor(parent,savedUnits,onChange){
+  const state={saved:(savedUnits||[]).map(u=>({...u})),drafts:[]};
+  const savedCard=card('已保存单元','按摘要收起；点击展开编辑。ID 支持字母/数字开头及 . _ : -，例如 5-age、18.weight。');
+  const savedMeta=node('p','','muted');const savedList=node('div',undefined,'stack');
+  savedCard.append(savedMeta,savedList);
+  const draftCard=card('新增单元','新单元默认展开，随下方「保存人格」一起保存。保存单元不会自动切换模式：旧版模式下单元会保存但不参与渲染，需手动切到单元化后生效。');
+  const draftList=node('div',undefined,'stack');draftCard.append(draftList);
+  function blank(){return {id:'',label:'',type:'trait',text:'',scope:'global',known_by:['model'],status:'active',priority:0,source:'',evidence:[],valid_from:0,valid_to:0,supersedes:'',version:1};}
+  function drawSaved(){
+    savedMeta.textContent='共 '+state.saved.length+' 个单元';
+    savedList.replaceChildren();
+    if(!state.saved.length){savedList.append(node('p','尚无已保存单元。','muted'));return;}
+    state.saved.forEach((unit,index)=>{
+      const row=document.createElement('details');row.className='unit-row';
+      const summary=document.createElement('summary');
+      const info=node('span',unitSummary(unit),'muted');
+      summary.append(node('strong',unit.id||('（'+(index+1)+' 自动 ID）')),info);
+      const body=node('div');
+      fillUnitFields(body,unit,()=>{info.textContent=unitSummary(unit);onChange&&onChange();});
+      body.append(button('删除',()=>{state.saved.splice(index,1);drawSaved();onChange&&onChange();},'danger'));
+      row.append(summary,body);savedList.append(row);
+    });
+  }
+  function drawDrafts(){
+    draftList.replaceChildren();
+    if(!state.drafts.length){draftList.append(node('p','没有未保存的新单元。','muted'));return;}
+    state.drafts.forEach((unit,index)=>{
+      const row=node('div',undefined,'unit-row');
+      const info=node('span',unitSummary(unit),'muted');
+      row.append(node('strong',unit.id||('新增 #'+(index+1))),info);
+      fillUnitFields(row,unit,()=>{info.textContent=unitSummary(unit);onChange&&onChange();});
+      row.append(button('删除',()=>{state.drafts.splice(index,1);drawDrafts();onChange&&onChange();},'danger'));
+      draftList.append(row);
+    });
+  }
+  draftCard.append(button('添加单元',()=>{state.drafts.push(blank());drawDrafts();onChange&&onChange();}));
+  drawSaved();drawDrafts();parent.append(savedCard,draftCard);
+  return {addDrafts(units){state.drafts.push(...units);drawDrafts();onChange&&onChange();},get value(){return [...state.saved,...state.drafts].filter(u=>u.text&&u.text.trim());}};
+}
+function personaEditorBody(body,persona,info){
+  body.append(node('p','建议 A+soul ≤ '+info.recommended_persona_chars+' 字。模式内容超上限只提示、不裁切；总预算不足时回合会明确报错，不会静默截断人设。user.md 属于聊天对象，不在这里编辑。','muted'));
+  if(info.ignored_files&&info.ignored_files.length)body.append(node('p','已忽略非人格文件：'+info.ignored_files.join('、')+'。user.md 属于聊天对象档案；角色行为约束请移回 A_/soul.md。','muted'));
+  const trig=field(body,'触发名字（逗号分隔）',(info.trigger_names||[]).join(','));
+  const mode=selectField(body,'人设模式',[{value:'legacy',label:'旧式 A+soul'},{value:'unitized',label:'单元化'}],info.persona_mode||'legacy');
+  const previewReadMode=selectField(body,'单元读取方式（选择后自动保存，所有单元化人格共用）',[{value:'all',label:'读取全部单元'},{value:'on_demand',label:'抽取部分单元（保留常驻单元）'}],info.read_mode||'all');
+  previewReadMode.dataset.unitReadMode='true';
+  previewReadMode.addEventListener('change',async()=>{
+    previewReadMode.disabled=true;
+    try{const next=(await api('/config')).values;next.persona.read_mode=previewReadMode.value;await api('/config','PUT',next);info.read_mode=previewReadMode.value;document.querySelectorAll('[data-unit-read-mode]').forEach(n=>n.value=previewReadMode.value);notice('单元读取方式已保存，下一回合生效。');}
+    catch(e){previewReadMode.value=info.read_mode||'all';notice(e.message);}
+    finally{previewReadMode.disabled=false;}
+  });
+  const budget=field(body,'单元字数提示上限（留空跟随全局；超限只提示，不裁切）',info.unit_budget_override??'','number');
+  const editors={};for(const f of info.files){const label=node('label',f.name);
+    const ta=node('textarea');ta.className='persona-text';ta.value=f.text;ta.setAttribute('aria-label',f.name);label.append(ta);
+    if(f.name==='soul.md')label.append(node('small','如需设置回复字数限制，请注明“仅限制原文”，以免影响附加输出。','muted'));
+    body.append(label);editors[f.name]=ta;}
+  const help=node('details');help.append(node('summary','人格单元怎么用（必读）'));
+  help.append(node('p','baseline：核心身份，至少一个，必须全局可见、无时效、不可被替代，也不会被预算裁掉；resident：长期设定；trait：性格/行为倾向；value：价值观与关系立场；speech：说话风格；boundary：硬边界；state：只在某场景或时间段有效的状态；event：剧情事件（正文用过去时写，避免被当成当前事实）。','muted'));
+  help.append(node('p','范围：global 或 scene:group / scene:private / scene:<raw_meta.scene 的自定义值>。知悉边界：只有包含 model 的单元才会进入 Prompt。优先级只影响同类型排序；证据/来源只用于审计，不会渲染，所以原话要写进正文。日常稳定设定留空生效/失效时间；临时状态才填时间。','muted'));
+  help.append(node('p','读取：全部模式拼接所有有效且可见的单元；按需模式必读 baseline、trait、speech、value、boundary，其余 resident/state/event 按当前输入匹配。先检查范围、知悉边界、状态、时效和替代关系，再决定读取。当前使用文字二元组匹配，不是 LLM 或向量语义检索。预算只统计字数并在超限时提示。旧版 A/soul 与单元化会分别统计；两者都超限会单独提示。总 Prompt 预算不足时回合会明确报错，而不是偷偷丢设定。','muted'));
+  body.append(help);
+  const capWarn=node('div');
+  if(info.over_legacy_cap)capWarn.append(node('p','旧版 A+soul 超限：'+info.legacy_chars+' 字 > '+info.persona_cap+' 字（仅提示，不裁切）','pill demo'));
+  if(info.over_unit_cap)capWarn.append(node('p','单元化单元超限：'+info.unit_chars+' 字 > '+info.unit_budget+' 字（仅提示，不裁切）','pill demo'));
+  if(info.over_all_caps)capWarn.append(node('p','旧版与单元化同时超限：请检查是否两套设定都过长。','pill demo'));
+  if(capWarn.childNodes.length)body.append(capWarn);
+  body.append(node('h3','人格单元'),node('p','按 scope（global 或 scene:…）、知悉边界、状态与时效过滤后全部拼接；不再按单元预算裁切。','muted'));
+  const holder=node('div');body.append(holder);
+  const editor=unitEditor(holder,info.units||[]);
+  const importer=card('LLM 转写导入单元','粘贴自然语言，或载入 A/soul.md 等 UTF-8 文本。生成后在下方审核、编辑或删除，点击「保存人格」后才保存；模式需自行选择。使用核心模型。');
+  const source=node('textarea');source.className='persona-text';source.setAttribute('aria-label','待转写的人设文本');
+  const upload=node('input');upload.type='file';upload.multiple=true;upload.accept='.md,.txt,text/plain,text/markdown';upload.setAttribute('aria-label','导入人设文本文件');
+  upload.addEventListener('change',async()=>{try{const parts=[];for(const f of upload.files)parts.push(new TextDecoder('utf-8',{fatal:true}).decode(await f.arrayBuffer()));source.value=parts.join('\n\n');}catch(e){notice('文件读取失败，请使用 UTF-8 文本。');}});
+  importer.append(upload,button('载入当前 A/soul 文本',()=>{source.value=Object.entries(editors).filter(([name])=>name==='soul.md'||name.startsWith('A_')).map(([,area])=>area.value).join('\n\n');}),source);
+  const count=field(importer,'生成单元条数（留空由模型判断，1–200）','','number');count.min='1';count.max='200';count.step='1';
+  count.setAttribute('data-persona-import-count','');
+  importer.append(button('由 LLM 转写并导入待审核单元',async()=>{
+    if(!source.value.trim())throw Error('请填写待转写的人设文本');
+    const n=count.value.trim()===''?null:Number(count.value);
+    if(n!==null&&(!Number.isInteger(n)||n<1||n>200))throw Error('单元条数须为 1 到 200 的整数，或留空');
+    const result=await api('/personas/'+encodeURIComponent(persona.id)+'/transcribe','POST',{text:source.value,count:n});
+    if(editor.value.length+result.units.length>200)throw Error('合并后超过 200 个单元，请先删减现有单元或减少生成条数');
+    editor.addDrafts(result.units);state.dirty=true;notice('已添加 '+result.units.length+' 个待审核单元，请在新增单元中编辑，审核后保存人格。');
+  }));
+  holder.before(importer);
+  const query=field(body,'按需预览匹配文本','');
+  const previewOut=node('div');const scene=field(body,'预览场景（如 private/group）',info.preview?.scene||'private');
+  const preview=button('预览渲染',async()=>{
+    const result=await api('/personas/'+encodeURIComponent(persona.id)+'/preview','POST',{units:editor.value,query:query.value,read_mode:previewReadMode.value,scene:scene.value.trim()||'private',...(budget.value?{unit_budget:Number(budget.value)}:{})});
+    const render=result.render;const warnings=[];
+    if(result.over_legacy_cap)warnings.push('旧版 A+soul 超限 '+result.legacy_chars+' > '+result.persona_cap);
+    if(result.over_unit_cap)warnings.push('单元化超限 '+result.unit_chars+' > '+result.budget);
+    if(result.over_all_caps)warnings.push('旧版与单元化同时超限');
+    previewOut.replaceChildren(node('p','渲染 '+render.text.length+' 字 / 单元预算 '+(result.budget??'不限')+' · 选用 '+render.unit_ids.length+' 单元 · 过滤 '+render.filtered.length+' · 裁剪 '+render.truncated.length+(warnings.length?' · '+warnings.join('；'):''),'muted'),node('pre','' +render.text),jsonBox({selected:render.unit_ids,filtered:render.filtered,truncated:render.truncated,render_hash:render.render_hash}));
+  });
+  body.append(preview,previewOut);
+  body.append(button('保存人格',async()=>{
+    const files=Object.fromEntries(Object.entries(editors).map(([name,area])=>[name,area.value]));
+    const trigger_names=trig.value.split(',').map(x=>x.trim()).filter(Boolean);
+    const units=editor.value;
+    // One save button covers the whole persona. Units are saved even in legacy mode,
+    // but the mode is never switched implicitly; only the explicit mode control does.
+    const saved=await api('/personas/'+encodeURIComponent(persona.id),'PUT',{files,trigger_names,persona_mode:mode.value,unit_budget:budget.value.trim()===''?'':Number(budget.value),...(units.length?{units}:{})});
+    // Keep this expanded editor mounted instead of collapsing the entire page.
+    const importText=source.value,importCount=count.value;
+    body.replaceChildren();
+    personaEditorBody(body,persona,saved);
+    body.querySelector('[aria-label="待转写的人设文本"]').value=importText;
+    body.querySelector('[data-persona-import-count]').value=importCount;
+    if(mode.value==='unitized')notice('人格与 '+units.length+' 个单元已保存（单元化），下一轮生效。');
+    else if(units.length)notice('人格与 '+units.length+' 个单元已保存；当前仍是旧版 A+soul 模式，单元不会参与渲染，切换到单元化后生效。');
+    else notice('人格已保存，下一轮生效。');
+  },'primary'));
+}
+async function subjectsPanel(host){
+  const section=card('聊天对象档案 user.md','资料按聊天对象绑定，不属于任何角色；群聊默认按群+发言者隔离，昵称变更不改变归属。');
+  let subjects=[],current='';try{subjects=await api('/subjects');}catch(e){section.append(node('p','无法加载聊天对象：'+e.message,'muted'));}
+  const search=field(section,'搜索（平台/展示名/主体 ID）','');
+  const kind=selectField(section,'分类',[{value:'',label:'全部'},{value:'web-private',label:'Web 私聊'},{value:'qq-private',label:'QQ 私聊'},{value:'qq-group',label:'QQ 群聊'}],'');
+  const list=node('div');section.append(list);
+  const editor=card('编辑档案');const title=node('p','先选择一个聊天对象。','muted');
+  const text=node('textarea');text.className='persona-text';text.setAttribute('aria-label','聊天对象档案正文');
+  const version=node('p','','muted');const statusLine=node('p','','muted');
+  const save=button('保存档案',async()=>{if(!current)throw Error('请先选择聊天对象');const result=await api('/subjects/'+encodeURIComponent(current),'PUT',{text:text.value});notice('档案已保存（版本 '+result.version+'），下一轮生效。');subjects=await api('/subjects');draw();},'primary');
+  const remove=button('禁用档案',async()=>{if(!current)return;if(!confirm('禁用该聊天对象的档案？'))return;await api('/subjects/'+encodeURIComponent(current),'DELETE');notice('档案已禁用。');subjects=await api('/subjects');current='';draw();},'danger');
+  const restore=button('恢复档案',async()=>{if(!current)throw Error('请先选择聊天对象');await api('/subjects/restore','POST',{subject_id:current});notice('档案已恢复。');subjects=await api('/subjects');draw();});
+  editor.append(title,statusLine,version,node('label','档案正文（该对象自己的信息，只用于理解此用户）'),text,save,remove,restore);
+  const create=card('新建空档案','仅在已知规范化 subject ID 时使用；普通档案由聊天对象列表选择编辑。');
+  const sid=field(create,'subject ID', '');create.append(button('创建空档案',async()=>{const value=sid.value.trim();if(!value)throw Error('请填写 subject ID');await api('/subjects','POST',{subject_id:value,text:''});subjects=await api('/subjects');current=value;text.value='';notice('已创建空档案');draw();}));
+  const merge=card('合并/改绑','把一个对象档案并入另一个对象；已存在的目标正文优先，冲突会提示但不静默覆盖。');
+  const source=selectField(merge,'源对象',[{value:'',label:'选择源'}],'');const target=selectField(merge,'目标对象',[{value:'',label:'选择目标'}],'');
+  merge.append(button('预览并合并',async()=>{if(!source.value||!target.value)throw Error('请选择源与目标');if(source.value===target.value)throw Error('源与目标不能相同');const targetId=target.value;if(!confirm('把源对象档案合并到目标对象？源档案会保留审计记录。'))return;const result=await api('/subjects/merge','POST',{source:source.value,target:targetId});notice(result.conflict?'已合并；两边正文不同，目标正文保留。':'已合并。');subjects=await api('/subjects');await selectSubject(targetId);}));
+  function draw(){
+    const query=search.value.trim().toLowerCase(),filter=kind.value;
+    const rows=subjects.filter(s=>{const category=s.channel==='web'?'web-private':(s.channel==='qq'||s.channel==='napcatqq')?(s.conversation_type==='group'?'qq-group':'qq-private'):'';if(filter&&category!==filter)return false;return !query||[s.channel,s.display_name,s.subject_id,s.conversation_id].some(v=>String(v||'').toLowerCase().includes(query));});
+    list.replaceChildren();
+    for(const s of rows){const row=node('div',undefined,'row between');row.append(node('strong',s.display_name||s.platform_user_id),node('span',(s.channel||'?')+' · '+s.conversation_type+' · '+(s.has_profile?'档案 v'+s.profile_version+(s.deleted?'（已禁用）':''):'尚无档案'),'muted'),button('编辑',()=>selectSubject(s.subject_id)));list.append(row);}
+    if(!rows.length)list.append(node('p','没有匹配的聊天对象；收到 Web/QQ 消息后会出现在这里。','muted'));
+    const options=[...subjects.filter(s=>!s.deleted&&s.has_profile).map(s=>({value:s.subject_id,label:(s.display_name||s.platform_user_id)+' · '+s.subject_id}))];
+    const chosen=subjects.find(s=>s.subject_id===current);
+    const placeholder=(label)=>{const option=node('option',label);option.value='';return option;};
+    source.replaceChildren(placeholder('选择源'));target.replaceChildren(placeholder('选择目标'));
+    for(const option of options){for(const select of [source,target]){const el=node('option',option.label);el.value=option.value;select.append(el);}}
+    title.textContent=chosen?(chosen.display_name+' · '+chosen.channel+' · '+chosen.conversation_type):'先选择一个聊天对象。';
+    version.textContent=chosen?'主体 ID：'+chosen.subject_id+' · 档案版本 '+(chosen.profile_version||0)+(chosen.deleted?' · 已禁用':''):'';
+    statusLine.textContent=chosen&&!chosen.has_profile?'该对象尚无档案；保存后会按对象独立存储。':'';
+    text.value=chosen?text.value:'';text.disabled=!chosen;
+  }
+  async function selectSubject(id){current=id;const detail=await api('/subjects/'+encodeURIComponent(id));text.value=detail.text||'';draw();}
+  host.append(section,editor,create,merge);draw();
+}
+
+const views={
+ async overview(host){const [s,usage]=await Promise.all([api('/status'),api('/usage')]);const hero=node('div',undefined,'hero');hero.append(node('span','核心已就绪','pill'),node('h2','和邦多利角色聊天'));hero.append(button('开始对话 →',()=>{location.hash='chat';}));host.append(hero);const grid=node('div',undefined,'grid');for(const [name,value,desc] of [['对话回合',s.turns],['会话',s.conversations],['正在处理',s.active_turns]]){const c=card(name,desc);c.append(node('div',String(value),'stat'));grid.append(c);}if(s.demo){const c=card('当前使用演示模型','无需密钥即可验证核心、人格与插件；在核心配置中添加 OpenAI-compatible 提供商后开始真实聊天。');c.classList.add('wide');grid.append(c);}if(s.recent_errors.length||s.failed_commits.length){const c=card('近期异常');for(const e of s.recent_errors)c.append(node('p',e.turn_id+' · '+e.outcome,'muted'));for(const tid of s.failed_commits)c.append(button('仅重试提交 '+tid.slice(0,8),async()=>{await api('/turns/'+tid+'/retry-commit','POST');await render();}));c.classList.add('wide');grid.append(c);}const usageCard=card('Token 消耗','按最近保存的回合 trace 汇总；包含主模型、Agent 轮次和辅助任务。');usageCard.classList.add('wide');const totals=usage.total||{};const statRow=node('div',undefined,'usage-stats');for(const [label,value] of [['总 Token',totals.total||0],['输入',totals.prompt||0],['输出',totals.completion||0]]){const box=node('div',undefined,'usage-stat');box.append(node('strong',String(value)),node('span',label));statRow.append(box);}usageCard.append(statRow);
+const convTable=node('table');const head=node('tr');for(const label of ['会话','回合','输入','输出','合计'])head.append(node('th',label));convTable.append(head);for(const row of (usage.by_conversation||[]).slice(0,8)){const tr=node('tr');tr.append(node('td',row.conversation_title||row.conversation_key.slice(0,16)),node('td',String(row.turns)),node('td',String(row.prompt)),node('td',String(row.completion)),node('td',String(row.total)));convTable.append(tr);}usageCard.append(convTable);const callDetail=node('details');callDetail.append(node('summary','最近单次调用'));const callTable=node('table');const ch=node('tr');for(const label of ['时间','会话','类型','输入','输出','合计'])ch.append(node('th',label));callTable.append(ch);for(const row of (usage.calls||[]).slice(0,12)){const tr=node('tr');tr.append(node('td',new Date(row.created_at*1000).toLocaleTimeString()),node('td',(row.conversation_title||'').slice(0,18)),node('td',row.task||row.kind),node('td',String(row.prompt)),node('td',String(row.completion)),node('td',String(row.total)));callTable.append(tr);}callDetail.append(callTable);usageCard.append(callDetail);grid.append(usageCard);host.append(grid);},
+ async chat(host){state.conversations=await api('/conversations');state.personas=await api('/personas');if(!state.conversations.length){await api('/conversations','POST',{});state.conversations=await api('/conversations');}if(!state.conversations.some(c=>c.key===state.conversation))state.conversation=state.conversations[0].key;const layout=node('div',undefined,'chat-layout');const sessions=card('会话');sessions.classList.add('sessions');sessions.append(button('＋ 新会话',async()=>{const c=await api('/conversations','POST',{title:'会话 '+(state.conversations.length+1)});state.conversation=c.key;state.draft='';await render();}));for(const c of state.conversations){const row=node('div',undefined,'session-row');const pick=button(c.title,async()=>{state.draft=$('#message')?.value||'';state.conversation=c.key;state.draft='';await render();},'session'+(c.key===state.conversation?' selected':''));pick.title=c.title;pick.dataset.channel=c.channel||'web';const acts=node('div',undefined,'session-actions');acts.append(button('✎',async()=>{const title=prompt('重命名会话',c.title);if(title===null)return;const next=title.trim();if(!next)return;await api('/conversations/'+encodeURIComponent(c.key),'PUT',{title:next});state.conversations=await api('/conversations');await render();notice('会话已重命名。');},'session-action'));acts.append(button('✕',async()=>{if(!confirm('删除会话「'+c.title+'」？消息、回合和会话级记忆会被删除。'))return;await api('/conversations/'+encodeURIComponent(c.key),'DELETE');state.optimistic=state.optimistic.filter(x=>x.conversation!==c.key);state.active.delete(c.key);state.conversations=await api('/conversations');if(state.conversation===c.key)state.conversation=state.conversations[0]?.key||null;await render();notice('会话已删除。');},'session-action danger'));row.append(pick,acts);sessions.append(row);}const main=card();main.classList.add('chat-main');const toolbar=node('div',undefined,'chat-toolbar');const currentConversation=state.conversations.find(c=>c.key===state.conversation);const external=currentConversation?.can_send===false;toolbar.append(node('strong',external?'外部通道记录 · '+currentConversation.channel:'本地聊天室'));const select=node('select');select.setAttribute('aria-label','会话人格');select.disabled=external;const reset=node('option','跟随默认人格');reset.value='';select.append(reset);for(const p of state.personas){const o=node('option',p.name);o.value=p.id;select.append(o);}select.value=state.conversations.find(c=>c.key===state.conversation)?.persona||'';select.addEventListener('change',async()=>{try{await api('/personas/binding','PUT',{conversation_key:state.conversation,persona:select.value});notice('人格绑定已更新，下一轮生效。');}catch(e){notice(e.message);}});toolbar.append(select);if(currentConversation){const id=node('small','会话 ID：'+(currentConversation.policy_id||JSON.parse(currentConversation.key)[1]+':'+JSON.parse(currentConversation.key)[3]),'muted');id.title='主动回复白名单使用此 ID；会话改名不会改变 ID';toolbar.append(id);}const messages=node('div',undefined,'messages');messages.id='messages';const composer=node('div',undefined,'composer');const text=node('textarea');text.id='message';text.disabled=external;text.placeholder=external?'此会话来自外部通道，请在原通道发送消息。':'发送消息，开始对话…';text.setAttribute('aria-label','消息');text.value=state.draft;text.addEventListener('input',()=>state.draft=text.value);const controls=node('div',undefined,'row');const status=node('span','Enter 发送 · Shift+Enter 换行','hint');status.id='chat-status';const actions=node('div',undefined,'row');const stop=button('停止',async()=>{const tid=state.active.get(state.conversation);if(tid&&tid!=='submitting')await api('/turns/'+tid+'/cancel','POST');},'danger');stop.id='stop';const send=button('发送 ↑',sendMessage,'primary');send.id='send';send.dataset.managed='1';text.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send.click();}});actions.append(stop,send);controls.append(status,actions);const files=node('input');files.type='file';files.multiple=true;files.accept='image/*,audio/*';
+files.addEventListener('change',async()=>{try{for(const file of files.files){const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(file);});const saved=await api('/media','POST',{mime:file.type,data});pendingMedia.push({type:file.type.startsWith('image/')?'image':'audio',id:saved.id,mime:file.type});}notice('附件已保存：'+pendingMedia.length);}catch(e){notice(e.message);}});
+composer.append(text,files,controls);main.append(toolbar,messages,composer);layout.append(sessions,main);host.append(layout);await loadMessages();updateChatControls();},
+ async config(host){
+  const response=await api('/config');
+  const values=response.values;
+  state.config=values;
+  const stack=node('div',undefined,'stack');
+  const models=card('模型提供商','开启主回复或辅助用途，按列表顺序调用。超时后临时拉黑并选择下一个。');
+  const core={value:''};
+  const list=node('div');models.append(list);
+  function provider(p){
+    const c=node('div',undefined,'provider');
+    const fs=node('div',undefined,'fields');const refs={};
+    for(const[k,l]of [['id','标识'],['model','模型名称'],['base_url','Base URL'],['key_env','密钥环境变量名（可选）']])refs[k]=field(fs,l,p[k]||'');
+    refs.api_key=field(fs,'API Key','','password');
+    refs.api_key.placeholder=p.api_key_configured?'已保存，留空保留原密钥':'粘贴 API Key';
+    refs.api_key.autocomplete='new-password';refs.api_key.spellcheck=false;
+    refs.key_env.placeholder='例如 DEEPSEEK_API_KEY';refs.key_env.autocomplete='off';
+    const clearLabel=node('label',undefined,'switch-row');const clear=node('input');clear.type='checkbox';clear.className='plugin-switch';clear.setAttribute('role','switch');
+    clearLabel.append(clear,document.createTextNode(' 清除已保存的 API Key（填写新值则替换）'));
+    c.clearKey=clear;c.refs=refs;
+    c.roleInputs=['main','auxiliary'].map(role=>{const input=switchField(fs,role==='main'?'主回复':'辅助',(p.roles||['main','auxiliary']).includes(role));input.value=role;return input;});
+    c.multimodal=switchField(fs,'支持多模态',p.multimodal);
+    fs.append(button('↑ 提高优先级',()=>{if(c.previousElementSibling)list.insertBefore(c,c.previousElementSibling);state.dirty=true;}),button('↓ 降低优先级',()=>{if(c.nextElementSibling)list.insertBefore(c.nextElementSibling,c);state.dirty=true;}));
+    const result=node('p','尚未测试。测试会发送一次最多 256 Token 的生成请求，可能产生少量费用。','muted');
+    result.setAttribute('role','status');result.setAttribute('aria-live','polite');
+    let revision=0;
+    c.addEventListener('input',()=>{revision++;result.textContent='配置已修改，请重新测试。';});
+    const test=button('测试可用性与 Token 速度',async()=>{
+      const version=revision;
+      test.textContent='正在测试…';result.textContent='正在连接并生成测试文本，请稍候…';
+      try{
+        const seconds=Number(timeout.value);
+        const body={provider:readProvider(c)};
+        if(Number.isFinite(seconds)&&seconds>=1&&seconds<=120)body.timeout=seconds;
+        const outcome=await api('/providers/test','POST',body);
+        result.textContent=version===revision?providerProbeSummary(outcome):'测试期间配置已修改，请重新测试当前配置。';
+      }catch(e){result.textContent=version===revision?'测试失败：'+e.message:'测试期间配置已修改，请重新测试当前配置。';}
+      finally{test.textContent='测试可用性与 Token 速度';}
+    });
+    c.append(fs,node('p',p.api_key_configured?'密钥状态：已保存。直接填写的新密钥优先于环境变量。':'密钥状态：未保存。可直接填写，也可留空并设置环境变量。','muted'),clearLabel,
+      test,result,button('移除此提供商',()=>{if(core.value===refs.id.value.trim())core.value='';c.remove();state.dirty=true;},'danger'));
+    list.append(c);
+  }
+  values.llm.providers.forEach(provider);
+  models.append(button('＋ 添加提供商',()=>{provider({id:'provider-'+(list.children.length+1),model:'',base_url:'https://api.openai.com/v1',key_env:''});state.dirty=true;}));
+  models.append(node('p','直接填写的密钥保存在本机 config.yaml 中，请妥善保管配置文件。日志会自动脱敏密钥。','muted'));
+  const settings=card('核心参数','同一用户跨会话共享身份；记忆、judge、主动开口等设置见对应管理页。');
+  const fields=node('div',undefined,'fields');const refs={};
+  for(const[key,label]of [['total','总 token 预算'],['persona','人格预算（固定值，超出时提示）'],['history','历史预算'],['history_rounds','历史轮数'],['minimum_rounds','保底轮数']])refs[key]=field(fields,label,values.budget[key],'number');
+  const skipSelfImages=switchField(fields,'不解析自己的图片（仍计入上下文轮数）',values.media.skip_self_images);
+  const imageCount=field(fields,'图片上下文数量（仅用户图片计数）',values.media.image_count,'number');
+  const prefixes=field(fields,'触发前缀（逗号分隔）',values.trigger.prefixes.join(','));
+  const timeout=field(fields,'模型超时（秒）',values.llm.timeout,'number');
+  const blacklist=field(fields,'超时拉黑秒数',values.llm.blacklist_seconds,'number');
+  const attempts=field(fields,'最多调用次数',values.llm.attempts,'number');settings.append(fields);settings.append(node('p','人格预算为固定提示值，不会自动扩容，也不会截断人格。长人格仍需足够的总预算，并为历史、动态上下文、工具及输出保留空间；预算采用区分中英文的 token 估计。','muted'));
+  const advanced=card('高级配置','完整 JSON 中不返回已保存的密钥；省略或留空 api_key 保留原值，clear_api_key: true 可清除。');
+  const details=node('details');details.append(node('summary','编辑完整配置'));
+  const editor=node('textarea');editor.className='config-json';editor.value=JSON.stringify(values,null,2);let advancedChanged=false;
+  editor.addEventListener('input',()=>{advancedChanged=true;state.dirty=true;});details.append(editor);advanced.append(details);
+  const save=button('校验并保存',async()=>{
+    let next;
+    if(advancedChanged){next=JSON.parse(editor.value);}else{
+      next=structuredClone(values);
+      next.llm.providers=[...list.children].map(readProvider);
+      next.media.image_count=Number(imageCount.value);
+      next.media.skip_self_images=skipSelfImages.checked;
+      next.llm.primary='';
+      next.llm.blacklist_seconds=Number(blacklist.value);
+      for(const[k,input]of Object.entries(refs))next.budget[k]=Number(input.value);
+      next.trigger.prefixes=prefixes.value.split(',').map(x=>x.trim()).filter(Boolean);
+      // Trigger names live with each persona.
+      next.llm.timeout=Number(timeout.value);next.llm.attempts=Number(attempts.value);
+    }
+    if(next.llm?.primary&&!next.llm.providers?.some(p=>p.id===next.llm.primary))next.llm.primary='';
+    for(const[index,p]of(next.llm?.providers||[]).entries()){
+      if(p.key_env&&!/^[A-Za-z_][A-Za-z0-9_]*$/.test(p.key_env))throw Error('第 '+(index+1)+' 个模型提供商：API Key 请填入直接输入框，环境变量名仅允许字母、数字和下划线。');
+    }
+    await api('/config','PUT',next);state.dirty=false;await render();notice('配置已保存，新回合生效。');
+  },'primary');
+  stack.addEventListener('input',()=>state.dirty=true);stack.append(models,settings,advanced,save);host.append(stack);
+ },
+ async personas(host){
+  host.className='stack';personaCreateForm(host);
+  const ps=await api('/personas');let def='';try{def=(await api('/personas/default')).default;}catch(e){def='';}
+  const top=card('默认人格');const fs=node('div',undefined,'fields');
+  const pick=selectField(fs,'默认人格',ps.map(p=>({value:p.id,label:p.name+' · '+p.id})),def);
+  top.append(fs,button('保存默认人格',async()=>{const value=await api('/personas/default','PUT',{persona:pick.value});
+  await render();notice('默认人格已更新为 '+value.default+'。');},'primary'));
+  host.append(top);
+  const config=(await api('/config')).values;
+  const reading=card('单元读取方式','适用于所有单元化人格；不影响 A/soul 模式。抽取部分单元时，身份、性格、说话方式、价值观与边界常驻，长期设定、状态和事件根据当前输入匹配。');
+  const readMode=selectField(reading,'选择读取方式',[{value:'all',label:'读取全部单元'},{value:'on_demand',label:'抽取部分单元（保留常驻单元）'}],config.persona.read_mode);
+  readMode.dataset.unitReadMode='true';
+  const threshold=field(reading,'匹配阈值（0～1，越高选取越少；不影响常驻单元）',config.persona.match_threshold,'number');threshold.min=0;threshold.max=1;threshold.step=.01;
+  reading.append(button('保存单元读取设置',async()=>{const next=(await api('/config')).values;next.persona.read_mode=readMode.value;next.persona.match_threshold=Number(threshold.value);await api('/config','PUT',next);await render();notice('读取方式已保存，新回合生效。');},'primary'));
+  // Mode is a per-persona, always-visible switch; the same control also exists in
+  // the expanded editor, but the collapsed list must not hide this decision.
+  const modeCard=card('人设模式','每个人格独立选择「旧版 A+soul」或「单元化」。切换保存后从下一回合生效；切换为单元化前需要至少一个 baseline 单元。');
+  const modeList=node('div',undefined,'stack');
+  for(const p of ps){
+    const row=node('div',undefined,'row between');
+    const info=node('div');info.append(node('strong',p.name),node('span',' · '+p.id+' · '+(p.persona_mode==='unitized'?'单元化':'旧版 A+soul'),'muted'));
+    const setMode=async mode=>{await api('/personas/'+encodeURIComponent(p.id),'PUT',{persona_mode:mode});
+      notice('已切换为 '+(mode==='unitized'?'单元化':'旧版 A+soul')+'，下一回合生效。');await render();};
+    row.append(info,button('旧版 A+soul',()=>setMode('legacy'),p.persona_mode==='legacy'?'primary':''),button('单元化',()=>setMode('unitized'),p.persona_mode==='unitized'?'primary':''));
+    modeList.append(row);
+  }
+  modeCard.append(modeList,reading);host.append(modeCard);
+  const grid=node('div',undefined,'grid');
+  for(const p of ps){const d=document.createElement('details');
+    d.className='card persona-card';
+    const summary=document.createElement('summary');
+    summary.append(node('strong',p.name),node('span',' · '+p.id+' · v'+p.version,'muted'));
+    if(p.id===def)summary.append(node('span','默认','pill'));
+    summary.append(node('span',' · 人设 '+p.persona_chars+' 字 · '+(p.persona_mode==='unitized'?'单元化 '+p.unit_count+' 个单元':'旧式 A+soul'),'muted'));
+    if(p.over_recommended)summary.append(node('span','超出建议字数（可正常保存）','pill demo'));
+    d.append(summary);const body=node('div',undefined,'persona-body');d.append(body);
+    d.addEventListener('toggle',async()=>{if(!d.open||d.dataset.loaded)return;d.dataset.loaded='1';
+      body.append(node('p','加载中…','muted'));
+      try{const info=await api('/personas/'+encodeURIComponent(p.id));
+        body.replaceChildren();personaEditorBody(body,p,info);
+      }catch(e){body.replaceChildren(node('p',e.message,'muted'));}});grid.append(d);}
+  host.append(grid);await subjectsPanel(host);},
+ async plugins(host){
+  host.className='stack';
+  const ps=await api('/plugins');
+  const versionText=value=>/^v/i.test(String(value))?String(value):'v'+value;
+  const pluginPersonas=await api('/personas');
+  const pluginConfig=await api('/config');
+  const stageMap={ingress:'S0 接入',normalize:'S1 归一化',session:'S2 身份',trigger:'S3 触发',context:'S4 上下文','prompt.compile':'S5 Prompt','llm.invoke':'S6 模型',validate:'S7 校验',delivery:'S8 分段',send:'S9 发送',commit:'S10 提交','commit.memory':'S10 记忆','commit.relation':'S10 关系','commit.audit':'S10 审计'};
+  const top=card('已加载插件','仅加载本地受信插件。点击插件卡片展开设置；保存或切换开关后立即应用，下一回合生效。');
+  top.append(button('重载全部插件',async()=>{await api('/plugins/reload','POST');await render();notice('插件已重载。');}));
+  host.append(top);
+  const list=node('div',undefined,'plugin-list');
+  function schemaField(parent,key,definition,value,path,readers){
+    const label=definition.title||key;const type=definition.type;
+    if(['conversations','plugin'].includes(definition['x-options-source'])){
+      const microphone=definition['x-options-source']==='plugin';
+      const input=selectField(parent,label,[{value:String(value??''),label:microphone?'正在读取选项…':(value||'请选择会话')}],String(value??''));
+      const refresh=async()=>{
+        const selected=input.value;
+        try{
+          const result=microphone?await api('/plugins/'+encodeURIComponent(definition['x-options-plugin'])+'/editor','POST',{operation:definition['x-options-operation']}):await api('/conversations');
+          if(result.status==='error')throw Error(result.error);
+          const options=microphone?[{value:String(definition.default??''),label:definition['x-options-default-label']||'使用默认选项'},...result[definition['x-options-items']||'items'].map(d=>({value:String(d.id),label:d.name}))]:[{value:'',label:'请选择现有会话'},...result.map(c=>({value:c.key,label:(c.title||'未命名会话')+' · '+JSON.parse(c.key)[1]+' · '+JSON.parse(c.key)[3]}))];
+          if(selected&&!options.some(o=>o.value===selected))options.push({value:selected,label:microphone?'原选项不可用，请重新选择':'原会话不可用，请重新选择'});
+          input.replaceChildren();for(const o of options){const item=node('option',o.label);item.value=o.value;input.append(item);}input.value=selected;
+        }catch(e){
+          input.replaceChildren();const unavailable=node('option',microphone?e.message:'会话列表读取失败，请刷新');unavailable.value=selected;input.append(unavailable);
+        }
+      };
+      parent.append(button(microphone?'刷新选项':'刷新会话',refresh));refresh();
+      readers.push({path,read:()=>microphone&&type==='integer'?Number(input.value):input.value});return;
+    }
+    if(definition.description)parent.append(node('p',definition.description,'muted'));
+    if(definition['x-options-source']==='channels'){
+      const input=field(parent,label,Array.isArray(value)?value.join(','):value||'');
+      const hint=node('p','正在读取现有频道…','muted');parent.append(hint);
+      const refresh=async()=>{try{const channels=await api('/channels');hint.textContent='现有频道：'+channels.join(', ')+'（含已注册及历史输入频道）';}catch(e){hint.textContent='频道列表读取失败：'+e.message;}};
+      parent.append(button('刷新现有频道',refresh));refresh();
+      const timer=setInterval(()=>{if(!hint.isConnected){clearInterval(timer);return;}refresh();},5000);
+      readers.push({path,read:()=>input.value.split(/[,，]/).map(s=>s.trim()).filter(Boolean).join(',')});return;
+    }
+    if(definition['x-options-source']==='models'){
+      const options=pluginModelOptions(pluginConfig,value);
+      if(definition['x-model-default-label'])options[0].label=definition['x-model-default-label'];
+      const input=selectField(parent,label,options,value||'');readers.push({path,read:()=>input.value});return;
+    }
+    if(definition['x-options-source']==='personas'){
+      const options=[{value:'默认人格',label:'默认人格（跟随核心默认设置）'},...pluginPersonas.map(p=>({value:p.id,label:p.name+' · '+p.id}))];
+      if(value&&value!=='默认人格'&&!pluginPersonas.some(p=>p.id===value))options.push({value,label:value+'（已不可用，请重新选择）'});
+      const input=selectField(parent,label,options,value||'默认人格');readers.push({path,read:()=>input.value});return;
+    }
+    if(definition['x-line-separated']){
+      const l=node('label',label);const input=node('textarea');input.rows=5;input.value=Array.isArray(value)?value.join('\n'):(value??'');if(definition.maxLength)input.maxLength=definition.maxLength;l.append(input);parent.append(l);readers.push({path,read:()=>type==='array'?input.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean):input.value});return;
+    }
+    if(type==='boolean'){const l=node('label',undefined,'switch-row');const input=node('input');input.type='checkbox';input.className='plugin-switch';input.checked=!!value;l.append(input,document.createTextNode(label));parent.append(l);readers.push({path,read:()=>input.checked});return;}
+    if(type==='integer'||type==='number'){const input=field(parent,label,value,'number');if(definition.minimum!==undefined)input.min=definition.minimum;if(definition.maximum!==undefined)input.max=definition.maximum;input.step=type==='integer'?'1':'any';readers.push({path,read:()=>type==='integer'?parseInt(input.value,10):Number(input.value)});return;}
+    if(definition.enum){const input=selectField(parent,label,definition.enum,value);readers.push({path,read:()=>input.value});return;}
+    if(type==='string'&&((definition.maxLength||0)>200||['addition','reply','prompt','description','content'].includes(key))){
+      const l=node('label',label);const input=node('textarea');input.dataset.configKey=key;input.value=value??'';if(definition.maxLength)input.maxLength=definition.maxLength;l.append(input);parent.append(l);readers.push({path,read:()=>input.value});return;
+    }
+    if(type==='array'||type==='object'){
+      const l=node('label',label+'（JSON）');const input=node('textarea');input.className='config-json';input.value=JSON.stringify(value??(type==='array'?[]:{}),null,2);l.append(input);parent.append(l);readers.push({path,read:()=>JSON.parse(input.value)});return;
+    }
+    const input=field(parent,label,value??'');input.dataset.configKey=key;if(definition.maxLength)input.maxLength=definition.maxLength;readers.push({path,read:()=>input.value});
+  }
+  function schemaFields(parent,schema,values,readers,prefix=''){
+    const grouped=new Set();
+    for(const section of schema?.['x-ui-groups']||[]){
+      const properties={};
+      for(const key of section.fields||[])if(schema.properties?.[key]&&!grouped.has(key)){properties[key]=schema.properties[key];grouped.add(key);}
+      if(!Object.keys(properties).length)continue;
+      const group=node('fieldset');group.className=section.border?'plugin-settings-section':'plugin-borderless';group.append(node('legend',section.title));
+      const inner=node('div',undefined,'fields');schemaFields(inner,{properties},values,readers,prefix);group.append(inner);parent.append(group);
+    }
+    for(const [key,definition] of Object.entries(schema?.properties||{})){
+      if(grouped.has(key))continue;
+      const path=prefix?prefix+'.'+key:key;
+      if(definition.type==='object'&&definition.properties){const group=node('fieldset');if(definition['x-borderless'])group.className='plugin-borderless';group.append(node('legend',definition.title||key));const inner=node('div',undefined,'fields');schemaFields(inner,definition,values?.[key]??{},readers,path);group.append(inner);parent.append(group);}
+      else {
+        const item=node('div',undefined,'plugin-setting');
+        schemaField(item,key,{...definition,description:undefined},values?.[key]??definition.default??'',path,readers);
+        if(definition.description)item.append(node('p',definition.description,'muted plugin-setting-description'));
+        parent.append(item);
+      }
+    }
+  }
+  function readValues(readers){const result={};for(const item of readers){const parts=item.path.split('.');let target=result;for(const part of parts.slice(0,-1))target=target[part]=target[part]||{};target[parts[parts.length-1]]=item.read();}return result;}
+  for(const p of ps){
+    const d=document.createElement('details');d.className='plugin-card';d.dataset.pluginId=p.id;
+    const summary=node('summary');const title=node('div',undefined,'plugin-title');title.append(node('strong',p.name),node('span',' · '+p.id+' · '+versionText(p.version),'muted'));summary.append(title);const state=node('span',p.state==='enabled'?'已启用':'已停用','pill '+(p.state==='enabled'?'enabled':'disabled'));summary.append(state);
+    if(p.attach&&p.attach.length)summary.append(node('span',p.attach.length+' 个挂载点','hint'));
+    d.append(summary);
+    const body=node('div',undefined,'plugin-body');if(p.description)body.append(node('p',p.description,'muted'));if(p.error)body.append(node('p',p.error,'muted'));
+    const readers=[];const fields=node('div',undefined,'fields');schemaFields(fields,p.config_schema,p.config||{},readers);
+    if(!readers.length)body.append(node('p','此插件没有可配置项。','muted'));else body.append(fields);
+    if(p.attach&&p.attach.length){const attach=node('div',undefined,'plugin-attach');attach.append(node('p','挂载点：','muted'));for(const a of p.attach)attach.append(node('span',(stageMap[a.stage]||a.stage)+' · '+a.op+' · '+a.phase,'pill'));body.append(attach);}
+    const actions=node('div',undefined,'row');
+    const saveStatus=node('p','','plugin-save-status');saveStatus.setAttribute('role','status');
+    let saving=false;
+    async function persist(enabled){
+      if(saving)return;
+      saving=true;saveButton.disabled=true;toggleButton.disabled=true;saveStatus.textContent='正在校验并保存设置…';
+      try{
+        const config=readValues(readers);
+        saveStatus.textContent='正在保存并应用配置，请稍候…';
+        await api('/plugins','PUT',{id:p.id,enabled,config});
+        p.config=config;p.state=enabled?'enabled':'disabled';
+        state.textContent=enabled?'已启用':'已停用';state.className='pill '+(enabled?'enabled':'disabled');
+        toggleButton.textContent=enabled?'停用':'启用';
+        saveStatus.textContent='设置已保存并应用，下一回合生效。';notice(p.name+' 设置已保存。');
+      }catch(e){saveStatus.textContent='保存失败：'+e.message;throw e;}
+      finally{saving=false;saveButton.disabled=false;toggleButton.disabled=false;}
+    }
+    const saveButton=button('保存设置并应用',()=>persist(p.state==='enabled'),'primary');
+    const toggleButton=button(p.state==='enabled'?'停用':'启用',()=>persist(p.state!=='enabled'),p.state==='enabled'?'danger':'');
+    actions.append(saveButton,toggleButton);
+    body.append(actions,saveStatus);d.append(body);list.append(d);
+  }
+  host.append(list);
+},
+ async flow(host){
+  host.className='stack';
+  const box=node('div');
+  let openPromptNodes=new Set();
+  async function draw(){
+    if(box.querySelector('[data-prompt-key]'))openPromptNodes=new Set([...box.querySelectorAll('details[data-prompt-key][open]')].map(n=>n.dataset.promptKey));
+    const data=await api('/flow');
+    box.replaceChildren();
+    const active=new Set((data.active||[]).map(x=>x.stage));
+    const intro=card('当前运行流程');
+    box.append(intro);
+    const layout=node('div',undefined,'flow-layout');
+    const input=card('输入');input.classList.add('flow-side');
+    for(const name of data.inputs)input.append(node('div','⇢ '+name,'flow-channel'));
+    for(const p of data.plugins.filter(p=>p.state==='enabled'&&p.attach.some(a=>a.stage==='ingress')))input.append(node('div','插件：'+p.name,'flow-plugin'));
+    layout.append(input);
+    const pipeline=card('S0 → S10');pipeline.classList.add('flow-main');
+    const stages=node('div',undefined,'flow-stages');
+    for(const stage of data.stages){const item=node('div',undefined,'flow-stage'+(active.has(stage.stage)?' active':''));item.append(node('strong',stage.id),node('span',stage.label),node('small',stage.stage));const hooks=[];for(const p of data.plugins.filter(p=>p.state==='enabled'))for(const a of p.attach)if(a.stage===stage.stage||(stage.stage==='commit'&&a.stage.startsWith('commit.')))hooks.push(p.name+' · '+a.op+' · '+a.phase);for(const hook of hooks)item.append(node('div',hook,'flow-plugin'));stages.append(item);}pipeline.append(stages);layout.append(pipeline);
+    const output=card('输出');output.classList.add('flow-side');
+    for(const name of data.outputs)output.append(node('div','⇢ '+name,'flow-channel'));
+    for(const p of data.plugins.filter(p=>p.state==='enabled'&&p.attach.some(a=>a.stage==='send')))output.append(node('div','插件：'+p.name,'flow-plugin'));
+    layout.append(output);box.append(layout);
+    const promptCard=card('主回复 Prompt 拼接结构','这是交给主回复模型的消息顺序与内容布局。无任务运行时也可查看；planner、识图和其他辅助任务不会替换此视图。');
+    const assembly=node('ol');
+    for(const block of data.reply_prompt_assembly||[]){const li=node('li');li.append(node('strong',block.label));const children=node('ul');for(const label of block.children)children.append(node('li',label));li.append(children);assembly.append(li);}promptCard.append(assembly);
+    const packet=data.main_prompt;
+    if(!packet){promptCard.append(node('p','尚无主回复请求。上方为核心拼接布局；发送消息后，下方会展示最近一次实际请求。','muted'));}
+    else {
+      promptCard.append(node('h3',packet.is_demo?'最近一次主回复演示请求（未连接真实模型）':'最近一次主回复请求'),node('p','回合 '+packet.turn_id+' · 按 messages 数组顺序排列；工具定义与 messages 并列。','muted'));
+      function detail(key,label){const d=node('details');d.dataset.promptKey=key;d.open=openPromptNodes.has(key);d.append(node('summary',label));return d;}
+      for(const message of packet.structure.messages){const d=detail('message-'+message.index,'messages['+message.index+'] · '+message.role+' · 约 '+(message.estimated_tokens??'未知')+' tokens');
+        for(const part of message.parts){const block=node('div',undefined,'card');block.append(node('strong',part.label),node('p','内容区间 '+part.start+'–'+part.end+' · 约 '+part.estimated_tokens+' tokens','muted'),node('pre',part.text));d.append(block);}
+        if(!message.parts.length)d.append(node('pre',JSON.stringify(message.message.content,null,2)));
+        if(message.message.tool_calls)d.append(node('pre',JSON.stringify({tool_calls:message.message.tool_calls},null,2)));
+        if(message.message.tool_call_id)d.append(node('p','tool_call_id: '+message.message.tool_call_id,'muted'));
+        promptCard.append(d);
+      }
+      const tools=detail('tools','tools · '+packet.tools.length+' 个工具定义');tools.append(node('pre',JSON.stringify(packet.tools,null,2)));promptCard.append(tools);
+      const raw=detail('wire','完整 messages、tools 与生成参数');raw.append(node('pre',JSON.stringify({messages:packet.messages,tools:packet.tools,...packet.params},null,2)));promptCard.append(raw);
+    }
+    box.append(promptCard);
+    const pluginList=card('已启用插件的挂载点');for(const p of data.plugins.filter(p=>p.state==='enabled')){const row=node('div',undefined,'flow-plugin-row');row.append(node('strong',p.name));row.append(node('span',p.attach.length?p.attach.map(a=>a.stage+'/'+a.op+'/'+a.phase).join(' · '):'能力插件（channel/tool/memory）','muted'));pluginList.append(row);}if(!data.plugins.some(p=>p.state==='enabled'))pluginList.append(node('p','当前没有启用的插件。','muted'));box.append(pluginList);
+    const links=card('插件连接关系');
+    const stageIndex={ingress:0,normalize:1,session:2,trigger:3,context:4,'prompt.compile':5,'llm.invoke':6,validate:7,delivery:8,send:9,commit:10};
+    let linkCount=0;for(const p of data.plugins.filter(p=>p.state==='enabled'))for(const a of p.attach){const index=stageIndex[a.stage];const from=index===0?'输入':'S'+(index-1);const to=index===10?'S10':index===9?'输出':'S'+index;links.append(node('div',p.name+'：'+from+' → '+to+'（'+a.op+' / '+a.phase+'）','flow-link'));linkCount++;}
+    if(!linkCount)links.append(node('p','当前没有启用插件挂载。','muted'));box.append(links);
+    if(data.active&&data.active.length){const live=card('实时');for(const a of data.active)live.append(node('p','回合 '+a.turn_id.slice(0,10)+' 正在执行 '+a.stage,'muted'));box.append(live);}
+  }
+  host.append(box);await draw();state.flowTimer=setInterval(()=>{if(state.page==='flow')draw().catch(()=>{});},2000);
+ },
+ async trace(host){
+  host.className='stack';
+  const traces=await api('/traces');
+  const stageNames={ingress:'S0 接入',normalize:'S1 归一化',session:'S2 身份',trigger:'S3 触发',context:'S4 上下文','prompt.compile':'S5 Prompt','llm.invoke':'S6 模型',validate:'S7 校验',delivery:'S8 分段',send:'S9 发送',commit:'S10 提交'};
+  const layout=node('div',undefined,'trace-layout');
+  const list=card('近期回合','左侧是易读摘要，点击后右侧显示阶段、插件与用量明细。');list.classList.add('trace-list');
+  const detail=card('回合详情');const body=node('div');detail.append(body);
+  async function show(t){
+    body.replaceChildren(node('p','加载中…','muted'));
+    const raw=await api('/traces/'+t.turn_id);const panel=node('div',undefined,'stack');
+    const head=node('div',undefined,'trace-head');head.append(node('span',t.outcome,'pill '+t.outcome),node('strong',t.conversation_title||'本地会话'),node('span',new Date(t.created_at*1000).toLocaleString(),'muted'));panel.append(head);
+    if(t.user_text)panel.append(node('p','用户：'+t.user_text,'trace-user'));
+    const token=node('p','Token：输入 '+(t.tokens?.prompt||0)+' · 输出 '+(t.tokens?.completion||0)+' · 合计 '+(t.tokens?.total||0),'muted');panel.append(token);
+    const timeline=node('div',undefined,'trace-timeline');const stages=raw.filter(e=>e.event==='stage');for(const e of stages){const row=node('div',undefined,'trace-line');row.append(node('strong',stageNames[e.stage]||e.stage));if(e.latency_ms!==undefined)row.append(node('span',e.latency_ms+' ms','muted'));if(e.status)row.append(node('span',e.status,'muted'));timeline.append(row);}panel.append(timeline);
+    const pluginEvents=raw.filter(e=>e.event==='plugin');if(pluginEvents.length){const box=card('插件');for(const e of pluginEvents)box.append(node('div',e.stage+' · '+(e.plugin_id||'')+' · '+e.op+' · '+(e.changed?'修改':'未改')+' · '+(e.latency_ms||0)+' ms','trace-line'));panel.append(box);}
+    const hasAgent=raw.some(e=>e.event==='agent.model'&&e.usage);const usageEvents=raw.filter(e=>e.usage&&!(hasAgent&&e.event==='usage'));if(usageEvents.length){const box=card('调用用量');for(const e of usageEvents){const u=e.usage||{};box.append(node('div',(e.task||e.event)+' · 输入 '+(u.prompt_tokens||0)+' · 输出 '+(u.completion_tokens||0)+' · 合计 '+(u.total_tokens||((u.prompt_tokens||0)+(u.completion_tokens||0))),'trace-line'));}panel.append(box);}
+    const rawBox=node('details');rawBox.append(node('summary','原始 trace JSON'));rawBox.append(node('pre',JSON.stringify(raw,null,2)));panel.append(rawBox);body.replaceChildren(panel);
+  }
+  for(const t of traces){const item=button('',async()=>show(t),'trace-item');const title=node('div',undefined,'trace-summary-title');title.append(node('strong',new Date(t.created_at*1000).toLocaleString()),node('span',t.outcome,'pill '+t.outcome));item.append(title,node('div',(t.conversation_title||'本地会话')+(t.tokens?' · '+(t.tokens.total||0)+' tok':''),'trace-summary-meta'),node('div',t.user_text||'（无用户文本）','trace-summary-user'));list.append(item);}
+  if(!traces.length)list.append(node('p','还没有回合记录。','muted'));
+  layout.append(list,detail);host.append(layout);if(traces.length)await show(traces[0]);
+ }
+};
+function updateChatControls(){const external=state.conversations.find(c=>c.key===state.conversation)?.can_send===false;const tid=state.active.get(state.conversation);const submitting=tid==='submitting';const busy=!!tid&&!submitting;if($('#send'))$('#send').disabled=external||!!tid;if($('#stop'))$('#stop').disabled=!busy;if($('#chat-status'))$('#chat-status').textContent=external?'外部会话仅供查看，请从原通道发送消息':busy?'正在处理… 可停止当前回合':submitting?'正在发送…':'Enter 发送 · Shift+Enter 换行';}
+function pendingBubble(item){const b=node('div',item.text,'bubble user pending'+(item.failed?' failed':''));b.append(node('small','你 · '+(item.failed?'未提交':'发送中…')));return b;}
+function appendPending(item){const host=$('#messages');if(!host||state.conversation!==item.conversation||$('#pending-'+item.id))return;const empty=host.querySelector('.empty');if(empty)empty.remove();const b=pendingBubble(item);b.id='pending-'+item.id;host.append(b);host.scrollTop=host.scrollHeight;}
+async function loadMessages(){
+  if(state.page!=='chat'||!$('#messages'))return;
+  const cid=state.conversation;
+  const msgs=await api('/messages?conversation_key='+encodeURIComponent(cid));
+  if(cid!==state.conversation||!$('#messages'))return;
+  const pending=state.optimistic.filter(o=>o.conversation===cid).filter(o=>!(o.turnId&&msgs.some(m=>m.turn_id===o.turnId)));
+  state.optimistic=state.optimistic.filter(o=>o.conversation!==cid).concat(pending);
+  const host=$('#messages');host.replaceChildren();
+  if(!msgs.length&&!pending.length){const e=node('div',undefined,'empty');e.append(node('strong','你好，今天想聊些什么？'),node('div','每个会话都拥有独立的上下文。'));host.append(e);}
+  for(const m of msgs){const b=node('div',m.content,'bubble '+m.role);for(const a of m.attachments||[]){const media=node(a.type==='image'?'img':'audio');media.src='/api/v1/media/'+a.id;media.style.maxWidth='100%';if(a.type==='audio')media.controls=true;b.append(media);}b.append(node('small',(m.role==='user'?'你':m.persona)+' · '+new Date(m.created_at*1000).toLocaleTimeString()+(m.receipt?' · '+m.receipt.status+(m.source==='proactive'?' · 主动':'')+(m.emotion?' · '+m.emotion:''):'')));host.append(b);}
+  for(const item of pending){const b=pendingBubble(item);b.id='pending-'+item.id;host.append(b);}
+  host.scrollTop=host.scrollHeight;
+}
+async function sendMessage(){
+  if(state.conversations.find(c=>c.key===state.conversation)?.can_send===false){notice('请从原通道发送消息。');return;}
+  const input=$('#message');
+  if(!input||(!input.value.trim()&&!pendingMedia.length)||state.active.has(state.conversation)){updateChatControls();return;}
+  const cid=state.conversation;const text=input.value;
+  const item={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),turnId:null,conversation:cid,text,failed:false};
+  state.optimistic.push(item);state.active.set(cid,'submitting');
+  input.value='';state.draft='';appendPending(item);updateChatControls();
+  try{
+    const r=await api('/turns','POST',{conversation_key:cid,text,attachments:pendingMedia});pendingMedia.length=0;
+    item.turnId=r.turn_id;state.active.set(cid,r.turn_id);updateChatControls();pollTurn(cid,r.turn_id);
+  }catch(e){
+    state.optimistic=state.optimistic.filter(x=>x!==item);state.active.delete(cid);
+    input.value=text;state.draft=text;await loadMessages().catch(()=>{});notice(e.message);updateChatControls();
+  }
+}
+async function pollTurn(cid,tid){
+  try{
+    for(;;){
+      await new Promise(r=>setTimeout(r,450));
+      const result=await api('/turns/'+tid);
+      if(result.outcome==='running')continue;
+      state.active.delete(cid);
+      if(state.page==='chat'&&state.conversation===cid){
+        if(result.outcome!=='ok'){
+          const item=state.optimistic.find(o=>o.turnId===tid);
+          if(item)item.failed=true;
+        }
+        await loadMessages();updateChatControls();
+        if(result.outcome!=='ok')notice('回合状态：'+result.outcome+(result.error?' · '+result.error:''));
+        const receipts=result.committed?.receipts||[];
+        if(receipts.some(r=>r.status!=='delivered'))notice('部分分段未确认送达：'+receipts.map(r=>r.status).join('、'));
+      }
+      refreshStatus().catch(()=>{});return;
+    }
+  }catch(e){state.active.delete(cid);const item=state.optimistic.find(o=>o.turnId===tid);if(item)item.failed=true;await loadMessages().catch(()=>{});notice(e.message);updateChatControls();}
+}
+$('#menu').addEventListener('click',()=>document.body.classList.toggle('menu-open'));
+window.addEventListener('hashchange',render);window.addEventListener('beforeunload',e=>{if(state.dirty){e.preventDefault();e.returnValue='';}});window.addEventListener('DOMContentLoaded',render);
+
+renderNavigation();
+const m2State={conversation:null,actor:'local'};
+function checkField(parent,label,value){const l=node('label');const input=node('input');input.type='checkbox';input.className='key-clear';input.checked=!!value;l.append(input,document.createTextNode(label));parent.append(l);return input;}
+function switchField(parent,label,value){const input=checkField(parent,label,value);input.className='plugin-switch';input.setAttribute('role','switch');input.parentElement.classList.add('switch-row');return input;}
+function selectField(parent,label,options,value){const l=node('label',label);const input=node('select');input.setAttribute('aria-label',label);for(const item of options){const o=node('option',typeof item==='string'?item:item.label);o.value=typeof item==='string'?item:item.value;input.append(o);}input.value=value;l.append(input);parent.append(l);return input;}
+function jsonBox(value){return node('pre',JSON.stringify(value,null,2));}
+async function m2Context(host,onChange){
+  let conversations=await api('/admin/conversations');
+  if(!conversations.length){await api('/conversations','POST',{});conversations=await api('/admin/conversations');}
+  if(!conversations.some(c=>c.key===m2State.conversation))m2State.conversation=conversations[0].key;
+  const c=card('当前会话与发言者','预览与身份解析使用这个上下文；管理列表可查看本机全部记录。');
+  const fs=node('div',undefined,'fields');const select=selectField(fs,'会话',conversations.map(v=>({value:v.key,label:v.title+' · '+JSON.parse(v.key)[2]})),m2State.conversation);
+  const actor=field(fs,'发言者 ID',m2State.actor);c.append(fs,button('载入',async()=>{m2State.conversation=select.value;m2State.actor=actor.value.trim()||'local';await onChange();}));host.append(c);
+  return {conversation_key:m2State.conversation,actor_id:m2State.actor};
+}
+function contextQuery(){return new URLSearchParams({conversation_key:m2State.conversation,actor_id:m2State.actor}).toString();}
+async function settingsEditor(host,section,title){
+  const values=(await api('/config')).values;
+  const c=card(title,'编辑此模块配置；保存后新回合生效，后台任务使用执行时的配置。');
+  const editor=node('textarea');editor.className='config-json';editor.value=JSON.stringify(values[section],null,2);c.append(editor);
+  c.append(button('保存'+title,async()=>{const next=(await api('/config')).values;next[section]=JSON.parse(editor.value);await api('/config','PUT',next);notice('配置已保存。');},'primary'));host.append(c);
+}
+function downloadJSON(value,name){const a=node('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
+function migrationPanel(host,title,getPreview){
+  const c=card(title,'先查看影响范围与内容，再执行；配置变更或预览超过 10 分钟后需重新预览。');
+  const output=node('div');const execute=button('执行已预览的变更',async()=>{if(!c.preview)throw Error('请先预览');const result=await api('/migrations-execute','POST',{token:c.preview.token,hash:c.preview.hash});output.replaceChildren(jsonBox(result));c.preview=null;execute.disabled=true;},'primary');execute.disabled=true;
+  c.append(button('预览',async()=>{const value=await getPreview();c.preview=value;output.replaceChildren(jsonBox(value));execute.disabled=false;}),execute,output);host.append(c);return c;
+}
+// Four-layer memory management is defined in memory.js.
+views.identity=async host=>{
+  host.className='stack';const context=await m2Context(host,render);const current=await api('/identity?'+contextQuery());
+  const c=card('身份解析','同一平台账号跨会话使用相同用户身份、档案和用户记忆。会话历史及会话记忆保持独立；跨平台通过下方账号绑定关联。');c.append(jsonBox(current));host.append(c);
+  const links=card('账号绑定','由本机管理员确认两个平台账号属于同一个人；绑定不会自动迁移旧记忆。');
+  const tenant=field(links,'租户','default');const channel=field(links,'通道','web');const user=field(links,'平台用户 ID','local');const person=field(links,'共享 person_id','');const verified=checkField(links,'我已核实账号归属',false);
+  links.append(button('确认绑定',async()=>{if(!verified.checked)throw Error('请先确认已核实账号归属');await api('/account-links','POST',{tenant_id:tenant.value,channel:channel.value,user_id:user.value,person_id:person.value,confirmed:true});await render();}),jsonBox(await api('/account-links')));host.append(links);await settingsEditor(host,'identity','身份默认与覆盖配置');
+};
+views.relationships=async host=>{
+  host.className='stack';const context=await m2Context(host,render);const current=await api('/relationships?'+contextQuery());const c=card('关系与当前心情','关系按身份模式归属；心情只属于当前会话。无信号时不生成情绪。');const inputs={};
+  for(const[k,l]of [['affection','好感'],['trust','信任'],['familiarity','熟悉度']])inputs[k]=field(c,l+'（0–100）',current[k],'number');
+  const mood=selectField(c,'心情',['','happy','excited','soft','concerned','sad','hurt','annoyed','angry','shy','thoughtful','surprised','tired','calm'],current.mood);const intensity=field(c,'强度',current.mood_intensity,'number');
+  c.append(button('保存关系',async()=>{await api('/relationships','PUT',{...context,...Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,Number(v.value)])),mood:mood.value,mood_intensity:Number(intensity.value)});await render();},'primary'));host.append(c);await settingsEditor(host,'relationship','关系预设与下限');
+};
+async function ruleScoringPanel(host){
+  host.classList.add('stack');
+  const response=await api('/config');const settings=response.values.proactive;
+  const schema=response.schema.properties.proactive.properties.rule_scoring;
+  if(!schema)throw Error('请重启 V2 后再打开规则开口评分页面。');
+  const readers={};const scoreCard=card('规则开口加减分','仅在主动回复的放行规则选择“规则评分”时生效。正数加分、负数扣分、0 表示此项不加减分；最终分数限制为 0～100。触发概率、名单、间隔和静默时段仍然有效。');
+  const grid=node('div',undefined,'fields');
+  const threshold=field(grid,'放行阈值（达到或超过即放行）',settings.rule_score_threshold,'number');threshold.min=0;threshold.max=100;threshold.step=1;
+  for(const [key,definition] of Object.entries(schema.properties)){
+    if(definition.type==='array')continue;
+    const item=node('div');const input=field(item,definition.title,settings.rule_scoring[key],'number');input.min=definition.minimum;input.max=definition.maximum;input.step=1;
+    item.append(node('p',definition.description,'muted'));grid.append(item);readers[key]=()=>Number(input.value);
+  }
+  scoreCard.append(grid);host.append(scoreCard);
+  for(const [key,definition] of Object.entries(schema.properties)){
+    if(definition.type!=='array')continue;
+    const c=card(definition.title,definition.description);const area=node('textarea');area.rows=8;area.value=settings.rule_scoring[key].join('\n');area.setAttribute('aria-label',definition.title);c.append(area);host.append(c);
+    readers[key]=()=>[...new Set(area.value.split(/\r?\n/).map(value=>value.trim()).filter(Boolean))];
+  }
+  host.addEventListener('input',()=>state.dirty=true);
+  host.append(button('保存评分与词库',async()=>{const next=(await api('/config')).values;next.proactive.rule_score_threshold=Number(threshold.value);next.proactive.rule_scoring=Object.fromEntries(Object.entries(readers).map(([key,read])=>[key,read()]));await api('/config','PUT',next);state.dirty=false;notice('规则分值和词库已保存，新回合及下一次主动检查生效。');},'primary'));
+};
+views.proactive=async host=>{
+  host.className='stack';
+  const response=await api('/config');const values=response.values;const readers=[];
+  const nav=node('div',undefined,'row');nav.setAttribute('role','tablist');nav.setAttribute('aria-label','主动回复设置');
+  const panels={};const tabButtons={};
+  const selected=state.proactiveTab||({rules:'rules',llmplanner:'planner'})[values.proactive.release_mode]||'general';
+  for(const [key,title] of [['general','通用设置'],['rules','规则开口'],['planner','LLM planner']]){
+    const panel=node('div',undefined,'stack proactive-panel');panel.id='proactive-'+key;panel.setAttribute('role','tabpanel');panels[key]=panel;
+    const tab=button(title,()=>showTab(key));tab.setAttribute('role','tab');tab.setAttribute('aria-controls',panel.id);tab.id='proactive-tab-'+key;panel.setAttribute('aria-labelledby',tab.id);tabButtons[key]=tab;nav.append(tab);
+  }
+  function showTab(key){state.proactiveTab=key;for(const [name,panel] of Object.entries(panels)){panel.hidden=name!==key;tabButtons[name].classList.toggle('primary',name===key);tabButtons[name].setAttribute('aria-selected',String(name===key));}}
+  host.append(nav,...Object.values(panels));showTab(selected);
+  const general=panels.general;
+
+  const ids=card('会话 ID 格式','统一填写“通道:类型:编号”，每行一个；黑名单优先。QQ 私聊填对方 QQ 号，QQ群填群号；Web 填实际会话编号。');
+  ids.append(node('pre','QQ 私聊：napcatqq:private:123456789\nQQ 群聊：napcatqq:group:987654321\nWeb 会话：web:private:实际会话编号'));
+  const conversations=await api('/conversations');
+  for(const conv of conversations){const row=node('div',undefined,'row');const id=conv.policy_id||JSON.parse(conv.key)[1]+':'+JSON.parse(conv.key)[3];row.append(node('span',conv.title),node('code',id),button('复制 ID',async()=>{await navigator.clipboard.writeText(id);notice('已复制会话 ID。');}));ids.append(row);}general.append(ids);
+
+  const c=card('核心主动回复','由原主动回复插件移入核心，替换旧主动开口。冷场、观察和会话接话各自设置名单；空白名单默认不放行。planner 默认使用辅助模型池，可改用主回复并要求多模态。');
+  c.append(button('打开规则开口设置',()=>showTab('rules')),button('打开 LLM planner 设置',()=>showTab('planner')));
+  function fields(parent,schema,settings,path=[],outputs=readers){
+    for(const [key,definition] of Object.entries(schema.properties||{})){
+      const value=settings[key], label=definition.title||key, childPath=[...path,key];
+      if(definition.type==='object'){const group=node('fieldset');group.append(node('legend',label));fields(group,definition,value,childPath,outputs);parent.append(group);continue;}
+      let input,read;
+      if(definition.type==='boolean'){input=checkField(parent,label,value);input.className='plugin-switch';input.setAttribute('role','switch');input.parentElement.classList.add('switch-row');read=()=>input.checked;}
+      else if(definition.enum){input=selectField(parent,label,definition.enum.map(v=>({value:v,label:({auxiliary:'辅助模型池',main:'主回复模型池',llmplanner:'LLM planner 判断',direct:'直接放行',rules:'规则评分'})[v]||v})),value);read=()=>input.value;}
+      else if(definition.type==='array'){const l=node('label',label);input=node('textarea');input.value=value.join('\n');l.append(input);parent.append(l);read=()=>input.value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);}
+      else {input=field(parent,label,value,['number','integer'].includes(definition.type)?'number':'text');if(definition.minimum!==undefined)input.min=definition.minimum;if(definition.maximum!==undefined)input.max=definition.maximum;if(definition.type==='number')input.step='any';read=()=>['number','integer'].includes(definition.type)?Number(input.value):input.value;}
+      if(definition.description)parent.append(node('p',definition.description,'muted'));
+      outputs.push({path:childPath,read});
+    }
+  }
+  const form=node('div',undefined,'fields');fields(form,{properties:Object.fromEntries(Object.entries(response.schema.properties.proactive.properties).filter(([key])=>!key.startsWith('planner_')&&!['rule_scoring','rule_score_threshold'].includes(key)))},values.proactive);c.append(form);
+  c.append(button('保存通用设置',async()=>{const next=(await api('/config')).values;const settings=structuredClone(next.proactive);for(const reader of readers){let parent=settings;for(const key of reader.path.slice(0,-1))parent=parent[key];parent[reader.path.at(-1)]=reader.read();}next.proactive=settings;await api('/config','PUT',next);notice('主动回复配置已保存，新回合和下一次调度检查生效。');},'primary'));general.append(c);
+  await ruleScoringPanel(panels.rules);
+  const modeNames={rules:'规则开口',llmplanner:'LLM planner',direct:'直接放行'};
+  for(const [key,mode] of [['rules','rules'],['planner','llmplanner']]){
+    const modeBox=card('当前放行模式',modeNames[values.proactive.release_mode]||values.proactive.release_mode);
+    modeBox.querySelector('p').dataset.proactiveMode='true';
+    modeBox.append(button('使用'+modeNames[mode]+'模式',async()=>{const next=(await api('/config')).values;next.proactive.release_mode=mode;await api('/config','PUT',next);notice('已选择'+modeNames[mode]+'。主动回复总开关、名单和触发条件继续生效。');host.querySelectorAll('[data-proactive-mode]').forEach(n=>n.textContent=modeNames[mode]);},'primary'));
+    panels[key].prepend(modeBox);
+  }
+  const planner=card('LLM planner 设置','此界面只配置模型规划；规则加减分和词库位于“规则开口”页签。');
+  const plannerReaders=[];const plannerFields=node('div',undefined,'fields');
+  fields(plannerFields,{properties:Object.fromEntries(Object.entries(response.schema.properties.proactive.properties).filter(([key])=>key.startsWith('planner_')))},values.proactive,[],plannerReaders);
+  planner.append(plannerFields,button('保存 planner 设置',async()=>{const next=(await api('/config')).values;for(const reader of plannerReaders)next.proactive[reader.path[0]]=reader.read();await api('/config','PUT',next);notice('planner 设置已保存，新判断生效。');},'primary'));panels.planner.append(planner);
+
+};
+views.summaries=async host=>{
+  host.className='stack';const context=await m2Context(host,render);const value=await api('/summaries?'+contextQuery());const c=card('当前摘要','摘要带来源回合区间；压缩不删除原始聊天。');c.append(jsonBox(value.summary),button('加入后台重建任务',async()=>{notice('已加入任务：'+(await api('/summaries','POST',context)).job_id);}));host.append(c);
+  const cold=card('完整冷历史',value.cold_history.length+' 条消息');cold.append(jsonBox(value.cold_history));if(value.tool_groups.length)cold.append(node('h3','完整工具调用组'),jsonBox(value.tool_groups));host.append(cold);await settingsEditor(host,'compression','压缩配置');
+};
+async function approvalCards(host,chatOnly=false){
+  const items=await api('/approvals');host.replaceChildren();
+  for(const item of items.filter(x=>!chatOnly||x.state==='pending')){
+    const c=card(item.tool,item.state+' · 回合 '+item.turn_id);c.append(jsonBox(item.args));
+    if(item.state==='pending')for(const[title,approved]of [['批准本次',true],['拒绝',false]])c.append(button(title,async()=>{await api('/approvals/'+item.id,'POST',{approved});await approvalCards(host,chatOnly);},approved?'primary':'danger'));
+    host.append(c);
+  }
+}
+views.tools=async host=>{
+  host.className='stack';await m2Context(host,render);const listing=card('当前工具','静态只读工具可自动执行；插件/MCP 默认 admin，模型自报权限无效。');listing.append(jsonBox(await api('/tools?'+contextQuery())));host.append(listing);
+  const approvals=card('工具审批','批准仅作用于当前 call；取消、拒绝、超时后不会执行。');const items=node('div');approvals.append(button('刷新审批',()=>approvalCards(items)),items);host.append(approvals);await approvalCards(items);
+  const mcp=card('MCP 服务','stdio 子进程，显式配置后连接；不会自动安装服务。');mcp.append(button('连接 / 重连',async()=>{await api('/mcp','POST');await render();}),jsonBox(await api('/mcp')));host.append(mcp);
+  await settingsEditor(host,'mcp','MCP 服务配置');await settingsEditor(host,'tools','工具策略');
+};
+views.jobs=async host=>{
+  host.className='stack';host.append(button('刷新任务',render));for(const job of await api('/jobs')){const c=card(job.kind,job.state+' · 尝试 '+job.attempts+' · '+job.id);if(job.error)c.append(node('p',job.error,'muted'));const details=node('details');details.append(node('summary','任务追踪'),jsonBox(JSON.parse(job.trace)));c.append(details);if(job.state==='failed')c.append(button('重试',async()=>{await api('/jobs/'+job.id+'/retry','POST');await render();}));host.append(c);}await settingsEditor(host,'aux','辅助模型路由');
+};
+// Poll pending approvals and new proactive messages without rebuilding the composer.
+let m2PollBusy=false,lastMessageFingerprint='';
+setInterval(async()=>{
+  if(state.page!=='chat'||m2PollBusy||!$('.chat-main'))return;m2PollBusy=true;
+  try{
+    let panel=$('#chat-approvals');if(!panel){panel=node('div');panel.id='chat-approvals';$('.chat-main').insertBefore(panel,$('.composer'));}
+    await approvalCards(panel,true);
+    const messages=await api('/messages?conversation_key='+encodeURIComponent(state.conversation));
+    const fingerprint=state.conversation+':'+messages.map(m=>m.id).join(',');
+    if(fingerprint!==lastMessageFingerprint){lastMessageFingerprint=fingerprint;await loadMessages();}
+  }catch(e){notice(e.message);}finally{m2PollBusy=false;}
+},1500);

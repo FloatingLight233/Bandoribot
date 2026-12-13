@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "kind": {
+      "type": "string"
+    },
+    "content": {
+      "type": "string"
+    },
+    "confidence": {
+      "type": "number"
+    },
+    "pinned": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "content",
+    "confidence",
+    "pinned"
+  ],
+  "additionalProperties": false
+}

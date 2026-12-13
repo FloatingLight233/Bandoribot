@@ -1,0 +1,84 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "layer": {
+      "enum": [
+        "world",
+        "user",
+        "session"
+      ]
+    },
+    "persona_id": {
+      "type": "string"
+    },
+    "person_id": {
+      "type": "string"
+    },
+    "conversation_key": {
+      "type": "string"
+    },
+    "actor_id": {
+      "type": "string"
+    },
+    "origin_conversation": {
+      "type": "string"
+    },
+    "audience": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "content": {
+      "type": "string"
+    },
+    "confidence": {
+      "type": "number"
+    },
+    "pinned": {
+      "type": "boolean"
+    },
+    "supersedes": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "importance": {
+      "type": "number"
+    },
+    "importance_source": {
+      "enum": [
+        "default",
+        "admin",
+        "extractor",
+        "migration"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "layer",
+    "persona_id",
+    "person_id",
+    "conversation_key",
+    "actor_id",
+    "origin_conversation",
+    "audience",
+    "kind",
+    "content",
+    "confidence",
+    "pinned",
+    "supersedes",
+    "importance",
+    "importance_source"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,51 @@
+/* Layout only: controls, typography, accent and surface opacity follow V2. */
+[data-plugin-extension="luvpet"] .luvpet-l2d-editor-layout{
+  display:grid;grid-template-columns:minmax(0,1.4fr) minmax(280px,1fr);
+  align-items:start;gap:20px;margin:18px 0;
+}
+[data-plugin-extension="luvpet"] .luvpet-l2d-mapping-fields,
+[data-plugin-extension="luvpet"] .luvpet-l2d-model-resources,
+[data-plugin-extension="luvpet"] .luvpet-l2d-package-tools{
+  display:flex;flex-direction:column;gap:12px;min-width:0;
+}
+[data-plugin-extension="luvpet"] .luvpet-l2d-model-resources,
+[data-plugin-extension="luvpet"] .luvpet-l2d-package-tools,
+[data-plugin-extension="luvpet"] .luvpet-l2d-profile-group,
+[data-plugin-extension="luvpet"] .luvpet-l2d-profile-row{
+  padding:18px;border:1px solid #999;border-radius:14px;
+  background:rgb(255 255 255 / var(--surface-alpha,.5));
+}
+[data-plugin-extension="luvpet"] .luvpet-l2d-model-resources{
+  position:static;width:auto;
+}
+[data-plugin-extension="luvpet"] .luvpet-l2d-model-resources pre{
+  max-height:420px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;
+}
+[data-plugin-extension="luvpet"] .luvpet-l2d-model-resources button{
+  white-space:normal;
+}
+[data-plugin-extension="luvpet"] .luvpet-l2d-mapping-fields>p,
+[data-plugin-extension="luvpet"] .luvpet-l2d-package-tools p{
+  margin:0;overflow-wrap:anywhere;
+}
+[data-plugin-extension="luvpet"] .luvpet-l2d-mapping-fields .config-json{
+  min-height:240px;
+}
+[data-plugin-extension="luvpet"] .luvpet-l2d-mapping-fields textarea[data-config-key="resource_meanings"]{
+  min-height:240px;white-space:pre;overflow:auto;
+}
+[data-plugin-extension="luvpet"] .luvpet-config-editor{
+  grid-column:1 / -1;min-width:0;width:100%;align-items:start;
+}
+[data-plugin-extension="luvpet"] label,
+[data-plugin-extension="luvpet"] select{
+  min-width:0;
+}
+[data-plugin-extension="luvpet"] details>summary{
+  overflow-wrap:anywhere;
+}
+@media(max-width:1000px){
+  [data-plugin-extension="luvpet"] .luvpet-l2d-editor-layout{grid-template-columns:1fr;}
+}
+/* Restore the core controls when the extension unmounts. */
+[data-plugin-id="luvpet"] > .plugin-body > [data-luvpet-suppressed="true"]{display:none!important}

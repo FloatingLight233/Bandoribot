@@ -1,0 +1,77 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "system": {
+      "type": "string"
+    },
+    "messages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": {}
+      }
+    },
+    "sections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "const": 1
+          },
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "budget": {
+            "type": "integer"
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "id",
+          "text",
+          "priority",
+          "budget",
+          "locked",
+          "source"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "hash": {
+      "type": "string"
+    },
+    "template_id": {
+      "type": "string"
+    },
+    "generation_params": {
+      "type": "object",
+      "additionalProperties": {}
+    }
+  },
+  "required": [
+    "schema_version",
+    "system",
+    "messages",
+    "sections",
+    "hash",
+    "template_id",
+    "generation_params"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,32 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "subject_id": {
+      "type": "string"
+    },
+    "subject_hash": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    },
+    "version": {
+      "type": "integer"
+    },
+    "truncated": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "schema_version",
+    "subject_id",
+    "subject_hash",
+    "text",
+    "version",
+    "truncated"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "scope": {
+      "type": "string"
+    },
+    "scope_key": {
+      "type": "string"
+    },
+    "persona_id": {
+      "type": "string"
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "scope",
+    "scope_key",
+    "persona_id",
+    "version"
+  ],
+  "additionalProperties": false
+}

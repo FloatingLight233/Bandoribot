@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "call_id": {
+      "type": "string"
+    },
+    "content": {
+      "type": "string"
+    },
+    "outcome": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "call_id",
+    "content",
+    "outcome"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,29 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "version": {
+      "type": "integer"
+    },
+    "generation": {
+      "type": "integer"
+    },
+    "values": {
+      "type": "object",
+      "additionalProperties": {}
+    },
+    "schema_hash": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "version",
+    "generation",
+    "values",
+    "schema_hash"
+  ],
+  "additionalProperties": false
+}

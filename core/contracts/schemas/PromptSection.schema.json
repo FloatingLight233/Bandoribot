@@ -1,0 +1,36 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    },
+    "priority": {
+      "type": "integer"
+    },
+    "budget": {
+      "type": "integer"
+    },
+    "locked": {
+      "type": "boolean"
+    },
+    "source": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "id",
+    "text",
+    "priority",
+    "budget",
+    "locked",
+    "source"
+  ],
+  "additionalProperties": false
+}

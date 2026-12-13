@@ -1,0 +1,22 @@
+id: asr
+name: asr
+version: V1.0
+api_version: 1
+runtime: in_process
+entry: plugin.py:register
+host_entry: host.py:create_host
+editor_entry: host.py:create_editor
+description: 主机麦克风双模式录音，使用 faster-whisper 解析音频，支持忽略自身语音。
+error_policy: skip
+timeout: 5
+requires:
+  contracts: ">=1.0,<2.0"
+  plugins: []
+permissions: [read:config, register:capability]
+config_schema: config.schema.json
+attach: []
+
+web_ui:
+  entry: web/ui.js
+  slots: [chat, settings]
+  settings_when_disabled: true

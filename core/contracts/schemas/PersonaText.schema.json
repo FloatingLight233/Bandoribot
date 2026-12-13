@@ -1,0 +1,140 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "version": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    },
+    "aliases": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "trigger_names": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "persona_mode": {
+      "enum": [
+        "legacy",
+        "unitized"
+      ]
+    },
+    "units": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "const": 1
+          },
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "baseline",
+              "resident",
+              "trait",
+              "speech",
+              "value",
+              "boundary",
+              "state",
+              "event"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "known_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "enum": [
+              "active",
+              "revoked",
+              "superseded"
+            ]
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "source": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "valid_from": {
+            "type": "number"
+          },
+          "valid_to": {
+            "type": "number"
+          },
+          "supersedes": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "schema_version",
+          "id",
+          "type",
+          "text",
+          "label",
+          "scope",
+          "known_by",
+          "status",
+          "priority",
+          "source",
+          "evidence",
+          "valid_from",
+          "valid_to",
+          "supersedes",
+          "version"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "id",
+    "name",
+    "version",
+    "text",
+    "aliases",
+    "trigger_names",
+    "persona_mode",
+    "units"
+  ],
+  "additionalProperties": false
+}
