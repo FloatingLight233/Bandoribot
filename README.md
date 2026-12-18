@@ -2,7 +2,7 @@
 
 BanG Dream! 聊天机器人，支持多核心管理、QQ 接入、桌宠联动、人设与记忆，以及可扩展的语音和工具插件。
 
-> 代码以 **GNU GPL-3.0** 发布，全文见 [LICENSE](LICENSE)。随附和泉朋花人设文本来源于 [MashiroPet](https://github.com/mashirok015-eng/MashiroPet)，经整理用于本项目；来源、版权与第三方说明见 [NOTICE.md](NOTICE.md)。本项目与相关官方实体无关联、无授权、无背书。
+> 代码以 **GNU GPL-3.0** 发布，全文见 [LICENSE](LICENSE)。随附和泉朋花人设文本来源于 [MashiroPet](https://github.com/mashirok015-eng/MashiroPet)，经整理用于本项目；来源、版权与第三方说明见 [NOTICE.md](NOTICE.md)。
 
 ## 目录与运行要求
 
@@ -138,10 +138,9 @@ start-<核心名称>.bat / core.launch
 
 感谢以下项目及其作者、维护者提供的创作、探索与参考：
 
-- [XcBot](https://github.com/Qzy327422/XcBot)：主动回复设计参考。
-
 - **Bandori Sekai**
 - [LuvPet](https://github.com/jiangyunxi222/LuvPet-Windows)
 - [MashiroPet](https://github.com/mashirok015-eng/MashiroPet)
 - [BandoriPet](https://github.com/HELPMEEADICE/BANDORI-PET-REV)
 - [Irodori-Rust](https://github.com/HELPMEEADICE/Irodori-Rust)
+- [XcBot](https://github.com/Qzy327422/XcBot)
