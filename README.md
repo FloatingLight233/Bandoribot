@@ -1,6 +1,8 @@
-# BandoriBot
+# BandoriBot V2
 
-BandoriBot是一个为BandDream角色开发的聊天机器人，主要用于接入QQ聊天和配合[LuvPet](https://github.com/jiangyunxi222/LuvPet-Windows)，可由插件扩展能力。
+BanG Dream! 聊天机器人，支持多核心管理、QQ 接入、桌宠联动、人设与记忆，以及可扩展的语音和工具插件。
+
+> 代码以 **GNU GPL-3.0** 发布，全文见 [LICENSE](LICENSE)。随附和泉朋花人设文本来源于 [MashiroPet](https://github.com/mashirok015-eng/MashiroPet)，经整理用于本项目；来源、版权与第三方说明见 [NOTICE.md](NOTICE.md)。本项目与相关官方实体无关联、无授权、无背书。
 
 ## 目录与运行要求
 
@@ -17,7 +19,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m core.http
 ```
 
-Windows 下可通过双击启动first_run.bat。随后打开 <http://127.0.0.1:8765>，首次启动会在缺少配置时创建默认工作区配置。也可在首次启动前将 `config.example.yaml` 复制为 `config.yaml`。没有配置模型提供商时，机器人使用演示回复。
+Windows 下可通过双击启动first_run.bat。随后打开 <http://127.0.0.1:8765>，首次启动会在缺少配置时创建默认工作区配置。没有配置模型提供商时，机器人使用演示回复。
 
 随后 Windows 下可通过项目生成的 `start-<核心名称>.bat` 入口启动指定核心。入口会启动或复用同一个管理服务、启动目标核心并打开对应页面。也可用命令启动：
 
@@ -93,7 +95,7 @@ start-<核心名称>.bat / core.launch
 | 配置 | 单份机器人配置。 | 配置分为共享项和核心项。 |
 | 启动管理 | `start.bat` 或直接运行 `python -m core.http`。 | 每个核心有 `start-<名称>.bat` 入口，也可在 WebUI 统一管理，管理页可独立运行。 |
 | 主动回复 | 主要由可替换的主动回复插件接管核心调度。 | 主动回复能力移入核心，插件不再需要接管调度。 |
-| 媒体能力 | 通过插件组合语音和渠道能力，屎一般的调度 | 媒体解析统一走核心服务 |
+| 媒体能力 | 通过插件组合语音和渠道能力 | 媒体解析统一走核心服务 |
 
 
 ## 数据、安全与限制
@@ -121,6 +123,14 @@ start-<核心名称>.bat / core.launch
 - 支持 edgel2dpet
 - 支持 SnowLuma
 - `local_stickers`插件增加保存表情包能力
+
+## 许可、版权与人设来源
+
+- **代码许可**：本项目代码以 GNU General Public License v3.0（GPL-3.0）发布。复制、修改和分发应遵守 [LICENSE](LICENSE)，保留适用的版权与许可声明，分发修改版时提供许可证要求的对应源代码。
+- **人设来源**：随附的 `personas/hoka/` 人设文本来源于 [MashiroPet](https://github.com/mashirok015-eng/MashiroPet)，在本项目中进行了整理与结构化适配。原始内容的版权归原作者及相关权利人所有，详细来源见 [NOTICE.md](NOTICE.md)。
+- **角色与素材**：BanG Dream! 相关角色设计、立绘、Live2D 模型、贴图、动作和语音的权利归 Bushiroad、Craft Egg、BanG Dream! Project 等相应权利方所有。代码许可不授予这些素材的使用或再分发权；模型、音频及权重需自行准备并遵守各自条款。
+- **项目定位**：本项目用于同人交流与技术研究。GPL-3.0 本身允许商业使用，不应将同人素材的用途限制解释为对 GPL 代码额外增加的非商业限制。
+- **AI 内容**：模型生成的对话不代表项目作者或角色官方的观点；使用者应自行确认输入素材、合成音色及输出内容的适用授权。
 
 ## 致谢
 
