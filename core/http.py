@@ -12,6 +12,7 @@ import logging
 import yaml
 from aiohttp import web
 from jsonschema import Draft202012Validator, ValidationError
+from core.services.tasks import TaskConflict
 from core.bootstrap import Application
 from core.contracts import (ActorKey, ConversationKey, PublicError, RawInput, digest, plain,
                             TrustedInvocation, Attachment)
@@ -64,6 +65,8 @@ async def boundary(request, handler):
         response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'"
         response.headers['Cache-Control'] = 'no-store'
         return response
+    except TaskConflict as exc:
+        return web.json_response({'error': exc.public_message}, status=409)
     except ValidationError as exc:
         event('请求校验失败', level=logging.WARNING, method=request.method, path=request.path)
         return web.json_response({'error': validation_message(exc)}, status=400)
@@ -71,14 +74,14 @@ async def boundary(request, handler):
         event('请求无效', level=logging.WARNING, method=request.method, path=request.path, error=type(exc).__name__)
         if isinstance(exc, PublicError):
             # Explicitly safe validation text for local operator forms; never raw payloads.
-            return web.json_response({'error': exc.public_message}, status=400)
+            return web.json_response({'error': exc.public_message}, status=getattr(exc, 'status', 400))
         # Do not echo submitted config, provider errors or arbitrary user text.
         return web.json_response({'error': '请求无效：' + type(exc).__name__}, status=400)
 
 
 def create_app(runtime):
     app = web.Application(middlewares=[boundary], client_max_size=30 * 1024 * 1024)
-    tasks, results = {}, {}
+    tasks, results = runtime.web_tasks, runtime.web_results
     app[web.AppKey('runtime', Application)] = runtime
     prefix = '/api/v1'
 
@@ -104,7 +107,7 @@ def create_app(runtime):
 
     async def status(request):
         return json_response({**runtime.store.stats(), 'demo': not runtime.config.values['llm']['providers'],
-                              'config_generation': runtime.config.generation, 'active_turns': sum(not t.done() for t in tasks.values()),
+                              'config_generation': runtime.config.generation, 'active_turns': len(getattr(runtime.kernel, 'contexts', {})),
                               'failed_commits': list(runtime.kernel.failed_commits),
                               'active_stages': [{'turn_id': turn, 'stage': stage}
                                                 for turn, stage in runtime.kernel.active_stages.items()]})
@@ -133,11 +136,21 @@ def create_app(runtime):
     async def usage(request):
         return json_response(runtime.store.usage_summary())
 
+    async def usage_calls(request):
+        return json_response(runtime.services.usage.calls(
+            limit=int(request.query.get('limit', 100)), offset=int(request.query.get('offset', 0)),
+            **{key: request.query[key] for key in ('plugin_id', 'source', 'conversation_key') if key in request.query}))
+
     async def config(request):
         if request.method == 'GET':
-            return json_response({'values': runtime.config.public_values(), 'schema': SCHEMA})
-        runtime.update_config(await request.json())
-        await runtime.mcp.refresh(runtime.config.values['mcp']['servers'])
+            metadata = {}
+            if runtime.workspace:
+                workspace = runtime.workspace.config
+                metadata.update(scopes=workspace.scopes, revision=workspace.revision(runtime.core_id))
+            return json_response({'values': runtime.config.public_values(), 'schema': SCHEMA, **metadata})
+        runtime.update_config(await request.json(), expected_revision=request.headers.get('X-Config-Revision'))
+        if runtime.started:
+            await runtime.mcp.refresh(runtime.config.values['mcp']['servers'])
         return json_response({'generation': runtime.config.generation})
 
     async def provider_test(request):
@@ -154,7 +167,8 @@ def create_app(runtime):
         candidate['aux'] = {key: '' for key in candidate['aux']}
         checked = runtime.config.validate(runtime.config.prepare_update(candidate))
         return json_response(await probe_provider(checked['llm']['providers'][0],
-                                                 body.get('timeout', checked['llm']['timeout'])))
+                                                 body.get('timeout', checked['llm']['timeout']),
+                                                 report=lambda usage, status: runtime.services.usage.report(usage, source='provider-test', purpose='probe', provider=body['provider']['id'], status=status)))
 
     async def personas(request):
         if request.method=='POST':
@@ -178,7 +192,7 @@ def create_app(runtime):
         pid = runtime.personas.resolve(pid).id
         values = copy.deepcopy(runtime.config.values)
         values['persona']['default'] = pid
-        runtime.update_config(values)
+        runtime.update_config(values, expected_revision=request.headers.get('X-Config-Revision'))
         runtime.store.audit('persona.default', {'id': pid})
         return json_response({'default': pid})
 
@@ -368,12 +382,12 @@ def create_app(runtime):
                           'additionalProperties': '包含不支持的字段', 'oneOf': 'JSON 结构不符合要求'}.get(exc.validator, '格式或取值不符合要求')
                 return json_response({'error': f'「{label}」{reason}，请检查后重试。'}, status=400)
         values['plugins'][pid] = {'enabled': body['enabled'], 'config': config}
-        runtime.update_config(values)
+        runtime.update_config(values, expected_revision=request.headers.get('X-Config-Revision'))
         runtime.store.audit('plugin.update', {'id': pid, 'enabled': body['enabled']})
         return json_response({'ok': True})
 
     async def reload_plugins(request):
-        runtime.update_config(copy.deepcopy(runtime.config.values))
+        runtime.update_config(copy.deepcopy(runtime.config.values), force_reload=True, expected_revision=request.headers.get('X-Config-Revision'))
         return json_response({'generation': runtime.plugins.generation})
 
     async def conversations(request):
@@ -408,7 +422,7 @@ def create_app(runtime):
                 raise ValueError('Invalid title')
             runtime.store.rename_conversation(conv, title)
             return json_response({'key': conv.key, 'title': title.strip()})
-        if conv.key in runtime.kernel.active:
+        if conv.key in runtime.kernel.active or any(ctx.conversation.key == conv.key for ctx in getattr(runtime.kernel,'contexts',{}).values()):
             raise web.HTTPConflict(text='会话有进行中的回合')
         for tid, context in list(runtime.kernel.failed_commits.items()):
             if context.conversation.key == conv.key:
@@ -420,7 +434,7 @@ def create_app(runtime):
             external_deletes = [(plain(settings), item.id) for item in items
                                 if item.tenant_id == conv.tenant_id and item.layer == 'session'
                                 and item.conversation_key == conv.key]
-            if conv.key in runtime.kernel.active:
+            if conv.key in runtime.kernel.active or any(ctx.conversation.key == conv.key for ctx in getattr(runtime.kernel,'contexts',{}).values()):
                 raise web.HTTPConflict(text='会话有进行中的回合')
         runtime.store.delete_conversation(conv, external_deletes)
         return json_response({'ok': True})
@@ -608,7 +622,7 @@ def create_app(runtime):
     app.router.add_post(prefix + '/media', media_upload)
     app.router.add_get(prefix + '/media/{media_id}', media_read)
 
-    routes = [('GET', '/status', status), ('GET', '/flow', flow), ('GET', '/usage', usage),
+    routes = [('GET', '/status', status), ('GET', '/flow', flow), ('GET', '/usage', usage), ('GET', '/usage/calls', usage_calls),
               ('GET', '/config', config), ('PUT', '/config', config), ('POST', '/providers/test', provider_test),
               ('GET', '/personas', personas), ('POST', '/personas', personas),
               ('GET', '/subjects', subjects), ('POST', '/subjects', subjects),
@@ -649,6 +663,8 @@ def create_app(runtime):
     app.router.add_static('/static/', webroot, show_index=False)
     from core.m2_http import add_routes
     add_routes(app,runtime)
+    from core.task_http import add_routes as add_task_routes
+    add_task_routes(app, runtime)
 
     async def cleanup(application):
         pending = [t for t in tasks.values() if not t.done()]
@@ -662,6 +678,35 @@ def create_app(runtime):
     return app
 
 
+def run_service(root, port=8765, config=None, *, log_level='INFO', initial_core=None, on_ready=None):
+    """Run the workspace management service in the current process/console."""
+    from core.launch import WorkspaceLock, WorkspaceBusy
+    from core.multicore import CoreManager
+    from core.workspace_http import serve
+    root = Path(root).resolve()
+    config_path = Path(config).resolve() if config is not None else None
+    configure_logging(log_level)
+    lock = WorkspaceLock(root, port=port, config=config_path)
+    try:
+        lock.acquire()
+    except WorkspaceBusy:
+        event('此工作区已有管理服务或 CLI 在运行', level=logging.ERROR)
+        raise
+    manager = None
+    try:
+        manager = CoreManager(root, config_path)
+        event('WebUI 启动', address=f'http://127.0.0.1:{port}', log_level=log_level)
+        asyncio.run(serve(manager, port, initial_core=initial_core, on_ready=on_ready))
+    except KeyboardInterrupt:
+        pass
+    except OSError as exc:
+        event('WebUI 监听失败', level=logging.ERROR, error=type(exc).__name__)
+        raise
+    finally:
+        event('WebUI 停止')
+        lock.release()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parent.parent)
@@ -669,16 +714,11 @@ def main():
     parser.add_argument('--config', type=Path)
     parser.add_argument('--log-level', choices=['DEBUG', 'INFO', 'WARNING', 'ERROR'], default='INFO')
     args = parser.parse_args()
-    configure_logging(args.log_level)
-    runtime = Application(args.root, args.config)
-    event('WebUI 启动', address=f'http://127.0.0.1:{args.port}', log_level=args.log_level)
-    if not runtime.config.values['llm']['providers']:
-        event('未配置真实模型，使用演示模式', level=logging.WARNING)
+    from core.launch import WorkspaceBusy
     try:
-        web.run_app(create_app(runtime), host='127.0.0.1', port=args.port, access_log=None)
-    finally:
-        event('WebUI 停止')
-        runtime.close()
+        run_service(args.root, args.port, args.config, log_level=args.log_level)
+    except (WorkspaceBusy, OSError):
+        raise SystemExit(1)
 
 
 if __name__ == '__main__':

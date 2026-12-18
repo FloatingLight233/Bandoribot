@@ -1,6 +1,6 @@
 # NapCatQQ（V2）
 
-从 Bandoribot 迁移，仅负责 OneBot WebSocket 接入、严格白名单、原始消息转交、回复动作和 GSV 音频发送。核心文件无需改动，不再安装旧版人格、图片或语音解析包装器。
+从 Bandoribot 迁移，仅负责 OneBot WebSocket 接入、严格白名单、原始消息转交、回复动作和 Irodori-TTS / GSV 音频发送。核心文件无需改动，不再安装旧版人格、图片或语音解析包装器。
 
 ## 配置
 
@@ -22,7 +22,7 @@ voice_translation 仅在 GSV 本轮确实请求翻译时要求返回。reply 进
 
 GSV 停用或未开启翻译时，QQ JSON 动作独立工作；关闭 QQ JSON 动作后，GSV 仍可通过同一协议获得译文，但不会执行模型夹带的 QQ 动作。两者都不需要 JSON 时不强制格式。命令回复不拆 JSON。损坏结构仅尝试恢复完整 reply，不执行其中动作；无法恢复的结构由核心拒绝，不把 JSON 当正文发送。正文经后续校验改变时不采用不匹配的动作/译文。
 
-文本发送走核心 channel:napcatqq 能力。开启 send_gsv_audio 后，最后一段文本成功发送才等待 expression:gsv_audio；核对 turn_id、核心会话键、用户、频道和完整正文，并以 base64 WAV 发到 NapCat，无需共享文件目录。无音频、GSV 停用/失败不影响文本；发送后按 GSV 能力释放音频。GSV 自身 channels、群/用户白名单仍需允许当前 QQ 会话。
+文本发送走核心 channel:napcatqq 能力。开启 send_gsv_audio 后，最后一段文本成功发送才等待音频，优先使用 expression:irodori_audio，未启用时使用 expression:gsv_audio；核对 turn_id、核心会话键、用户、频道和完整正文，并以 base64 WAV 发到 NapCat，无需共享文件目录。无音频、语音插件停用或失败不影响文本。发送后由对应插件释放音频。语音插件的 channels、群/用户白名单仍需允许当前 QQ 会话。
 
 戳一戳调用遵循 [NapCat 扩展 API](https://napneko.pages.dev/develop/api/doc) 的 group_poke/friend_poke。
 
@@ -76,3 +76,6 @@ send_poke 开启时，主模型会明确得知当前具备真实戳／拍能力�
 普通回复省略 poke_user_id 时默认当前发言人；显式填写错误目标不会退回戳当前用户。系统主动发言回合也支持动作，但必须明确指定目标号码。提示要求从上下文或用户明确提供的号码中选取，不猜测身份或 QQ 号。每回合最多随首条成功文本发送一次，不重试不确定结果。
 
 白名单校验针对触发动作的当前会话；主动戳任意目标不要求该目标另在私聊输入白名单中。主动戳开关关闭时，模型动作及 channel.poke 能力均禁止发送。此扩展不增加独立调度器，是否产生系统主动发言仍由现有主动回复机制决定。
+## 引用与 @ 开关
+
+`quote_reply`、`at_reply` 是发送时的硬限制，关闭时模型返回 true 也不会执行。开启 JSON 动作后，在开关允许范围内由模型选择；JSON 缺失、格式错误或正文不匹配时，不回退为默认引用或 @。关闭 JSON 动作时，按开关直接决定。命令的人格回答同样遵守引用和 @ 设置，但不会额外戳人。

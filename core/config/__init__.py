@@ -86,6 +86,8 @@ SCHEMA['properties']['llm']['properties']['blacklist_seconds'] = number(0, 86400
 SCHEMA['properties']['llm']['required'].append('blacklist_seconds')
 provider_schema = SCHEMA['properties']['llm']['properties']['providers']['items']
 provider_schema['properties'].update({
+    'thinking_enabled': {'type': 'boolean'},
+    'thinking_parameter': enum('auto', 'enable_thinking', 'thinking', 'reasoning_effort'),
     'roles': {'type': 'array', 'items': enum('main', 'auxiliary'), 'minItems': 1, 'uniqueItems': True},
     'multimodal': {'type': 'boolean'},
     'timeout': number(0.01, 600, False),
@@ -98,6 +100,17 @@ SCHEMA['properties']['media'] = obj({'image_count': number(1, 100), 'skip_self_i
 SCHEMA['required'].append('media')
 DEFAULTS['memory']['importance_strength'] = 4.0
 SCHEMA['properties']['memory']['properties']['importance_strength'] = number(0.01, 100, False)
+
+DEFAULTS['timezone'] = 'Asia/Shanghai'
+SCHEMA['properties']['timezone'] = {'type':'string','minLength':1,'maxLength':100}
+SCHEMA['required'].append('timezone')
+
+DEFAULTS['tasks'] = {'admins': [], 'timezone': 'Asia/Shanghai', 'poll_s': 0.5,
+                     'random_min_s': 1, 'random_max_s': 86400, 'max_active': 32}
+SCHEMA['properties']['tasks'] = obj({'admins': STRINGS, 'timezone': STR,
+    'poll_s': number(0.05, 60, False), 'random_min_s': number(0.1, 86400, False),
+    'random_max_s': number(0.1, 31536000, False), 'max_active': number(1, 256)})
+SCHEMA['required'].append('tasks')
 
 
 def merge(base, override):
@@ -172,6 +185,15 @@ class ConfigManager:
         import re
         values = normalize_legacy(values)
         Draft202012Validator(SCHEMA).validate(values)
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        try:
+            ZoneInfo(values['timezone'])
+        except (ZoneInfoNotFoundError, ValueError):
+            from core.contracts import PublicError
+            raise PublicError('对话时区无效，请填写 Asia/Shanghai、Asia/Tokyo 或 UTC 等 IANA 时区名称') from None
+        ZoneInfo(values['tasks']['timezone'])
+        if values['tasks']['random_min_s'] > values['tasks']['random_max_s']:
+            raise ValueError('最小任务间隔不能大于最大任务间隔')
         if values['budget']['reserved_output'] >= values['budget']['total']:
             raise ValueError('输出预留必须小于总预算')
         if values['budget']['minimum_rounds'] > values['budget']['history_rounds']:

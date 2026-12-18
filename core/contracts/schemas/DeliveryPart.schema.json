@@ -22,6 +22,45 @@
     },
     "delay_ms": {
       "type": "integer"
+    },
+    "attachments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "const": 1
+          },
+          "type": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "schema_version",
+          "type",
+          "id",
+          "url",
+          "summary",
+          "mime",
+          "size"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [
@@ -29,7 +68,8 @@
     "text",
     "channel",
     "quote",
-    "delay_ms"
+    "delay_ms",
+    "attachments"
   ],
   "additionalProperties": false
 }

@@ -182,6 +182,7 @@ class M2Storage:
 
     def read_json(self, table, key_name, key, default=None):
         # Callers supply table/column constants, never user-provided identifiers.
+        table = self._table(table)
         row=self.db.execute(f'SELECT payload FROM {table} WHERE {key_name}=?',(key,)).fetchone()
         return json.loads(row[0]) if row else default
 
@@ -195,11 +196,11 @@ class M2Storage:
                 conditions.append(f'{column}=?')
                 values.append(value)
         where = (' WHERE ' + ' AND '.join(conditions)) if conditions else ''
-        rows = self.db.execute('SELECT payload FROM memories' + where + ' ORDER BY rowid', values).fetchall()
+        rows = self.db.execute('SELECT payload FROM ' + self._table('memories') + where + ' ORDER BY rowid', values).fetchall()
         return [MemoryItem(**json.loads(r[0])) for r in rows]
 
     def memory_get(self, item_id):
-        row = self.db.execute('SELECT payload FROM memories WHERE id=?', (item_id,)).fetchone()
+        row = self.db.execute('SELECT payload FROM ' + self._table('memories') + ' WHERE id=?', (item_id,)).fetchone()
         return MemoryItem(**json.loads(row[0])) if row else None
 
     @staticmethod
@@ -238,17 +239,43 @@ class M2Storage:
             if item.audience == 'group' and (item.actor_id or item.person_id):
                 raise ValueError('Group-shared session memory cannot have actor_id')
 
-    def _memory_upsert(self, item, maximum=300):
+    def memory_revision(self, item_id):
+        if self.core_id is None:
+            return 0
+        row = self.db.execute('SELECT revision FROM shared.memory_edits WHERE id=?', (item_id,)).fetchone()
+        return row[0] if row else 0
+
+    def _memory_deleted(self, item_id):
+        if self.core_id is None:
+            return False
+        row = self.db.execute('SELECT deleted FROM shared.memory_edits WHERE id=?', (item_id,)).fetchone()
+        return bool(row and row[0])
+
+    def _bump_memory_revision(self, item_id, *, deleted=0):
+        if self.core_id is None:
+            return
+        self.db.execute('''INSERT INTO shared.memory_edits(id,revision,deleted) VALUES(?,1,?)
+            ON CONFLICT(id) DO UPDATE SET revision=revision+1, deleted=excluded.deleted''', (item_id, deleted))
+
+    def _delete_memory_row(self, item_id):
+        self.db.execute(f'DELETE FROM {self._table("memories")} WHERE id=?', (item_id,))
+        self._bump_memory_revision(item_id, deleted=1)
+
+    def _memory_upsert(self, item, maximum=300, *, manual=False):
         from core.contracts.validation import validate_contract
         validate_contract(item)
         self._validate_memory(item)
+        # Retries of a background job must never recreate a deleted memory.
+        if not manual and self._memory_deleted(item.id):
+            return item.id
         owner = memory_owner_key(item)
         content_hash = memory_content_hash(item.content)
-        duplicate = self.db.execute('SELECT id FROM memories WHERE owner_key=? AND content_hash=?', (owner, content_hash)).fetchone()
+        table = self._table('memories')
+        duplicate = self.db.execute(f'SELECT id FROM {table} WHERE owner_key=? AND content_hash=?', (owner, content_hash)).fetchone()
         if duplicate and duplicate[0] != item.id:
             if item.supersedes == duplicate[0]:
-                # Retain the predecessor for audit while reserving the live dedupe key for its successor.
-                self.db.execute('UPDATE memories SET content_hash=? WHERE id=?',
+                # Serialize ownership-preserving replacement inside the caller transaction.
+                self.db.execute(f'UPDATE {table} SET content_hash=? WHERE id=?',
                                 (content_hash + ':superseded:' + duplicate[0], duplicate[0]))
             else:
                 return duplicate[0]
@@ -258,10 +285,10 @@ class M2Storage:
         if item.supersedes == item.id:
             raise ValueError('A memory cannot supersede itself')
         if item.supersedes:
-            old = self.db.execute('SELECT owner_key FROM memories WHERE id=?', (item.supersedes,)).fetchone()
+            old = self.db.execute(f'SELECT owner_key FROM {table} WHERE id=?', (item.supersedes,)).fetchone()
             if not old or old[0] != owner:
                 raise ValueError('Invalid supersedes target')
-        self.db.execute('''INSERT OR REPLACE INTO memories
+        self.db.execute(f'''INSERT OR REPLACE INTO {table}
             (id,owner_key,tenant_id,layer,persona_id,person_id,conversation_key,actor_id,
              audience,kind,content_hash,payload) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
             (item.id, owner, item.tenant_id, item.layer, item.persona_id, item.person_id,
@@ -272,12 +299,18 @@ class M2Storage:
         if len(items) - len(removable) > maximum:
             raise ValueError('Pinned memories exceed scope capacity')
         for old in removable[:max(0, len(items) - maximum)]:
-            self.db.execute('DELETE FROM memories WHERE id=?', (old.id,))
+            self._delete_memory_row(old.id)
+        self._bump_memory_revision(item.id)
         self.audit('memory.upsert', {'id': item.id, 'layer': item.layer, 'owner_hash': digest(owner), 'content_hash': content_hash})
         return item.id
 
     def memory_delete(self, item_id):
-        self.db.execute('DELETE FROM memories WHERE id=?', (item_id,))
+        if self.core_id is None:
+            self.db.execute(f'DELETE FROM {self._table("memories")} WHERE id=?', (item_id,))
+            return
+        from contextlib import nullcontext
+        with (nullcontext() if self.db.in_transaction else self.transaction()):
+            self._delete_memory_row(item_id)
 
     def enqueue(self, kind, payload, job_id=None):
         job_id=job_id or uuid.uuid4().hex
@@ -286,7 +319,10 @@ class M2Storage:
         return job_id
 
     def jobs(self):
-        return [dict(r) for r in self.db.execute('SELECT id,kind,state,attempts,retry_at,error,created_at,trace FROM jobs ORDER BY created_at DESC LIMIT 200')]
+        return [dict(r) for r in self.db.execute('SELECT id,kind,state,attempts,retry_at,error,created_at FROM main.jobs ORDER BY created_at DESC LIMIT 200')]
+
+    def job_trace(self, job_id):
+        return self.db.execute('SELECT trace FROM main.jobs WHERE id=?', (job_id,)).fetchone()
 
     def claim_job(self):
         with self.transaction():
@@ -319,13 +355,13 @@ class M2Storage:
             if self.db.execute('SELECT 1 FROM effect_ledger WHERE id=?',(job_id,)).fetchone():return False
             for effect in effects:
                 op=effect['op']
-                if op=='memory.upsert':self._memory_upsert(MemoryItem(**effect['item']),effect.get('maximum',300))
+                if op=='memory.upsert':self._memory_upsert(MemoryItem(**effect['item']),effect.get('maximum',300),manual=effect.get('manual',False))
                 elif op=='memory.delete':
-                    self.db.execute('DELETE FROM memories WHERE id=?',(effect['id'],))
+                    self.memory_delete(effect['id'])
                     self.audit('memory.delete', {'id':effect['id']})
                 elif op=='summary':
                     self.db.execute('INSERT OR REPLACE INTO summaries VALUES(?,?,?)',(effect['conversation'],json.dumps(effect['value'],ensure_ascii=False),time.time()))
-                elif op=='relation':self.db.execute('INSERT OR REPLACE INTO relationships VALUES(?,?)',(effect['key'],json.dumps(effect['value'])))
+                elif op=='relation':self.db.execute(f'INSERT OR REPLACE INTO {self._table("relationships")} VALUES(?,?)',(effect['key'],json.dumps(effect['value'])))
                 elif op=='mood':self.db.execute('INSERT OR REPLACE INTO moods VALUES(?,?)',(effect['key'],json.dumps(effect['value'])))
                 elif op=='proactive':self.db.execute('INSERT OR REPLACE INTO proactive VALUES(?,?)',(effect['key'],json.dumps(effect['value'])))
                 elif op=='enqueue':
@@ -347,7 +383,7 @@ class M2Storage:
         validate_contract(actor)
         if not isinstance(person_id,str) or not person_id.strip() or len(person_id)>128:raise ValueError('Invalid person id')
         with self.transaction():
-            self.db.execute('INSERT OR REPLACE INTO account_links VALUES(?,?,?)',(digest(plain(actor)),person_id,actor.tenant_id))
+            self.db.execute(f'INSERT OR REPLACE INTO {self._table("account_links")} VALUES(?,?,?)',(digest(plain(actor)),person_id,actor.tenant_id))
             self.audit('identity.link',{'actor_hash':digest(actor),'person_hash':digest(person_id),'verified_by':'local_admin'})
 
     def identity_override(self, scope, key, mode):
@@ -408,6 +444,11 @@ class M2Storage:
             active=self.read_json('proactive','conversation_key',ctx.conversation.key,{})
             active.update(last_input=time.time(),actor=ctx.raw.user_id,unanswered=ctx.outcome!='ok')
             self.db.execute('INSERT OR REPLACE INTO proactive VALUES(?,?)',(ctx.conversation.key,json.dumps(active)))
+        delivered=[r.at for r in ctx.receipts if r.status=='delivered']
+        if delivered:
+            active=self.read_json('proactive','conversation_key',ctx.conversation.key,{})
+            active['last_bot_output']=max(active.get('last_bot_output',0),max(delivered))
+            self.db.execute('INSERT OR REPLACE INTO proactive VALUES(?,?)',(ctx.conversation.key,json.dumps(active)))
         if ctx.outcome!='ok':return
         relation=ctx.state.get('relation_update')
         if relation and source=='user':
@@ -417,7 +458,7 @@ class M2Storage:
             for key,delta in ctx.state.get('relation_delta',{}).items():
                 floor=(100 if settings['preset']=='lover' else settings['floors'][key]) if settings['enforce_floor'] else 0
                 relation[key]=max(floor,min(100,latest[key]+delta))
-            self.db.execute('INSERT OR REPLACE INTO relationships VALUES(?,?)',(ctx.state['relation_key'],json.dumps(relation)))
+            self.db.execute(f'INSERT OR REPLACE INTO {self._table("relationships")} VALUES(?,?)',(ctx.state['relation_key'],json.dumps(relation)))
         emotion=ctx.state.get('emotion')
         if emotion:self.db.execute('INSERT OR REPLACE INTO moods VALUES(?,?)',(ctx.conversation.key,json.dumps(emotion)))
         active=self.read_json('proactive','conversation_key',ctx.conversation.key,{})

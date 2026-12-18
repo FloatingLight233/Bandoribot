@@ -21,6 +21,11 @@
       "title": "发送对应 GSV 语音",
       "default": false
     },
+    "send_irodori_audio": {
+      "type": "boolean",
+      "title": "发送对应 Irodori-TTS 语音",
+      "default": false
+    },
     "audio_timeout": {
       "type": "integer",
       "title": "等待语音秒数",

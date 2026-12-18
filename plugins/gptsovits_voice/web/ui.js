@@ -35,7 +35,7 @@ export function mount(ctx) {
     const properties=definition.additionalProperties.properties;
     const path=k=>prefix?prefix+'.'+k:k;
     const box=node('fieldset');box.className='named-profile-editor';box.append(node('legend',definition.title||'配置管理'));
-    box.append(node('p','在此新增、修改或删除配置，通过下拉框选择当前启用的一条；点击插件的“保存设置并应用”后生效。','muted'));
+    box.append(node('p','启用人设跟随后，按实际人设名称匹配同名配置；无匹配时沿用本核心上次成功合成的配置，首次使用当前启用配置。修改后下一回合生效。','muted'));
     const active=selectField(box,'当前启用的配置',[],'');active.setAttribute('aria-label','当前启用的配置');
     const list=node('div',undefined,'stack'),rows=[];let serial=0;
     function refresh(){

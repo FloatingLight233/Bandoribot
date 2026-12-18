@@ -10,6 +10,14 @@ class PluginHost(Protocol):
     async def stop(self) -> None: ...
 
 
+class UsagePort(Protocol):
+    """Host services.usage: actual provider counts, idempotent by call_id."""
+    def report(self, usage, *, call_id=None, ctx=None, source='core', plugin_id='',
+               role='', purpose='', provider='', status='ok', turn_id='', conversation_key='', created_at=None) -> str: ...
+    def calls(self, *, limit=100, offset=0, plugin_id=None, source=None, conversation_key=None) -> dict: ...
+    def summary(self) -> dict: ...
+
+
 @dataclass(frozen=True)
 class Hook:
     plugin_id: str
@@ -42,10 +50,17 @@ class PluginContext:
         return register
 
     def provide(self, name, factory):
-        if name.split(':')[0] not in {'tool', 'retriever', 'channel', 'memory', 'llm', 'expression'}:
+        if name.split(':')[0] not in {'tool', 'retriever', 'channel', 'memory', 'llm', 'expression', 'task', 'action', 'command'}:
             raise ValueError('Unknown capability kind')
+        if name.split(':')[0] in {'task', 'action', 'command'} and not name.startswith(name.split(':')[0] + ':' + self.plugin_id + ':'):
+            raise ValueError('Extension must use its plugin namespace')
         if name in self._capabilities:
             raise ValueError('Duplicate capability')
+        if name.startswith('tool:'):
+            original = factory
+            def factory():
+                return original()
+            factory.plugin_id = self.plugin_id
         self._capabilities[name] = factory
 
     def capability(self, name):

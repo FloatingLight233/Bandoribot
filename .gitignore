@@ -24,6 +24,7 @@ config.tmp
 # Test and runtime artifacts
 .test-tmp*/
 pytest-cache-files-*
+pytest-of-*/
 *.log
 logs/
 
@@ -32,11 +33,16 @@ plugins/*/data/
 plugins/*/__pycache__/
 plugins/*/*.sqlite3
 
-# Personas: only shizuku is versioned; source attribution stays tracked.
+# Personas: only hoka is versioned; source attribution stays tracked.
 personas/*
-!personas/shizuku/
+!personas/hoka/
 !personas/SOURCE.md
 !personas/SOURCE_LICENSE
+
+# Local design and planning documents
+/REFACTOR_DESIGN.md
+/SCHEDULED_TASKS_PLAN.md
+/MULTI_CORE_PLAN.md
 
 # OS / editor
 .DS_Store

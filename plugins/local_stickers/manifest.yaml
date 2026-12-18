@@ -1,0 +1,21 @@
+id: local_stickers
+name: 本地表情包
+description: 主回复选择分类，正文后随机发送一张表情包。
+version: V1.0
+api_version: 1
+runtime: in_process
+host_entry: host.py:create_host
+entry: plugin.py:register
+error_policy: skip
+timeout: 5
+requires:
+  contracts: ">=1.0,<2.0"
+  plugins: []
+permissions: [read:context, read:config, write:prompt, write:output, send:channel, register:capability]
+config_schema: config.schema.json
+attach:
+  - {stage: ingress, op: observe, phase: post, priority: 200}
+  - {stage: prompt.compile, op: transform, phase: post, priority: 9200}
+  - {stage: delivery, op: transform, phase: post, priority: 9800}
+  - {stage: llm.invoke, op: observe, phase: post, priority: -1}
+  - {stage: llm.invoke, op: transform, phase: post, priority: 2}

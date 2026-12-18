@@ -28,6 +28,12 @@
           "type": "null"
         }
       ]
+    },
+    "persona_id": {
+      "type": "string"
+    },
+    "persona_name": {
+      "type": "string"
     }
   },
   "required": [
@@ -37,7 +43,9 @@
     "stage",
     "plugin_id",
     "contract_version",
-    "deadline_ms"
+    "deadline_ms",
+    "persona_id",
+    "persona_name"
   ],
   "additionalProperties": false
 }

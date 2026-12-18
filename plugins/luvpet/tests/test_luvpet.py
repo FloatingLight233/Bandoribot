@@ -153,13 +153,17 @@ def test_import_preserves_source_motion_names(tmp_path):
     assert source.read_bytes()==original
 
 @pytest.mark.asyncio
-async def test_web_mirroring_uses_real_sdk_frame(tmp_path,monkeypatch):
+@pytest.mark.parametrize(('audio_setting','capability'), [
+    ('send_audio','expression:gsv_audio'),
+    ('send_irodori_audio','expression:irodori_audio'),
+])
+async def test_web_mirroring_uses_real_sdk_frame(tmp_path,monkeypatch,audio_setting,capability):
     import aiohttp
     from core.plugins import PluginManager
     from core.contracts import Frame, conversation_of
     model=tmp_path/'model.json'
     model.write_text(json.dumps({'FileReferences':{'Motions':{'ui_motion_body':[{'Name':'motion_000','File':'m.motion3.json'}]},'Expressions':[{'Name':'smile'}]}}))
-    config={'channels':'web','send_audio':True,'active_profile':'a','active_costume':'1',
+    config={'channels':'web',audio_setting:True,'active_profile':'a','active_costume':'1',
         'profiles':{'a':{'costumes':{'1':{'model_path':str(model),'mappings':{'happy':{'motion':'ui_motion_body:motion_000','expression':'smile'}}}}}}}
     manager=PluginManager(Path(__file__).parents[2]);manager.reload({'luvpet':{'enabled':True,'config':config}})
     bridge=manager.capabilities['expression:luvpet_bridge']();bridge.active=True
@@ -172,7 +176,7 @@ async def test_web_mirroring_uses_real_sdk_frame(tmp_path,monkeypatch):
         settings=NS(audio_dir=tmp_path)
         async def wait_audio(self,tid,timeout):return {'turn_id':tid,'text':'hello','core_conversation_key':conversation.key,'absolute_file':str(audio)}
         def release_audio(self,record):released.append(record)
-    manager.capabilities['expression:gsv_audio']=lambda:Provider()
+    manager.capabilities[capability]=lambda:Provider()
     sent=[]
     class Socket:
         async def __aenter__(self):return self
@@ -209,19 +213,22 @@ async def test_auxiliary_provider_selection_is_isolated(selected):
     captured=[]
     class Router:
         async def generate(self,packet,ctx,**kwargs):
-            assert kwargs == {'role':'auxiliary'}
+            assert kwargs == {'role':'auxiliary', 'plugin_id':'luvpet', 'purpose':'live2d-compose'}
             assert packet.generation_params == {'response_format':{'type':'json_object'}}
             captured.append(ctx.config.values['llm']['providers'])
-            return NS(text='{}')
+            return NS(text='{}', usage={'prompt_tokens':3,'completion_tokens':2}, usage_id='luvpet-call')
     app=NS(config=NS(snapshot=lambda:NS(values=values)),
         plugins=NS(items=[{'id':'luvpet','config':{'llm_provider_id':selected}}]),
-        defaults=NS(router=Router()))
+        services=NS(invoke=Router().generate), store=NS(record_auxiliary=lambda *a, **kw: None))
     host=Host(app)
     if selected=='missing':
         with pytest.raises(EditorError,match='不存在'):await host.generate_json('select',{})
         assert not captured
     else:
-        assert await host.generate_json('select',{})=={}
+        result = await host.generate_json('select',{})
+        assert result == {}
+        assert result.usage == {'prompt_tokens':3, 'completion_tokens':2}
+        assert result.usage_id == 'luvpet-call'
         assert [p['id'] for p in captured[0]]==(['cheap'] if selected else ['chat','cheap'])
     assert values['llm']['providers'] is providers
     assert len(providers)==2

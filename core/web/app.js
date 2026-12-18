@@ -3,7 +3,7 @@ const $ = s => document.querySelector(s);
 const pendingMedia=[];
 const state = {page:'', conversation:null, conversations:[], personas:[], active:new Map(), config:null, dirty:false, draft:'', trace:null, optimistic:[], flowTimer:null};
 // Page titles and workspace navigation share this single ordered definition.
-const titles = {overview:'概览',chat:'聊天室',config:'核心配置',personas:'人格',plugins:'插件',trace:'运行追踪',flow:'运行流程',memory:'记忆',identity:'身份共享',relationships:'关系与情绪',proactive:'主动回复',tools:'工具与 MCP',summaries:'摘要与冷历史',jobs:'后台任务'};
+const titles = {overview:'概览',chat:'聊天室',config:'核心配置',personas:'人格',plugins:'插件',trace:'运行追踪',flow:'运行流程',memory:'记忆',identity:'身份共享',relationships:'关系与情绪',proactive:'主动回复',tools:'工具与 MCP',tasks:'任务管理',summaries:'摘要与冷历史',jobs:'后台任务'};
 function node(tag, text, cls) { const n=document.createElement(tag); if(text!==undefined)n.textContent=text; if(cls)n.className=cls; return n; }
 function renderNavigation(){
   const links=Object.entries(titles).map(([key,title])=>{
@@ -12,13 +12,11 @@ function renderNavigation(){
   $('#workspace-nav').replaceChildren(...links);
 }
 function notice(text=''){ $('#notice').textContent=text; }
-async function api(path, method='GET', data){ const r=await fetch('/api/v1'+path,{method,headers:method==='GET'?{}:{'Content-Type':'application/json'},body:method==='GET'?undefined:JSON.stringify(data??{})}); 
-const type=r.headers.get('content-type')||''; 
-const value=type.includes('application/json')?await r.json():{error:await r.text()}; 
-if(!r.ok)throw Error(value.error||'请求失败'); return value; }
+async function api(path, method='GET', data){ const target=window.__coreApiPath?window.__coreApiPath(path):path; const headers=method==='GET'?{}:{'Content-Type':'application/json'}; const configWrite=method!=='GET'&&(/^\/config$/.test(path)||path==='/plugins'||path==='/plugins/reload'||path==='/task-settings'||/^\/personas(?:\/|$)/.test(path)); if(configWrite&&window.__coreConfigRevision)headers['X-Config-Revision']=window.__coreConfigRevision; const r=await fetch('/api/v1'+target,{method,headers,body:method==='GET'?undefined:JSON.stringify(data??{})}); const type=r.headers.get('content-type')||''; const value=type.includes('application/json')?await r.json():{error:await r.text()}; if(!r.ok){const e=Error(value.error||'请求失败');e.status=r.status;throw e;} if(r.headers.get('X-Config-Revision'))window.__coreConfigRevision=r.headers.get('X-Config-Revision'); return value; }
 function button(text, fn, cls=''){
   const b=node('button',text,cls);
   b.addEventListener('click',async()=>{b.disabled=true;notice();try{await fn();}catch(e){notice(e.message);}finally{if(!b.dataset.managed)b.disabled=false;}});return b;}
+const apiMediaPath=id=>window.__coreApiPath?'/api/v1'+window.__coreApiPath('/media/'+encodeURIComponent(id)):'/api/v1/media/'+encodeURIComponent(id);
 function pluginModelOptions(response,value){
   return [{value:'main',label:'主回复'}, {value:'auxiliary',label:'辅助'}];
 }
@@ -37,6 +35,8 @@ function readProvider(c){
   const provider=Object.fromEntries(Object.entries(c.refs).map(([key,input])=>[key,input.value.trim()]));
   provider.roles=c.roleInputs.filter(i=>i.checked).map(i=>i.value);
   provider.multimodal=c.multimodal.checked;
+  if(c.thinkingConfigured)provider.thinking_enabled=c.thinking.checked;
+  provider.thinking_parameter=c.thinkingParameter.value;
   provider.clear_api_key=c.clearKey.checked&&!provider.api_key;
   return provider;
 }
@@ -260,8 +260,8 @@ async function subjectsPanel(host){
 }
 
 const views={
- async overview(host){const [s,usage]=await Promise.all([api('/status'),api('/usage')]);const hero=node('div',undefined,'hero');hero.append(node('span','核心已就绪','pill'),node('h2','和邦多利角色聊天'));hero.append(button('开始对话 →',()=>{location.hash='chat';}));host.append(hero);const grid=node('div',undefined,'grid');for(const [name,value,desc] of [['对话回合',s.turns],['会话',s.conversations],['正在处理',s.active_turns]]){const c=card(name,desc);c.append(node('div',String(value),'stat'));grid.append(c);}if(s.demo){const c=card('当前使用演示模型','无需密钥即可验证核心、人格与插件；在核心配置中添加 OpenAI-compatible 提供商后开始真实聊天。');c.classList.add('wide');grid.append(c);}if(s.recent_errors.length||s.failed_commits.length){const c=card('近期异常');for(const e of s.recent_errors)c.append(node('p',e.turn_id+' · '+e.outcome,'muted'));for(const tid of s.failed_commits)c.append(button('仅重试提交 '+tid.slice(0,8),async()=>{await api('/turns/'+tid+'/retry-commit','POST');await render();}));c.classList.add('wide');grid.append(c);}const usageCard=card('Token 消耗','按最近保存的回合 trace 汇总；包含主模型、Agent 轮次和辅助任务。');usageCard.classList.add('wide');const totals=usage.total||{};const statRow=node('div',undefined,'usage-stats');for(const [label,value] of [['总 Token',totals.total||0],['输入',totals.prompt||0],['输出',totals.completion||0]]){const box=node('div',undefined,'usage-stat');box.append(node('strong',String(value)),node('span',label));statRow.append(box);}usageCard.append(statRow);
-const convTable=node('table');const head=node('tr');for(const label of ['会话','回合','输入','输出','合计'])head.append(node('th',label));convTable.append(head);for(const row of (usage.by_conversation||[]).slice(0,8)){const tr=node('tr');tr.append(node('td',row.conversation_title||row.conversation_key.slice(0,16)),node('td',String(row.turns)),node('td',String(row.prompt)),node('td',String(row.completion)),node('td',String(row.total)));convTable.append(tr);}usageCard.append(convTable);const callDetail=node('details');callDetail.append(node('summary','最近单次调用'));const callTable=node('table');const ch=node('tr');for(const label of ['时间','会话','类型','输入','输出','合计'])ch.append(node('th',label));callTable.append(ch);for(const row of (usage.calls||[]).slice(0,12)){const tr=node('tr');tr.append(node('td',new Date(row.created_at*1000).toLocaleTimeString()),node('td',(row.conversation_title||'').slice(0,18)),node('td',row.task||row.kind),node('td',String(row.prompt)),node('td',String(row.completion)),node('td',String(row.total)));callTable.append(tr);}callDetail.append(callTable);usageCard.append(callDetail);grid.append(usageCard);host.append(grid);},
+ async overview(host){const [s,usage]=await Promise.all([api('/status'),api('/usage')]);const hero=node('div',undefined,'hero');hero.append(node('span','核心已就绪','pill'),node('h2','和邦多利角色聊天'));hero.append(button('开始对话 →',()=>{location.hash='chat';}));host.append(hero);const grid=node('div',undefined,'grid');for(const [name,value,desc] of [['对话回合',s.turns],['会话',s.conversations],['正在处理',s.active_turns]]){const c=card(name,desc);c.append(node('div',String(value),'stat'));grid.append(c);}if(s.demo){const c=card('当前使用演示模型','无需密钥即可验证核心、人格与插件；在核心配置中添加 OpenAI-compatible 提供商后开始真实聊天。');c.classList.add('wide');grid.append(c);}if(s.recent_errors.length||s.failed_commits.length){const c=card('近期异常');for(const e of s.recent_errors)c.append(node('p',e.turn_id+' · '+e.outcome,'muted'));for(const tid of s.failed_commits)c.append(button('仅重试提交 '+tid.slice(0,8),async()=>{await api('/turns/'+tid+'/retry-commit','POST');await render();}));c.classList.add('wide');grid.append(c);}const usageCard=card('Token 消耗','累计模型实际返回的用量：主回复、工具轮次、后台任务、planner、插件和模型测试；未返回用量的不估算。');usageCard.classList.add('wide');const totals=usage.total||{};const statRow=node('div',undefined,'usage-stats');for(const [label,value] of [['总 Token',totals.total||0],['输入',totals.prompt||0],['输出',totals.completion||0]]){const box=node('div',undefined,'usage-stat');box.append(node('strong',String(value)),node('span',label));statRow.append(box);}usageCard.append(statRow);usageCard.append(node('p','已记录请求 '+(usage.coverage?.calls||0)+' 次；未返回用量 '+(usage.coverage?.unknown||0)+' 次。','muted'));for(const item of usage.by_source||[])usageCard.append(node('p',item.source+' · '+item.total+' Token · '+item.calls+' 次','muted'));for(const item of usage.by_plugin||[])if(item.plugin_id)usageCard.append(node('p','插件 '+item.plugin_id+' · '+item.total+' Token','muted'));
+const convTable=node('table');const head=node('tr');for(const label of ['会话','请求','输入','输出','合计'])head.append(node('th',label));convTable.append(head);for(const row of (usage.by_conversation||[]).slice(0,8)){const tr=node('tr');tr.append(node('td',row.conversation_title||row.conversation_key.slice(0,16)),node('td',String(row.calls)),node('td',row.known===false?'未知':String(row.prompt)),node('td',row.known===false?'未知':String(row.completion)),node('td',row.known===false?'未知':String(row.total)));convTable.append(tr);}usageCard.append(convTable);const callDetail=node('details');callDetail.append(node('summary','最近单次调用'));const callTable=node('table');const ch=node('tr');for(const label of ['时间','会话','类型','输入','输出','合计'])ch.append(node('th',label));callTable.append(ch);for(const row of (usage.calls||[]).slice(0,12)){const tr=node('tr');tr.append(node('td',new Date(row.created_at*1000).toLocaleTimeString()),node('td',(row.conversation_title||'').slice(0,18)),node('td',row.task||row.kind),node('td',row.known===false?'未知':String(row.prompt)),node('td',row.known===false?'未知':String(row.completion)),node('td',row.known===false?'未知':String(row.total)));callTable.append(tr);}callDetail.append(callTable);usageCard.append(callDetail);grid.append(usageCard);host.append(grid);},
  async chat(host){state.conversations=await api('/conversations');state.personas=await api('/personas');if(!state.conversations.length){await api('/conversations','POST',{});state.conversations=await api('/conversations');}if(!state.conversations.some(c=>c.key===state.conversation))state.conversation=state.conversations[0].key;const layout=node('div',undefined,'chat-layout');const sessions=card('会话');sessions.classList.add('sessions');sessions.append(button('＋ 新会话',async()=>{const c=await api('/conversations','POST',{title:'会话 '+(state.conversations.length+1)});state.conversation=c.key;state.draft='';await render();}));for(const c of state.conversations){const row=node('div',undefined,'session-row');const pick=button(c.title,async()=>{state.draft=$('#message')?.value||'';state.conversation=c.key;state.draft='';await render();},'session'+(c.key===state.conversation?' selected':''));pick.title=c.title;pick.dataset.channel=c.channel||'web';const acts=node('div',undefined,'session-actions');acts.append(button('✎',async()=>{const title=prompt('重命名会话',c.title);if(title===null)return;const next=title.trim();if(!next)return;await api('/conversations/'+encodeURIComponent(c.key),'PUT',{title:next});state.conversations=await api('/conversations');await render();notice('会话已重命名。');},'session-action'));acts.append(button('✕',async()=>{if(!confirm('删除会话「'+c.title+'」？消息、回合和会话级记忆会被删除。'))return;await api('/conversations/'+encodeURIComponent(c.key),'DELETE');state.optimistic=state.optimistic.filter(x=>x.conversation!==c.key);state.active.delete(c.key);state.conversations=await api('/conversations');if(state.conversation===c.key)state.conversation=state.conversations[0]?.key||null;await render();notice('会话已删除。');},'session-action danger'));row.append(pick,acts);sessions.append(row);}const main=card();main.classList.add('chat-main');const toolbar=node('div',undefined,'chat-toolbar');const currentConversation=state.conversations.find(c=>c.key===state.conversation);const external=currentConversation?.can_send===false;toolbar.append(node('strong',external?'外部通道记录 · '+currentConversation.channel:'本地聊天室'));const select=node('select');select.setAttribute('aria-label','会话人格');select.disabled=external;const reset=node('option','跟随默认人格');reset.value='';select.append(reset);for(const p of state.personas){const o=node('option',p.name);o.value=p.id;select.append(o);}select.value=state.conversations.find(c=>c.key===state.conversation)?.persona||'';select.addEventListener('change',async()=>{try{await api('/personas/binding','PUT',{conversation_key:state.conversation,persona:select.value});notice('人格绑定已更新，下一轮生效。');}catch(e){notice(e.message);}});toolbar.append(select);if(currentConversation){const id=node('small','会话 ID：'+(currentConversation.policy_id||JSON.parse(currentConversation.key)[1]+':'+JSON.parse(currentConversation.key)[3]),'muted');id.title='主动回复白名单使用此 ID；会话改名不会改变 ID';toolbar.append(id);}const messages=node('div',undefined,'messages');messages.id='messages';const composer=node('div',undefined,'composer');const text=node('textarea');text.id='message';text.disabled=external;text.placeholder=external?'此会话来自外部通道，请在原通道发送消息。':'发送消息，开始对话…';text.setAttribute('aria-label','消息');text.value=state.draft;text.addEventListener('input',()=>state.draft=text.value);const controls=node('div',undefined,'row');const status=node('span','Enter 发送 · Shift+Enter 换行','hint');status.id='chat-status';const actions=node('div',undefined,'row');const stop=button('停止',async()=>{const tid=state.active.get(state.conversation);if(tid&&tid!=='submitting')await api('/turns/'+tid+'/cancel','POST');},'danger');stop.id='stop';const send=button('发送 ↑',sendMessage,'primary');send.id='send';send.dataset.managed='1';text.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send.click();}});actions.append(stop,send);controls.append(status,actions);const files=node('input');files.type='file';files.multiple=true;files.accept='image/*,audio/*';
 files.addEventListener('change',async()=>{try{for(const file of files.files){const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(file);});const saved=await api('/media','POST',{mime:file.type,data});pendingMedia.push({type:file.type.startsWith('image/')?'image':'audio',id:saved.id,mime:file.type});}notice('附件已保存：'+pendingMedia.length);}catch(e){notice(e.message);}});
 composer.append(text,files,controls);main.append(toolbar,messages,composer);layout.append(sessions,main);host.append(layout);await loadMessages();updateChatControls();},
@@ -270,15 +270,16 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
   const values=response.values;
   state.config=values;
   const stack=node('div',undefined,'stack');
-  const models=card('模型提供商','开启主回复或辅助用途，按列表顺序调用。超时后临时拉黑并选择下一个。');
+  const models=card('模型提供商','支持 OpenAI 兼容 API；本地 Ollama 可用 Base URL `http://localhost:11434/v1`，API Key 留空。开启主回复或辅助用途，按列表顺序调用。超时后临时拉黑并选择下一个。');
+  models.append(node('p','模型提供商列表与密钥为所有核心共享；当前模型选择仅当前核心使用。','muted'));
   const core={value:''};
   const list=node('div');models.append(list);
   function provider(p){
     const c=node('div',undefined,'provider');
     const fs=node('div',undefined,'fields');const refs={};
     for(const[k,l]of [['id','标识'],['model','模型名称'],['base_url','Base URL'],['key_env','密钥环境变量名（可选）']])refs[k]=field(fs,l,p[k]||'');
-    refs.api_key=field(fs,'API Key','','password');
-    refs.api_key.placeholder=p.api_key_configured?'已保存，留空保留原密钥':'粘贴 API Key';
+    refs.api_key=field(fs,'API Key（可选，本地 API 可留空）','','password');
+    refs.api_key.placeholder=p.api_key_configured?'已保存；留空保留原密钥，切换本地无密钥 API 请勾选清除':'可留空（Ollama 等本地 API 通常无需密钥）';
     refs.api_key.autocomplete='new-password';refs.api_key.spellcheck=false;
     refs.key_env.placeholder='例如 DEEPSEEK_API_KEY';refs.key_env.autocomplete='off';
     const clearLabel=node('label',undefined,'switch-row');const clear=node('input');clear.type='checkbox';clear.className='plugin-switch';clear.setAttribute('role','switch');
@@ -286,6 +287,21 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
     c.clearKey=clear;c.refs=refs;
     c.roleInputs=['main','auxiliary'].map(role=>{const input=switchField(fs,role==='main'?'主回复':'辅助',(p.roles||['main','auxiliary']).includes(role));input.value=role;return input;});
     c.multimodal=switchField(fs,'支持多模态',p.multimodal);
+    c.thinkingConfigured=typeof p.thinking_enabled==='boolean';
+    c.thinking=switchField(fs,'思考模式',p.thinking_enabled===true);
+    c.thinking.indeterminate=!c.thinkingConfigured;
+    c.thinkingStatus=node('span',c.thinkingConfigured?(p.thinking_enabled?'已开启':'已关闭'):'接口默认','muted');
+    fs.append(c.thinkingStatus);
+    c.thinking.addEventListener('change',()=>{c.thinkingConfigured=true;c.thinking.indeterminate=false;c.thinkingStatus.textContent=c.thinking.checked?'已开启':'已关闭';});
+    const thinkingLabel=node('label','思考参数格式');
+    const thinkingParameter=node('select');
+    for(const[value,text]of [['auto','自动识别'],['enable_thinking','enable_thinking（通义 / 兼容服务）'],['thinking','thinking（DeepSeek）'],['reasoning_effort','reasoning_effort（OpenAI）']]){
+      const option=node('option',text);option.value=value;thinkingParameter.append(option);
+    }
+    thinkingParameter.value=p.thinking_parameter||'auto';
+    thinkingLabel.append(thinkingParameter);fs.append(thinkingLabel);c.thinkingParameter=thinkingParameter;
+    fs.append(node('p','未设置的开关沿用接口默认行为，点击后明确开启或关闭；需要模型支持切换。中转服务识别不准时可选择参数格式。','muted'));
+    fs.append(button('恢复接口默认思考设置',()=>{c.thinkingConfigured=false;c.thinking.checked=false;c.thinking.indeterminate=true;c.thinkingStatus.textContent='接口默认';state.dirty=true;revision++;result.textContent='已恢复接口默认，请重新测试。';}));
     fs.append(button('↑ 提高优先级',()=>{if(c.previousElementSibling)list.insertBefore(c,c.previousElementSibling);state.dirty=true;}),button('↓ 降低优先级',()=>{if(c.nextElementSibling)list.insertBefore(c.nextElementSibling,c);state.dirty=true;}));
     const result=node('p','尚未测试。测试会发送一次最多 256 Token 的生成请求，可能产生少量费用。','muted');
     result.setAttribute('role','status');result.setAttribute('aria-live','polite');
@@ -303,7 +319,7 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
       }catch(e){result.textContent=version===revision?'测试失败：'+e.message:'测试期间配置已修改，请重新测试当前配置。';}
       finally{test.textContent='测试可用性与 Token 速度';}
     });
-    c.append(fs,node('p',p.api_key_configured?'密钥状态：已保存。直接填写的新密钥优先于环境变量。':'密钥状态：未保存。可直接填写，也可留空并设置环境变量。','muted'),clearLabel,
+    c.append(fs,node('p',p.api_key_configured?'密钥状态：已保存。直接填写的新密钥优先于环境变量。':'密钥状态：未保存。可填写密钥、设置环境变量，或留空连接无需密钥的本地服务。','muted'),clearLabel,
       test,result,button('移除此提供商',()=>{if(core.value===refs.id.value.trim())core.value='';c.remove();state.dirty=true;},'danger'));
     list.append(c);
   }
@@ -312,6 +328,8 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
   models.append(node('p','直接填写的密钥保存在本机 config.yaml 中，请妥善保管配置文件。日志会自动脱敏密钥。','muted'));
   const settings=card('核心参数','同一用户跨会话共享身份；记忆、judge、主动开口等设置见对应管理页。');
   const fields=node('div',undefined,'fields');const refs={};
+  const chatTimezone=field(fields,'对话时区（IANA，如 Asia/Shanghai）',values.timezone||'Asia/Shanghai');
+  settings.append(node('p','模型收到的当前时间使用对话时区，默认 Asia/Shanghai（北京时间）；任务时区及主动回复时区仍在对应页面单独设置。','muted'));
   for(const[key,label]of [['total','总 token 预算'],['persona','人格预算（固定值，超出时提示）'],['history','历史预算'],['history_rounds','历史轮数'],['minimum_rounds','保底轮数']])refs[key]=field(fields,label,values.budget[key],'number');
   const skipSelfImages=switchField(fields,'不解析自己的图片（仍计入上下文轮数）',values.media.skip_self_images);
   const imageCount=field(fields,'图片上下文数量（仅用户图片计数）',values.media.image_count,'number');
@@ -327,6 +345,7 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
     let next;
     if(advancedChanged){next=JSON.parse(editor.value);}else{
       next=structuredClone(values);
+      next.timezone=chatTimezone.value.trim();
       next.llm.providers=[...list.children].map(readProvider);
       next.media.image_count=Number(imageCount.value);
       next.media.skip_self_images=skipSelfImages.checked;
@@ -479,6 +498,11 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
     if(p.attach&&p.attach.length)summary.append(node('span',p.attach.length+' 个挂载点','hint'));
     d.append(summary);
     const body=node('div',undefined,'plugin-body');if(p.description)body.append(node('p',p.description,'muted'));if(p.error)body.append(node('p',p.error,'muted'));
+    const scope=pluginConfig.scopes?.[p.id];
+    if(scope){
+      const text=scope.default==='shared'?'此插件配置为所有核心共享。':'部分字段为所有核心共享，其余仅当前核心使用；保存后其他核心的对应字段也会更新。';
+      body.append(node('p',text,'muted'));
+    }
     const readers=[];const fields=node('div',undefined,'fields');schemaFields(fields,p.config_schema,p.config||{},readers);
     if(!readers.length)body.append(node('p','此插件没有可配置项。','muted'));else body.append(fields);
     if(p.attach&&p.attach.length){const attach=node('div',undefined,'plugin-attach');attach.append(node('p','挂载点：','muted'));for(const a of p.attach)attach.append(node('span',(stageMap[a.stage]||a.stage)+' · '+a.op+' · '+a.phase,'pill'));body.append(attach);}
@@ -577,7 +601,7 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
   }
   for(const t of traces){const item=button('',async()=>show(t),'trace-item');const title=node('div',undefined,'trace-summary-title');title.append(node('strong',new Date(t.created_at*1000).toLocaleString()),node('span',t.outcome,'pill '+t.outcome));item.append(title,node('div',(t.conversation_title||'本地会话')+(t.tokens?' · '+(t.tokens.total||0)+' tok':''),'trace-summary-meta'),node('div',t.user_text||'（无用户文本）','trace-summary-user'));list.append(item);}
   if(!traces.length)list.append(node('p','还没有回合记录。','muted'));
-  layout.append(list,detail);host.append(layout);if(traces.length)await show(traces[0]);
+  layout.append(list,detail);host.append(layout);const selected=state.trace?(traces.find(t=>t.turn_id===state.trace)||{turn_id:state.trace,outcome:'',created_at:0}):traces[0];state.trace=null;if(selected)await show(selected);
  }
 };
 function updateChatControls(){const external=state.conversations.find(c=>c.key===state.conversation)?.can_send===false;const tid=state.active.get(state.conversation);const submitting=tid==='submitting';const busy=!!tid&&!submitting;if($('#send'))$('#send').disabled=external||!!tid;if($('#stop'))$('#stop').disabled=!busy;if($('#chat-status'))$('#chat-status').textContent=external?'外部会话仅供查看，请从原通道发送消息':busy?'正在处理… 可停止当前回合':submitting?'正在发送…':'Enter 发送 · Shift+Enter 换行';}
@@ -592,7 +616,7 @@ async function loadMessages(){
   state.optimistic=state.optimistic.filter(o=>o.conversation!==cid).concat(pending);
   const host=$('#messages');host.replaceChildren();
   if(!msgs.length&&!pending.length){const e=node('div',undefined,'empty');e.append(node('strong','你好，今天想聊些什么？'),node('div','每个会话都拥有独立的上下文。'));host.append(e);}
-  for(const m of msgs){const b=node('div',m.content,'bubble '+m.role);for(const a of m.attachments||[]){const media=node(a.type==='image'?'img':'audio');media.src='/api/v1/media/'+a.id;media.style.maxWidth='100%';if(a.type==='audio')media.controls=true;b.append(media);}b.append(node('small',(m.role==='user'?'你':m.persona)+' · '+new Date(m.created_at*1000).toLocaleTimeString()+(m.receipt?' · '+m.receipt.status+(m.source==='proactive'?' · 主动':'')+(m.emotion?' · '+m.emotion:''):'')));host.append(b);}
+  for(const m of msgs){const b=node('div',m.content,'bubble '+m.role);for(const a of m.attachments||[]){const media=node(a.type==='image'?'img':'audio');media.src=apiMediaPath(a.id);media.style.maxWidth='100%';if(a.type==='audio')media.controls=true;b.append(media);}b.append(node('small',(m.role==='user'?'你':m.persona)+' · '+new Date(m.created_at*1000).toLocaleTimeString()+(m.receipt?' · '+m.receipt.status+(m.source==='proactive'?' · 主动':'')+(m.emotion?' · '+m.emotion:''):'')));host.append(b);}
   for(const item of pending){const b=pendingBubble(item);b.id='pending-'+item.id;host.append(b);}
   host.scrollTop=host.scrollHeight;
 }
@@ -634,7 +658,7 @@ async function pollTurn(cid,tid){
   }catch(e){state.active.delete(cid);const item=state.optimistic.find(o=>o.turnId===tid);if(item)item.failed=true;await loadMessages().catch(()=>{});notice(e.message);updateChatControls();}
 }
 $('#menu').addEventListener('click',()=>document.body.classList.toggle('menu-open'));
-window.addEventListener('hashchange',render);window.addEventListener('beforeunload',e=>{if(state.dirty){e.preventDefault();e.returnValue='';}});window.addEventListener('DOMContentLoaded',render);
+window.addEventListener('hashchange',render);window.addEventListener('beforeunload',e=>{if(state.dirty){e.preventDefault();e.returnValue='';}});window.addEventListener('DOMContentLoaded',async()=>{if(window.__coreReady)await window.__coreReady;await render();});
 
 renderNavigation();
 const m2State={conversation:null,actor:'local'};
@@ -769,7 +793,29 @@ views.tools=async host=>{
   await settingsEditor(host,'mcp','MCP 服务配置');await settingsEditor(host,'tools','工具策略');
 };
 views.jobs=async host=>{
-  host.className='stack';host.append(button('刷新任务',render));for(const job of await api('/jobs')){const c=card(job.kind,job.state+' · 尝试 '+job.attempts+' · '+job.id);if(job.error)c.append(node('p',job.error,'muted'));const details=node('details');details.append(node('summary','任务追踪'),jsonBox(JSON.parse(job.trace)));c.append(details);if(job.state==='failed')c.append(button('重试',async()=>{await api('/jobs/'+job.id+'/retry','POST');await render();}));host.append(c);}await settingsEditor(host,'aux','辅助模型路由');
+  host.className='stack';
+  host.append(button('刷新任务',render));
+  for(const job of await api('/jobs')){
+    const c=card(job.kind,job.state+' · 尝试 '+job.attempts+' · '+job.id);
+    if(job.error)c.append(node('p',job.error,'muted'));
+    const path='/jobs/'+encodeURIComponent(job.id);
+    const details=node('details'), body=node('div');
+    details.append(node('summary','任务追踪'),body);
+    let loading=false,loaded=false;
+    details.addEventListener('toggle',async()=>{
+      if(!details.open||loading||loaded)return;
+      loading=true;body.textContent='加载中…';
+      try{
+        body.replaceChildren(jsonBox(await api(path+'/trace')));
+        loaded=true;
+      }catch(e){body.textContent='追踪加载失败，请重新展开重试。';}
+      finally{loading=false;}
+    });
+    c.append(details);
+    if(job.state==='failed')c.append(button('重试',async()=>{await api(path+'/retry','POST');await render();}));
+    host.append(c);
+  }
+  await settingsEditor(host,'aux','辅助模型路由');
 };
 // Poll pending approvals and new proactive messages without rebuilding the composer.
 let m2PollBusy=false,lastMessageFingerprint='';

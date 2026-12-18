@@ -14,6 +14,10 @@ class PreviewConflict(ValueError):
     pass
 
 
+class MemoryConflict(PublicError):
+    pass
+
+
 class Management:
     tenant_id = 'default'  # The local HTTP administrator is scoped to this tenant.
 
@@ -68,6 +72,7 @@ class Management:
         value = plain(item)
         conversations = {r['key']: r for r in self.runtime.store.conversations() if json.loads(r['key'])[0] == self.tenant_id}
         personas = {p['id']: p['name'] for p in self.runtime.personas.listing()}
+        value['revision'] = self.runtime.store.memory_revision(item.id)
         value.update(persona_name=personas.get(item.persona_id, item.persona_id),
                      layer_label=LAYER_NAMES[item.layer], person_label=item.person_id,
                      actor_label=item.actor_id or ('群内共享' if item.audience == 'group' else ''))
@@ -117,13 +122,14 @@ class Management:
         return {'layers': layers, 'personas': personas, 'total': len(items),
                 'legacy': len(self.legacy_list()), 'compose_available': bool(self.runtime.config.values['llm']['providers'])}
 
-    async def _write(self, items, job_id=None):
+    async def _write(self, items, job_id=None, *, manual=False):
         items = list(items)
         if not items:
             return {'state': 'done', 'count': 0}
         if self.settings()['backend'] == 'builtin':
             self.runtime.store.commit_job(job_id or 'admin-memory:' + uuid.uuid4().hex,
-                                          [{'op': 'memory.upsert', 'item': plain(i), 'maximum': self.settings()['max_items']} for i in items])
+                                          [{'op': 'memory.upsert', 'item': plain(i), 'maximum': self.settings()['max_items'],
+                                            'manual': manual} for i in items])
             return {'state': 'done', 'count': len(items)}
         with self.runtime.store.transaction():
             jid = self.runtime.store.enqueue('external_memory', {'settings': plain(self.settings()), 'items': plain(items)}, job_id)
@@ -193,9 +199,13 @@ class Management:
         if not isinstance(body, dict):
             raise ValueError('Invalid memory')
         if item_id:
+            body = dict(body)
+            expected = body.pop('revision', None)
             existing = await self._get(item_id)
             if not existing:
                 raise ValueError('Unknown memory')
+            if expected is not None and expected != self.runtime.store.memory_revision(item_id):
+                raise MemoryConflict('记忆已被其他核心修改，请刷新后重试')
             if set(body) - {'content', 'kind', 'audience', 'confidence', 'pinned', 'importance'}:
                 raise ValueError('Memory ownership is immutable')
             item = replace(existing, **body)
@@ -205,13 +215,16 @@ class Management:
         else:
             item = self._build(body)
         await self._check_supersedes(item)
-        result = await self._write([item])
-        return {'item': self._view(item), **result}
+        result = await self._write([item], manual=True)
+        fresh = await self._get(item.id) or item
+        return {'item': self._view(fresh), **result}
 
-    async def delete_memory(self, mid):
+    async def delete_memory(self, mid, expected_revision=None):
         item = await self._get(mid)
         if not item:
             raise ValueError('Unknown memory')
+        if expected_revision is not None and expected_revision != self.runtime.store.memory_revision(mid):
+            raise MemoryConflict('记忆已被其他核心修改，请刷新后重试')
         if self.settings()['backend'] == 'builtin':
             self.runtime.store.commit_job('admin-delete:' + uuid.uuid4().hex, [{'op': 'memory.delete', 'id': mid}])
         else:

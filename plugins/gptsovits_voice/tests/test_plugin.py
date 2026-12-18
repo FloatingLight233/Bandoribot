@@ -673,10 +673,11 @@ async def test_cleanup_preserves_newer_indexes(monkeypatch):
 
 def test_core_translation_envelope_is_private_and_turn_scoped():
     from core.contracts import PromptPacket, LLMResponse
-    plugin, ctx = make_plugin(translate_enabled=True)
+    plugin, ctx = make_plugin(translate_enabled=True, translation_terms="小薇翻译为ヴィー")
     plugin.remember_ingress(raw_message(), frame("one"))
     packet = PromptPacket("system", ({"role":"system","content":"system"},{"role":"user","content":"hi"}), (), "")
     prepared = plugin.prepare_core_translation(packet, frame("one"))
+    assert 'ヴィー' not in prepared.system and '逐字保留' in prepared.system
     assert 'voice_translation' in prepared.system
     response = plugin.extract_core_translation(LLMResponse('{"reply":"你好","voice_translation":"こんにちは"}'), frame("one"))
     assert response.text == "你好"
@@ -965,3 +966,102 @@ def test_console_launcher_copies_output_and_preserves_exit(fail):
     saved=log.read_text(encoding='utf-8')
     assert 'GSV console ready' in saved and 'stderr message' in saved
     if fail:assert 'RuntimeError: native failure' in saved
+
+
+@pytest.mark.asyncio
+async def test_follow_persona_selects_matching_voice_profile(monkeypatch):
+    install_transport(monkeypatch, lambda request: httpx.Response(200, content=AUDIO))
+    from core.bootstrap import Application
+    from core.contracts import RawInput, Frame
+    from core.contracts.validation import schema_for
+
+    root = TEST_ROOT / uuid.uuid4().hex
+    shutil.copytree(PLUGIN_DIR.parents[1] / 'personas', root / 'personas')
+    (root / 'plugins').mkdir()
+    app = Application(root)
+    try:
+        persona = app.personas.resolve(app.config.values['persona']['default'])
+        assert persona.id != persona.name
+        profiles = default_config()['voice_profiles']
+        profiles[persona.name] = dict(profiles['默认配置'], gpt_weights_path='persona.ckpt',
+                                     sovits_weights_path='persona.pth', prompt_text='persona prompt')
+        plugin, ctx = make_plugin(follow_persona_profile=True, voice_profiles=profiles,
+                                  channels='web', allow_all_private=True)
+        monkeypatch.setattr(app.plugins, 'snapshot', lambda: (1, tuple(ctx.hooks)))
+        result = await app.kernel.handle(RawInput('web', 'm1', 'private', 'room', 'alice', 'hello'))
+        assert result.outcome == 'ok'
+        await plugin.wait_idle()
+        record = read_latest(plugin)
+        assert record['voice_profile'] == persona.name
+        assert record['model']['gpt_weights_path'] == 'persona.ckpt'
+        assert record['template']['prompt_text'] == 'persona prompt'
+        assert plugin.settings.active_profile == '默认配置'
+        schema = PLUGIN_DIR.parents[1] / 'core/contracts/schemas/Frame.schema.json'
+        assert json.loads(schema.read_text('utf8')) == schema_for(Frame)
+    finally:
+        app.close()
+
+
+@pytest.mark.asyncio
+async def test_follow_persona_uses_active_profile_before_first_synthesis(monkeypatch):
+    install_transport(monkeypatch, lambda request: httpx.Response(200, content=AUDIO))
+    plugin, _ = make_plugin(follow_persona_profile=True, translate_enabled=True)
+    plugin.remember_ingress(raw_message(), SimpleNamespace(
+        turn_id="persona-missing", trace_id="trace-persona",
+        persona_id="默认配置", persona_name="默认人格名称"))
+    from core.contracts import PromptPacket
+    packet = PromptPacket('system', ({'role': 'system', 'content': 'system'},), (), '')
+    assert plugin.prepare_core_translation(packet, frame('persona-missing')).system != packet.system
+    plugin.on_delivery(delivery_plan("不应合成"), frame("persona-missing"))
+    await plugin.wait_idle()
+    assert read_latest(plugin)["voice_profile"] == plugin.settings.active_profile
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('registry_kind', ['dict', 'registry'])
+async def test_multicore_profile_switch_and_fallback_are_isolated(monkeypatch, registry_kind):
+    from core.services.plugin_resources import ResourceRegistry
+    workspace = SimpleNamespace(resources={} if registry_kind == 'dict' else ResourceRegistry())
+    base = next(iter(default_config()['voice_profiles'].values()))
+    profiles = {name: dict(base, gpt_weights_path=name + '.ckpt',
+                           sovits_weights_path=name + '.pth', prompt_text=name)
+                for name in ('A', 'B')}
+    cores = [make_plugin(active_profile='A', voice_profiles=profiles,
+                         follow_persona_profile=True)[0] for _ in range(2)]
+    events, current = [], {'name': None}
+
+    async def select(endpoint, profile):
+        current['name'] = profile.active_profile
+        events.append(('select', current['name']))
+        await asyncio.sleep(0)
+
+    async def audio(endpoint, payload, label):
+        await asyncio.sleep(0)
+        assert current['name'] == payload['prompt_text']
+        events.append(('tts', current['name']))
+        return AUDIO
+
+    for plugin in cores:
+        plugin._synth_workspace = workspace
+        monkeypatch.setattr(plugin, '_select_native_models', select)
+        monkeypatch.setattr(plugin, '_request_complete_audio', audio)
+    def meta(plugin, turn, persona):
+        plugin.remember_ingress(raw_message(), SimpleNamespace(
+            turn_id=turn, trace_id=turn, persona_name=persona))
+        return plugin._turn_meta[turn]
+
+    # Capture fallback before B succeeds: it must be resolved at execution time.
+    first = meta(cores[0], 'first', 'B')
+    fallback = meta(cores[0], 'fallback', 'unknown')
+    second = meta(cores[1], 'second', 'A')
+    await asyncio.gather(cores[0]._run(first, 'hello'), cores[1]._run(second, 'hello'))
+    assert events == [('select', 'B'), ('tts', 'B'), ('select', 'A'), ('tts', 'A')]
+    await cores[0]._run(fallback, 'fallback')
+    assert read_latest(cores[0])['voice_profile'] == 'B'
+    assert cores[1]._last_voice_profile == 'A'
+    assert cores[0].settings.active_profile == 'A'
+
+    async def fail(*args):
+        raise PLUGIN.TTSError('failed synthesis')
+    monkeypatch.setattr(cores[0], '_request_complete_audio', fail)
+    await cores[0]._run(meta(cores[0], 'failed', 'A'), 'hello')
+    assert cores[0]._last_voice_profile == 'B'

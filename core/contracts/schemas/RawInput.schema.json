@@ -97,7 +97,8 @@
     "source": {
       "enum": [
         "user",
-        "proactive"
+        "proactive",
+        "scheduled"
       ]
     }
   },

@@ -1,0 +1,308 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "engine": {
+      "title": "服务模式",
+      "type": "string",
+      "default": "原版",
+      "enum": [
+        "原版",
+        "RSVK"
+      ]
+    },
+    "root": {
+      "title": "Irodori-TTS路径",
+      "type": "string",
+      "default": "Irodori-TTS-main"
+    },
+    "python": {
+      "title": "Python路径",
+      "type": "string",
+      "default": ""
+    },
+    "rust": {
+      "title": "Rust编译路径",
+      "type": "string",
+      "default": ""
+    },
+    "rust_root": {
+      "title": "资源目录",
+      "type": "string",
+      "default": "Irodori-TTS-main"
+    },
+    "rust_backend": {
+      "title": "推理后端",
+      "type": "string",
+      "default": "cuda",
+      "enum": [
+        "cuda",
+        "vulkan"
+      ]
+    },
+    "rust_device": {
+      "title": "设备编号",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 63,
+      "default": 0
+    },
+    "rust_precision": {
+      "title": "模型精度",
+      "type": "string",
+      "default": "bf16",
+      "enum": [
+        "bf16",
+        "fp16",
+        "fp32"
+      ]
+    },
+    "port": {
+      "title": "服务端口",
+      "type": "integer",
+      "default": 18765,
+      "minimum": 1024,
+      "maximum": 65535
+    },
+    "active": {
+      "title": "当前配置",
+      "type": "string",
+      "default": "默认"
+    },
+    "profiles": {
+      "type": "object",
+      "title": "音色配置",
+      "default": {
+        "默认": {}
+      },
+      "x-profile-selector": "active",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "rust_weights": {
+            "title": "RSVK 权重",
+            "type": "string",
+            "default": "v5",
+            "enum": [
+              "v5",
+              "合并"
+            ]
+          },
+          "weights": {
+            "title": "权重模式",
+            "type": "string",
+            "default": "LoRA",
+            "enum": [
+              "LoRA",
+              "合并"
+            ]
+          },
+          "base": {
+            "title": "v5模型路径",
+            "type": "string",
+            "default": "models/Irodori-TTS-v5-Small/model.safetensors"
+          },
+          "lora": {
+            "title": "LoRA目录",
+            "type": "string",
+            "default": ""
+          },
+          "merged": {
+            "title": "合并模型路径",
+            "type": "string",
+            "default": ""
+          },
+          "voice": {
+            "title": "音色模式",
+            "type": "string",
+            "default": "voice_caption",
+            "enum": [
+              "voice_caption",
+              "ref_voice"
+            ]
+          },
+          "caption": {
+            "title": "声音描述",
+            "type": "string",
+            "default": "明るく自然な女性の声",
+            "maxLength": 500
+          },
+          "reference": {
+            "title": "参考音频路径",
+            "type": "string",
+            "default": ""
+          },
+          "emotion": {
+            "title": "情绪模式",
+            "type": "string",
+            "default": "主回复",
+            "enum": [
+              "主回复",
+              "情绪标签",
+              "自定义",
+              "后判断"
+            ]
+          },
+          "style": {
+            "title": "日文情绪",
+            "type": "string",
+            "default": "穏やかに話す",
+            "maxLength": 500
+          }
+        }
+      }
+    },
+    "follow": {
+      "title": "跟随人设",
+      "type": "boolean",
+      "default": false
+    },
+    "translation_terms": {
+      "type": "string",
+      "title": "专有名称翻译映射",
+      "default": "",
+      "maxLength": 4000
+    },
+    "translation_enabled": {
+      "title": "启用翻译",
+      "type": "boolean",
+      "default": true
+    },
+    "translation": {
+      "title": "日语翻译",
+      "type": "string",
+      "default": "主回复",
+      "enum": [
+        "主回复",
+        "后翻译"
+      ]
+    },
+    "translate_model": {
+      "title": "后翻译模型",
+      "type": "string",
+      "default": "auxiliary",
+      "x-options-source": "models",
+      "enum": [
+        "main",
+        "auxiliary"
+      ]
+    },
+    "emotion_model": {
+      "title": "后判断模型",
+      "type": "string",
+      "default": "auxiliary",
+      "x-options-source": "models",
+      "enum": [
+        "main",
+        "auxiliary"
+      ]
+    },
+    "device": {
+      "title": "设备",
+      "type": "string",
+      "default": "cuda",
+      "enum": [
+        "cuda",
+        "cpu"
+      ]
+    },
+    "model_precision": {
+      "title": "模型精度",
+      "type": "string",
+      "default": "bf16",
+      "enum": [
+        "bf16",
+        "fp32"
+      ]
+    },
+    "codec_precision": {
+      "title": "Codec精度",
+      "type": "string",
+      "default": "fp32",
+      "enum": [
+        "fp32",
+        "bf16"
+      ]
+    },
+    "codec_path": {
+      "title": "Codec路径",
+      "type": "string",
+      "default": "models/Semantic-DACVAE-Japanese-32dim/weights.pth"
+    },
+    "fast_load": {
+      "title": "加载优化",
+      "type": "boolean",
+      "default": true
+    },
+    "cuda_graph": {
+      "title": "CUDA Graph",
+      "type": "boolean",
+      "default": false
+    },
+    "num_steps": {
+      "title": "步数",
+      "type": "integer",
+      "default": 24,
+      "minimum": 1,
+      "maximum": 100
+    },
+    "seed": {
+      "title": "随机种子",
+      "type": "integer",
+      "default": 42,
+      "minimum": 0,
+      "maximum": 2147483647
+    },
+    "channels": {
+      "title": "通道",
+      "type": "string",
+      "default": "*"
+    },
+    "groups": {
+      "title": "群白名单",
+      "x-line-separated": true,
+      "maxLength": 20000,
+      "type": "string",
+      "default": ""
+    },
+    "all_private": {
+      "title": "允许全部私聊",
+      "type": "boolean",
+      "default": true
+    },
+    "users": {
+      "title": "用户白名单",
+      "x-line-separated": true,
+      "maxLength": 20000,
+      "type": "string",
+      "default": ""
+    },
+    "max_pending": {
+      "title": "队列上限",
+      "type": "integer",
+      "default": 16,
+      "minimum": 1,
+      "maximum": 128
+    },
+    "timeout": {
+      "title": "合成超时秒数",
+      "type": "integer",
+      "default": 600,
+      "minimum": 10,
+      "maximum": 3600
+    },
+    "cleanup": {
+      "title": "自动清理音频",
+      "type": "boolean",
+      "default": true
+    },
+    "hours": {
+      "title": "音频保留小时",
+      "type": "integer",
+      "default": 24,
+      "minimum": 1,
+      "maximum": 8760
+    }
+  }
+}

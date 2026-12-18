@@ -1,5 +1,7 @@
 """Start services only during the application lifecycle, never config validation."""
 import asyncio
+from pathlib import Path
+from core.services.plugin_resources import shared_lock, core_id
 
 class Host:
     def __init__(self, application):
@@ -16,6 +18,9 @@ class Host:
                     value = cell.cell_contents
                     if hasattr(value, "start_service_if_needed"):
                         self.plugin = value
+                        # Native GSV weights are global to a service. All cores
+                        # sharing this workspace must serialize weight switch + TTS.
+                        self.plugin._synth_workspace = getattr(self.application, 'workspace', None)
                         self.plugin.start_service_if_needed()
                         self.monitor_task = asyncio.create_task(self.monitor_service(), name="gsv-service-monitor")
                         if self.plugin.settings.auto_cleanup_audio:

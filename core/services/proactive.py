@@ -141,6 +141,8 @@ class InitiativeScheduler:
         source = source or ('发言后观察' if observing else '冷场主动回复')
         role = self.config['planner_role']
         ctx = SimpleNamespace(config=snapshot, turn_id='proactive-judge:'+uuid.uuid4().hex, trace=[], current_image_message=current_message)
+        ctx.conversation = conv
+        ctx.usage_source = 'planner'
         timeout = self.config.get('planner_timeout_s', 110)
         started = time.monotonic()
         interest = self.config.get('planner_interest', .5)
@@ -236,13 +238,13 @@ class InitiativeScheduler:
                 self.blocked_log(key, '仅开启观察，尚未命中回复后的观察概率', now, conversation=conv.conversation_id)
                 continue
             interval = o['min_continuation_interval_seconds'] if observing else cfg['min_interval_between_proactive_seconds']
-            if key in app.kernel.active or now < session['next'] or now-state.get('last_send', 0) < interval:
+            if key in app.kernel.active or now < session['next'] or now-max(state.get('last_send', 0),state.get('last_bot_output',0)) < interval:
                 reason = '会话正在回复' if key in app.kernel.active else '等待下次检查或观察合并时间' if now < session['next'] else '尚未达到最小主动发言间隔'
                 self.blocked_log(key, reason, now, conversation=conv.conversation_id)
                 continue
             session['next'] = now + (o['default_wait_seconds'] if observing else cfg['check_interval_seconds'])
             if not observing:
-                idle=now-state.get('last_input',now)
+                idle=now-(max(state.get('last_input',0),state.get('last_bot_output',0)) or now)
                 if idle < cfg['idle_threshold_seconds']:
                     self.blocked_log(key, '尚未达到冷场空闲阈值', now, conversation=conv.conversation_id, idle_seconds=round(idle), required_seconds=cfg['idle_threshold_seconds'])
                     continue

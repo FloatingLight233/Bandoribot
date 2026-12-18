@@ -136,7 +136,7 @@ function selectField(parent,label,options,value){const l=node('label',label);con
         let mappings;try{mappings=JSON.parse(mapping.value);}catch(e){throw Error('当前映射 JSON 格式无效，请先修正。');}
         const result=await request('compose',{description:description.value,mappings,resource_meanings:semantics});
         if(modelPath.value!==path||(meanings?resourceMeaningsValue(meanings):'')!==semantics)throw Error('模型或含义已改变，请重新生成');
-        generated=result;generatedPath=path;preview.value=JSON.stringify(result,null,2);composeStatus.textContent='生成成功，请检查下方 JSON，再点击导入。';
+        generated=result.mappings||result;generatedPath=path;preview.value=JSON.stringify(generated,null,2);composeStatus.textContent='生成成功，请检查下方 JSON，再点击导入。';
       }catch(e){composeStatus.textContent='生成失败：'+e.message;throw e;}finally{generateButton.textContent='用 LLM 生成 JSON 预览';}
     });
     inner.append(node('strong','自然语言生成映射'),description,generateButton,composeStatus,preview,button('将预览导入当前方案',()=>{if(!generated||generatedPath!==modelPath.value)throw Error('请先为当前模型生成预览');mapping.value=JSON.stringify(generated,null,2);notice('已替换当前方案映射，保存设置并应用后生效。');}));

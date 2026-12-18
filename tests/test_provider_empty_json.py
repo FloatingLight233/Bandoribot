@@ -34,6 +34,22 @@ def packet(format_type='json_object'):
         'response_format':{'type':format_type},'temperature':.7})
 
 
+async def test_provider_allows_empty_api_key_without_authorization_header(monkeypatch):
+    requests = []
+    original = httpx.AsyncClient
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={'choices':[{'message':{'content':'hello'},'finish_reason':'stop'}]})
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kwargs: original(
+        transport=httpx.MockTransport(handler), **kwargs))
+    endpoint = {key:value for key,value in ENDPOINT.items() if key != 'api_key'}
+    result = await OpenAICompatibleProvider().generate(
+        LLMRequest('mock-model', packet().messages), endpoint)
+    assert result.text == 'hello'
+    assert len(requests) == 1
+    assert 'authorization' not in requests[0].headers
+
+
 async def test_provider_marks_whitespace_empty_despite_character_count(monkeypatch,caplog):
     mock_responses(monkeypatch,[(' \n'*83,'private reasoning')])
     with pytest.raises(ProviderError) as error:

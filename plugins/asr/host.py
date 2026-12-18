@@ -269,6 +269,13 @@ class Service:
             self.test_results.clear()
         self.partial_text = ''
         self.preview_at = 0
+        workspace = getattr(self.app, 'workspace', None)
+        resources = getattr(workspace, 'resources', None)
+        if isinstance(resources, dict):
+            holder = resources.get('asr:capture')
+            if holder is not None and holder is not self and holder.capture_task and not holder.capture_task.done():
+                raise VoiceError('busy', '麦克风正被另一个核心使用，请先停止那边的录音')
+            resources['asr:capture'] = self
         self.capture_mode, self.capture_owner = mode, owner
         self.input_generation += 1
         self.heartbeat = time.monotonic()
@@ -282,10 +289,16 @@ class Service:
         if not submit:
             self.input_generation += 1
         self.capture_mode = ''
-        if task:
-            if not submit:
-                task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        try:
+            if task:
+                if not submit:
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        finally:
+            workspace = getattr(self.app, 'workspace', None)
+            resources = getattr(workspace, 'resources', None)
+            if isinstance(resources, dict) and resources.get('asr:capture') is self:
+                resources.pop('asr:capture', None)
 
     def preview(self, chunks):
         if not chunks or self.pending or (self.preview_task and not self.preview_task.done()):

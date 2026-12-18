@@ -82,12 +82,16 @@ class NapCat:
 
 
 
+    @staticmethod
+    def audio_factory(capabilities):
+        return capabilities.get('expression:irodori_audio') or capabilities.get('expression:gsv_audio')
+
     async def check_gsv_audio(self):
         if not self.cfg('send_gsv_audio', False):
             return
-        factory = self.app.plugins.capabilities.get('expression:gsv_audio')
+        factory = self.audio_factory(self.app.plugins.capabilities)
         if factory is None:
-            LOG.warning('NapCatQQ 已开启音频发送，但 GSV 插件未启用或音频接口不可用 code="gsv_plugin_unavailable"；文本回复正常')
+            LOG.warning('NapCatQQ 已开启音频发送，但 Irodori-TTS / GSV 未启用或音频接口不可用 code="gsv_plugin_unavailable"；文本回复正常')
             return
         try:
             # A nonexistent turn probes availability via GSV's own public API.
@@ -98,9 +102,9 @@ class NapCat:
             raise
         except Exception as exc:
             if getattr(exc, 'code', None) == 'service_not_started':
-                LOG.warning('NapCatQQ 已开启音频发送，但 GSV 服务未启动 code="service_not_started"；文本回复正常，请检查 GSV 插件服务设置')
+                LOG.warning('NapCatQQ 已开启音频发送，但 语音服务未启动 code="service_not_started"；文本回复正常，请检查语音插件服务设置')
             else:
-                LOG.warning('NapCatQQ GSV 音频状态检查失败 error=%s；文本回复正常', type(exc).__name__)
+                LOG.warning('NapCatQQ 语音状态检查失败 error=%s；文本回复正常', type(exc).__name__)
 
 
     def queue_gsv_audio(self, ctx, index, text_message_id):
@@ -108,9 +112,9 @@ class NapCat:
             return
         if index != len(ctx.plan.parts) - 1 or ctx.turn_id in self.audio_turns:
             return
-        factory = ctx.state.get('capabilities', {}).get('expression:gsv_audio')
+        factory = self.audio_factory(ctx.state.get('capabilities', {}))
         if not factory:
-            LOG.warning('NapCatQQ 音频未发送：GSV 插件未启用或音频接口不可用 code="gsv_plugin_unavailable" turn=%s；文本回复正常', ctx.turn_id)
+            LOG.warning('NapCatQQ 音频未发送：Irodori-TTS / GSV 未启用或音频接口不可用 code="gsv_plugin_unavailable" turn=%s；文本回复正常', ctx.turn_id)
             return
         provider = factory()
         # Voice describes the whole reply. Never send it after a partial text failure.
@@ -127,7 +131,7 @@ class NapCat:
                     'user_id': ctx.raw.user_id,
                     'text': '\n'.join(p.text.strip() for p in ctx.plan.parts if p.text.strip())}
         task = asyncio.create_task(self.deliver_gsv_audio(provider, expected, str(text_message_id)),
-                                   name='napcat-gsv-' + ctx.turn_id)
+                                   name='napcat-voice-' + ctx.turn_id)
         self.audio_tasks.add(task)
         def finished(done):
             self.audio_tasks.discard(done)
@@ -145,7 +149,7 @@ class NapCat:
         try:
             record = await provider.wait_audio(expected['turn_id'], self.cfg('gsv_audio_timeout', 600))
             if not record:
-                LOG.info('NapCatQQ 本回合无 GSV 音频（请检查 GSV 的通道及白名单）turn=%s', expected['turn_id'])
+                LOG.info('NapCatQQ 本回合无 语音（请检查 语音插件的通道及白名单）turn=%s', expected['turn_id'])
                 return
             if (record.get('turn_id') != expected['turn_id']
                     or record.get('core_conversation_key') != expected['conversation_key']
@@ -153,15 +157,15 @@ class NapCat:
                     or record.get('user_id') != expected['user_id']
                     or record.get('text') != expected['text']):
                 record = None
-                raise ValueError('GSV audio does not match this reply')
+                raise ValueError('voice audio does not match this reply')
             if not self.enabled() or not self.cfg('send_gsv_audio', False):
                 return
             # Use bytes, avoiding any dependency on a shared filesystem with NapCat.
             path = Path(record['absolute_file']).resolve()
             if path.parent != provider.settings.audio_dir.resolve() or path.suffix != '.wav':
-                raise ValueError('Invalid GSV audio path')
+                raise ValueError('Invalid voice audio path')
             if path.stat().st_size > 32 * 1024 * 1024:
-                raise ValueError('GSV audio exceeds 32 MiB')
+                raise ValueError('voice audio exceeds 32 MiB')
             audio = base64.b64encode(await asyncio.to_thread(path.read_bytes)).decode('ascii')
             parts = []
             if self.cfg('quote_reply', True):
@@ -169,15 +173,15 @@ class NapCat:
             parts.append({'type':'record','data':{'file':'base64://' + audio}})
             result = await self.send_segments(expected['conversation_type'], expected['conversation_id'], parts)
             LOG.log(logging.INFO if result.get('message_id') else logging.WARNING,
-                    'NapCatQQ GSV 音频%s turn=%s text_message=%s audio_message=%s',
+                    'NapCatQQ 语音%s turn=%s text_message=%s audio_message=%s',
                     '已发送' if result.get('message_id') else '未确认', expected['turn_id'], text_message_id, result.get('message_id', '未知'))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             if getattr(exc, 'code', None) == 'service_not_started':
-                LOG.warning('NapCatQQ 音频未发送：GSV 服务未启动 code="service_not_started" turn=%s；文本已发送', expected['turn_id'])
+                LOG.warning('NapCatQQ 音频未发送：语音服务未启动 code="service_not_started" turn=%s；文本已发送', expected['turn_id'])
             else:
-                LOG.warning('NapCatQQ GSV 音频发送未确认，不重发 turn=%s error=%s', expected['turn_id'], type(exc).__name__)
+                LOG.warning('NapCatQQ 语音发送未确认，不重发 turn=%s error=%s', expected['turn_id'], type(exc).__name__)
         finally:
             try:
                 if record:
@@ -185,7 +189,7 @@ class NapCat:
                 else:
                     provider.discard_audio(expected['turn_id'])
             except Exception as exc:
-                LOG.warning('NapCatQQ GSV 音频清理失败 turn=%s error=%s', expected['turn_id'], type(exc).__name__)
+                LOG.warning('NapCatQQ 语音清理失败 turn=%s error=%s', expected['turn_id'], type(exc).__name__)
 
 
     async def stop_audio(self):
@@ -342,11 +346,17 @@ class NapCat:
             LOG.info('QQ action dispatch turn=%s poke_requested=%s poke_enabled=%s',
                      ctx.turn_id, actions.get('poke', False), self.cfg('send_poke', False))
         parts = []
-        if index == 0 and actions.get('quote', self.cfg('quote_reply', True)) and not ctx.raw.raw_meta.get('poke') and (getattr(ctx.raw, 'source', 'user') != 'proactive' or part.quote):
+        source=getattr(ctx.raw,'source','user')
+        if index == 0 and self.cfg('quote_reply',True) and actions.get('quote', True) and not ctx.raw.raw_meta.get('poke') and (source not in ('proactive','scheduled') or part.quote):
             parts.append({'type': 'reply', 'data': {'id': self.platform_quote(part.quote, ctx)}})
-        if index == 0 and ctx.raw.conversation_type == 'group' and actions.get('at', self.cfg('at_reply', False)) and getattr(ctx.raw, 'source', 'user') != 'proactive':
+        if index == 0 and self.cfg('at_reply',False) and ctx.raw.conversation_type == 'group' and actions.get('at', True) and (source=='user' or (source=='scheduled' and actions.get('at',False))):
             parts.append({'type': 'at', 'data': {'qq': ctx.raw.user_id}})
-        parts.append({'type': 'text', 'data': {'text': part.text}})
+        if part.text:
+            parts.append({'type': 'text', 'data': {'text': part.text}})
+        for attachment in getattr(part,'attachments',()):
+            data=self.app.media.read(attachment.id)
+            parts.append({'type':'image' if attachment.type=='image' else 'record',
+                          'data':{'file':'base64://'+base64.b64encode(data).decode()}})
         try:
             data = await self.send_segments(ctx.raw.conversation_type, ctx.raw.conversation_id, parts)
             mid = data.get('message_id')
@@ -447,21 +457,23 @@ class NapCat:
         return ctx.raw.message_id
 
     def reply_actions(self, ctx):
+        disabled={'poke':False,'at':False,'quote':False}
         if not self.cfg('json_actions', True):
             return {}
         protocol = ctx.state.get('capabilities', {}).get('expression:reply_json')
         if not protocol:
-            return {}
+            return disabled
         result = protocol().result(ctx.turn_id) or {}
         expected = '\n'.join(p.text.strip() for p in ctx.plan.parts if p.text.strip())
         normalize = lambda text: re.sub(r'<split>|\s', '', text)
         if normalize(result.get('reply', '')) != normalize(expected):
             LOG.info('QQ actions suppressed turn=%s reason=reply_mismatch_or_missing_json',ctx.turn_id)
-            return {}
+            return disabled
         actions = result.get('napcat', {})
         if not isinstance(actions, dict):
-            return {}
-        selected = {k:v for k,v in actions.items() if k in ('quote','at','poke') and type(v) is bool}
+            return disabled
+        selected = {**disabled,**{k:v for k,v in actions.items() if k in ('quote','at','poke') and type(v) is bool}}
+        if getattr(ctx,'state',{}).get('command_executed'):selected['poke']=False
         if selected.get('poke'):
             target = actions.get('poke_user_id')
             if 'poke_user_id' not in actions and getattr(ctx.raw, 'source', 'user') != 'proactive':
@@ -536,6 +548,11 @@ class NapCat:
         parts = segments(event.get('message', []))
         text = ''.join(str(p['data'].get('text','')) for p in parts if p.get('type')=='text')
         mentions = tuple(str(p['data'].get('qq','')) for p in parts if p.get('type')=='at')
+        bot_mention_offsets=[]
+        text_offset=0
+        for part in parts:
+            if part.get('type')=='text':text_offset+=len(str(part['data'].get('text','')))
+            elif part.get('type')=='at' and str(part['data'].get('qq',''))==self_id:bot_mention_offsets.append(text_offset)
         wake = not group or (self.cfg('at_wake',True) and self_id in mentions) or any(w in text for w in whitelist(self.cfg('trigger_words','')))
         attachments = []
         for part in parts:
@@ -557,6 +574,7 @@ class NapCat:
                 'time':stamp,'types':[p['type'] for p in parts],'reply_to':platform_reply}
         return RawInput('napcatqq',mid,kind,cid,uid,text or ('[多媒体消息]' if attachments else '[提及]'),
             tuple(attachments[:20]),reply,stamp,{'napcat_wake':wake,'mentions':mentions,'self_id':self_id,
+                'bot_mention_offsets':bot_mention_offsets,
                 'conversation_title':title,'message_context':meta})
 
     async def materialize(self, raw):

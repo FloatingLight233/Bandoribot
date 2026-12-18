@@ -8,16 +8,35 @@ from .m2_storage import M2Storage
 
 
 class SQLiteStore(M2Storage):
-    def __init__(self, path, migration_default_importance=0.5):
-        # Keep database and migration files independent of later cwd changes.
-        if str(path) != ':memory:':
-            path = Path(path).resolve()
-        existing=Path(path).exists()
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path, isolation_level=None)
+    def __init__(self, path, migration_default_importance=0.5, *, core_id=None):
+        # Legacy callers (core_id=None) retain the original single-file behavior.
+        base_path = Path(path).resolve() if str(path) != ':memory:' else path
+        legacy_path = base_path
+        self.core_id = core_id
+        if core_id is not None:
+            if not isinstance(core_id, str) or not core_id or any(c in core_id for c in '/\\\\'):
+                raise ValueError('Invalid core_id')
+            if core_id != 'default' and str(base_path) != ':memory:':
+                # A core can be started directly: migrate/import legacy shared data
+                # before opening its isolated business database.
+                if Path(legacy_path).exists():
+                    legacy_store = SQLiteStore(legacy_path, migration_default_importance, core_id='default')
+                    legacy_store.close()
+                base_path = base_path.parent / 'cores' / (core_id + '.sqlite3')
+        self.path = base_path
+        existing = Path(base_path).exists() if str(base_path) != ':memory:' else False
+        if str(base_path) != ':memory:':
+            Path(base_path).parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(base_path, isolation_level=None, timeout=10)
         self.db.row_factory = sqlite3.Row
         self.db.execute('PRAGMA journal_mode=WAL')
         self.db.execute('PRAGMA foreign_keys=ON')
+        self.db.execute('PRAGMA busy_timeout=10000')
+        if core_id is not None:
+            self.shared_path = ':memory:' if str(base_path) == ':memory:' else str((Path(base_path).parent if core_id == 'default' else Path(base_path).parent.parent) / 'shared.sqlite3')
+            self.db.execute('ATTACH DATABASE ? AS shared', (self.shared_path,))
+        else:
+            self.shared_path = None
         self.db.executescript('''
         CREATE TABLE IF NOT EXISTS conversations(key TEXT PRIMARY KEY, title TEXT, created_at REAL);
         CREATE TABLE IF NOT EXISTS turns(turn_id TEXT PRIMARY KEY, conversation_key TEXT, input_key TEXT UNIQUE,
@@ -31,12 +50,50 @@ class SQLiteStore(M2Storage):
           version TEXT, PRIMARY KEY(scope, scope_key));
         CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, action TEXT, detail TEXT, at REAL);
         ''')
-        self.migrate_m2(path,existing)
-        self.migrate_memory_v3(path,existing)
-        self.migrate_memory_v4(path,existing,migration_default_importance)
+        self.migrate_m2(base_path,existing)
+        self.migrate_memory_v3(base_path,existing)
+        self.migrate_memory_v4(base_path,existing,migration_default_importance)
+        if core_id is not None:
+            self._init_shared_store()
+        from .usage import UsageService
+        self.usage = UsageService(self)
+
+    def _init_shared_store(self):
+        self.db.executescript('''
+        CREATE TABLE IF NOT EXISTS shared.memories(
+          id TEXT PRIMARY KEY, owner_key TEXT NOT NULL, tenant_id TEXT NOT NULL,
+          layer TEXT NOT NULL, persona_id TEXT NOT NULL DEFAULT '', person_id TEXT NOT NULL DEFAULT '',
+          conversation_key TEXT NOT NULL DEFAULT '', actor_id TEXT NOT NULL DEFAULT '', audience TEXT NOT NULL,
+          kind TEXT NOT NULL, content_hash TEXT NOT NULL, payload TEXT NOT NULL);
+        CREATE UNIQUE INDEX IF NOT EXISTS shared.memories_v3_dedupe ON memories(owner_key,content_hash);
+        CREATE INDEX IF NOT EXISTS shared.memories_v3_layer ON memories(tenant_id,layer,persona_id,conversation_key);
+        CREATE TABLE IF NOT EXISTS shared.account_links(actor_key TEXT PRIMARY KEY,person_id TEXT,tenant TEXT);
+        CREATE TABLE IF NOT EXISTS shared.relationships(scope_key TEXT PRIMARY KEY,payload TEXT);
+        CREATE TABLE IF NOT EXISTS shared.memory_edits(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS shared.meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+        ''')
+        # Import the pre-multicore database once. A delete tombstone must not be
+        # overwritten by importing the old main rows again on the next restart.
+        if self.core_id == 'default':
+            with self.transaction():
+                imported = self.db.execute("SELECT 1 FROM shared.meta WHERE key='legacy_imported'").fetchone()
+                if not imported:
+                    existing = self.db.execute('SELECT COUNT(*) FROM shared.memories').fetchone()[0]
+                    edits = self.db.execute('SELECT COUNT(*) FROM shared.memory_edits').fetchone()[0]
+                    if not existing and not edits:
+                        self.db.execute('''INSERT OR IGNORE INTO shared.memories
+                            SELECT id,owner_key,tenant_id,layer,persona_id,person_id,conversation_key,actor_id,audience,kind,content_hash,payload FROM main.memories''')
+                        self.db.execute('INSERT OR IGNORE INTO shared.account_links SELECT * FROM main.account_links')
+                        self.db.execute('INSERT OR IGNORE INTO shared.relationships SELECT * FROM main.relationships')
+                    self.db.execute("INSERT OR REPLACE INTO shared.meta VALUES('legacy_imported','1')")
 
     def close(self):
         self.db.close()
+
+    def _table(self, name):
+        if self.core_id is not None and name in {'memories', 'account_links', 'relationships'}:
+            return 'shared.' + name
+        return name
 
     def seen(self, raw):
         return self.db.execute('SELECT 1 FROM turns WHERE input_key=?', (self.input_key(raw),)).fetchone() is not None
@@ -166,7 +223,8 @@ class SQLiteStore(M2Storage):
             self.db.execute('DELETE FROM moods WHERE conversation_key=?', (conv.key,))
             self.db.execute("DELETE FROM persona_bindings WHERE scope='conversation' AND scope_key=?", (conv.key,))
             self.db.execute("DELETE FROM identity_overrides WHERE scope='conversation' AND scope_key=?", (conv.key,))
-            self.db.execute("DELETE FROM memories WHERE layer='session' AND conversation_key=?", (conv.key,))
+            # Session memories are shared; deleting a core's chat history must not
+            # delete records visible to another core. Shared deletion is explicit.
             turn_set = set(turn_ids)
             for row in self.db.execute('SELECT id,payload FROM jobs').fetchall():
                 try:
@@ -224,7 +282,7 @@ class SQLiteStore(M2Storage):
             if ctx.state.get('source','user')=='user':
                 self.db.execute('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?)', (
                     ctx.turn_id + ':user', ctx.conversation.key, ctx.turn_id, 'user', ctx.raw.text,
-                    actor, persona, None, now))
+                    actor, persona, None, ctx.raw.received_at or now))
                 meta = dict(ctx.raw.raw_meta.get('message_context', {}))
                 meta.update(message_id=ctx.raw.message_id, speaker_id=ctx.raw.user_id, channel=ctx.raw.channel,
                             time=ctx.raw.received_at or now, reply_to=ctx.raw.reply_to, role='user')
@@ -237,10 +295,11 @@ class SQLiteStore(M2Storage):
                     if receipt.status == 'delivered':
                         self.db.execute('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?)', (
                             ctx.turn_id + ':' + str(i), ctx.conversation.key, ctx.turn_id, 'assistant', part.text,
-                            actor, persona, json.dumps(plain(receipt)), now))
+                            actor, persona, json.dumps(plain(receipt)), receipt.at or now))
                         meta = dict(message_id=receipt.message_id,speaker_id=ctx.config.values['bot_user_id'],
                                     speaker_name=ctx.persona.name, role='assistant',channel=part.channel,
-                                    time=receipt.at or now,types=['text'],reply_to=part.quote)
+                                    time=receipt.at or now,types=(['text'] if part.text else [])+[a.type for a in part.attachments],
+                                    attachments=plain(part.attachments),reply_to=part.quote)
                         overrides = ctx.state.get('delivery_metadata', {}).get(i, {})
                         for field in ('speaker_id','speaker_name','time','types','reply_to','attachments'):
                             if field in overrides:
@@ -255,6 +314,8 @@ class SQLiteStore(M2Storage):
                     self.db.execute('INSERT OR REPLACE INTO persona_bindings VALUES(?,?,?,?)', (
                         'conversation', ctx.conversation.key, value.id, value.version))
             self.commit_m2_turn(ctx)
+            if hasattr(self, 'task_service'):
+                self.task_service.commit(ctx)
             self.audit('turn.commit', {'turn_id': ctx.turn_id, 'outcome': ctx.outcome,
                                       'substeps': ctx.state.get('commit_substeps', {})})
             for event in reversed(ctx.trace):
@@ -303,34 +364,7 @@ class SQLiteStore(M2Storage):
         return prompt, completion, total, calls
 
     def usage_summary(self, limit=500):
-        total = {'prompt': 0, 'completion': 0, 'total': 0}
-        by_conversation = {}
-        calls = []
-        rows = self._trace_rows(limit)
-        for row in rows:
-            try:
-                trace = json.loads(row['trace'] or '[]')
-            except (TypeError, ValueError):
-                trace = []
-            prompt, completion, tokens, turn_calls = self._trace_usage(trace)
-            total['prompt'] += prompt
-            total['completion'] += completion
-            total['total'] += tokens
-            key = row['conversation_key']
-            bucket = by_conversation.setdefault(key, {'conversation_key': key,
-                                                      'conversation_title': row['conversation_title'] or '',
-                                                      'prompt': 0, 'completion': 0, 'total': 0, 'turns': 0})
-            bucket['prompt'] += prompt
-            bucket['completion'] += completion
-            bucket['total'] += tokens
-            bucket['turns'] += 1
-            for call in turn_calls:
-                calls.append({'turn_id': row['turn_id'], 'conversation_key': key,
-                              'conversation_title': row['conversation_title'] or '',
-                              'created_at': row['created_at'], **call})
-        return {'total': total,
-                'by_conversation': sorted(by_conversation.values(), key=lambda item: item['total'], reverse=True),
-                'calls': calls[:100]}
+        return self.usage.summary()
 
     def trace_overview(self, limit=200):
         result = []

@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 import base64
 import importlib.util
 import json
@@ -7,7 +8,7 @@ import shutil
 from types import SimpleNamespace
 import pytest
 from core.bootstrap import Application
-from core.contracts import RawInput, LLMResponse, Frame, PromptPacket, DeliveryPart, DeliveryPlan, ConversationKey
+from core.contracts import RawInput, LLMResponse, Frame, PromptPacket, DeliveryPart, DeliveryPlan, ConversationKey, TrustedInvocation
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -69,7 +70,8 @@ async def test_media_only_transfer_not_parse(app):
     assert raw.attachments[2].url=='https://example.invalid/video'
 
 @pytest.mark.parametrize('gsv,translate,json_actions',[(False,False,True),(True,False,True),(True,True,True),(True,True,False),(False,False,False)])
-async def test_full_turn_json_and_gsv_matrix(app,gsv,translate,json_actions):
+@pytest.mark.parametrize('scheduled',[False,True])
+async def test_full_turn_json_and_gsv_matrix(app,gsv,translate,json_actions,scheduled):
     cfg=app.config.values['plugins']
     cfg['napcatqq']['config']['json_actions']=json_actions
     cfg['gptsovits_voice']={'enabled':gsv,'config':{'auto_start_gsv':False,'translate_enabled':translate,
@@ -99,7 +101,9 @@ async def test_full_turn_json_and_gsv_matrix(app,gsv,translate,json_actions):
     app.agent.router=app.defaults.router
     incoming=event()
     incoming['message'].append({'type':'at','data':{'qq':'99'}})
-    result=await app.kernel.handle(bot.decode(incoming))
+    raw=bot.decode(incoming)
+    result=await app.kernel.handle(replace(raw,source='scheduled') if scheduled else raw,
+        invocation=TrustedInvocation(source='scheduled') if scheduled else None)
     assert result.outcome=='ok',result
     text_parts=calls[0][1]['message']
     assert text_parts[-1]=={'type':'text','data':{'text':'你好'}}
@@ -124,6 +128,85 @@ async def test_channel_capabilities_and_whitelist_on_send(app):
     with pytest.raises(ValueError):await channel.send_user('43','blocked')
     await channel.poke('private','42','43')
     assert [x[0] for x in calls]==['send_private_msg','send_group_msg','group_poke','friend_poke']
+
+
+async def test_scheduled_poke_uses_registered_plugin_action(app):
+    import time
+    bot=HOST.NapCat(app);calls=[]
+    async def call(action,params):calls.append((action,params));return {}
+    bot.call=call
+    app.plugins.capabilities['channel:napcatqq']().adapter=bot
+    ctx=SimpleNamespace(conversation=ConversationKey('default','napcatqq','group','group:123'),
+        actor=__import__('core.contracts',fromlist=['ActorKey']).ActorKey('default','napcatqq','42'),
+        state={},trace=[],turn_id='poke-task',outcome='ok')
+    preview=app.tasks.prepare(ctx,'create',operation_id='poke',plan={'first_run_at':time.time(),'count':3,
+        'interval_min_s':5,'actions':[{'kind':'plugin','name':'action:napcatqq:poke','arguments':{'user_id':'43'}}]})
+    with app.store.transaction():app.tasks.commit(ctx)
+    clock=[time.time()];app.tasks.clock=lambda:clock[0]
+    for i in range(3):
+        await app.tasks.tick()
+        await asyncio.gather(*app.tasks.running.values())
+        await asyncio.sleep(0)
+        clock[0]+=5
+    assert [a for a,_ in calls]==['group_poke']*3
+    assert app.tasks.get(preview['id'],app.tasks.principal(ctx))['state']=='completed'
+    assert app.store.messages(ctx.conversation.key)==[]
+
+
+async def test_scheduled_media_does_not_quote_synthetic_task_message(app):
+    import time
+    bot=HOST.NapCat(app);calls=[]
+    async def call(action,params):calls.append((action,params));return {'message_id':'media'}
+    bot.call=call;app.plugins.capabilities['channel:napcatqq']().adapter=bot
+    media=app.media.save(b'\x89PNGexample','image/png')
+    ctx=SimpleNamespace(conversation=ConversationKey('default','napcatqq','group','group:123'),
+        actor=__import__('core.contracts',fromlist=['ActorKey']).ActorKey('default','napcatqq','42'),state={},trace=[],turn_id='media-task',outcome='ok')
+    p=app.tasks.prepare(ctx,'create',operation_id='media',plan={'first_run_at':time.time(),
+        'actions':[{'kind':'media','attachments':[{'type':'image','id':media['id']}]}]})
+    with app.store.transaction():app.tasks.commit(ctx)
+    await app.tasks.tick();await asyncio.gather(*app.tasks.running.values())
+    assert [part['type'] for part in calls[0][1]['message']]==['image']
+    assert calls[0][1]['message'][0]['data']['file'].startswith('base64://')
+    assert app.tasks.get(p['id'],app.tasks.principal(ctx))['runs'][0]['state']=='success'
+
+
+@pytest.mark.parametrize('message', [
+    [{'type':'at','data':{'qq':'99'}}, {'type':'text','data':{'text':' ， /help'}}],
+    '[CQ:at,qq=99]\u3000！： /help',
+])
+async def test_mention_space_and_punctuation_before_help(app, message):
+    bot = HOST.NapCat(app)
+    async def call(action, params):
+        return {'message_id':'reply'}
+    bot.call = call
+    app.plugins.capabilities['channel:napcatqq']().adapter = bot
+    incoming = event()
+    incoming['message'] = message
+    result = await app.kernel.handle(bot.decode(incoming))
+    assert result.outcome == 'ok'
+    assert any(e['event'] == 'command' and e['name'] == 'help' for e in app.store.trace(result.turn_id))
+
+
+async def test_command_persona_expression_cannot_trigger_extra_poke(app):
+    import time
+    calls=[]
+    bot=HOST.NapCat(app)
+    async def call(action,params):calls.append(action);return {'message_id':'reply'}
+    bot.call=call;app.plugins.capabilities['channel:napcatqq']().adapter=bot
+    async def parse(description,ctx):
+        assert ctx.persona.text==''
+        return {'plan':{'first_run_at':time.time()+3600,'actions':[{'kind':'plugin','name':'action:napcatqq:poke','arguments':{'user_id':'42'}}]}}
+    app.tasks.parse=parse
+    class Router:
+        async def generate(self,packet,ctx,**kwargs):
+            assert app.tasks.listing(app.tasks.admin())
+            return LLMResponse(json.dumps({'reply':'才不想帮你呢','napcat':{'poke':True,'poke_user_id':'42','at':False,'quote':False}}),model='test')
+    app.defaults.router=Router()
+    incoming=event();incoming['message']=[{'type':'text','data':{'text':'/task 明天戳我'}}]
+    result=await app.kernel.handle(bot.decode(incoming))
+    assert result.outcome=='ok'
+    assert calls==['send_group_msg']
+    assert len(app.tasks.listing(app.tasks.admin()))==1
 
 async def test_malformed_json_never_executes_actions():
     broker=PLUGIN.ReplyJSON();frame=Frame('t','t','llm.invoke')
@@ -309,6 +392,30 @@ async def test_model_poke_true_is_ignored_when_switch_off(app):
     receipt=await bot.sender(ctx.plan.parts[0],ctx,0)
     assert receipt.status=='delivered'
     assert calls==['send_group_msg']
+
+
+@pytest.mark.parametrize('quote,at',[(False,False),(False,True),(True,False),(True,True)])
+@pytest.mark.parametrize('mode',['json_true','json_false','plain','malformed'])
+@pytest.mark.parametrize('command',[False,True])
+async def test_quote_and_at_switches_are_hard_limits_including_commands(app,quote,at,mode,command):
+    config=app.config.values['plugins']['napcatqq']['config']
+    config.update(quote_reply=quote,at_reply=at,json_actions=mode!='plain')
+    bot=HOST.NapCat(app);calls=[]
+    async def call(action,params):calls.append(params);return {'message_id':'sent'}
+    bot.call=call
+    protocol=app.plugins.capabilities['expression:reply_json']()
+    if mode!='plain':
+        protocol.results['switches']={'reply':'mismatch' if mode=='malformed' else 'hi',
+            'napcat':{'quote':mode!='json_false','at':mode!='json_false','poke':False}}
+    ctx=SimpleNamespace(turn_id='switches',raw=RawInput('napcatqq','m','group','123','42','input'),
+        plan=DeliveryPlan((DeliveryPart('hi','napcatqq'),)),
+        state={'capabilities':app.plugins.capabilities,'command_executed':command})
+    result=await bot.sender(ctx.plan.parts[0],ctx,0)
+    assert result.status=='delivered'
+    kinds=[part['type'] for part in calls[0]['message']]
+    allows=mode in ('json_true','plain')
+    assert ('reply' in kinds)==(quote and allows)
+    assert ('at' in kinds)==(at and allows)
 
 
 def test_custom_poke_window(app,monkeypatch):

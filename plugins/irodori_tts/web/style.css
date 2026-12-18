@@ -1,0 +1,7 @@
+[data-plugin-extension="irodori_tts"] .named-profile-editor{grid-column:1 / -1;min-width:0}
+[data-plugin-extension="irodori_tts"] .named-profile-editor details{padding:12px;border:1px solid var(--border,#ddd);border-radius:8px}
+[data-plugin-extension="irodori_tts"] .named-profile-editor summary{cursor:pointer;margin-bottom:10px}
+[data-plugin-id="irodori_tts"] .plugin-body > [data-irodori-suppressed="true"]{display:none!important}
+
+[data-plugin-extension="irodori_tts"] [hidden]{display:none!important}
+[data-plugin-extension="irodori_tts"] .named-profile-editor{display:grid;gap:12px}

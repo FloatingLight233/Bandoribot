@@ -119,6 +119,24 @@ def register(ctx):
 | `permissions` | 否 | 声明式权限，见下文；不是操作系统沙箱 |
 | `attach` | 否 | Hook 声明列表；必须与 `ctx.hook(...)` 注册完全一致 |
 | `config_schema` | 否 | 插件目录内 JSON Schema 文件名，如 `config.schema.json` |
+| `config_scope` | 否 | 多核心配置作用域声明；未声明时整个插件配置仅当前核心使用 |
+
+`config_scope` 使用相对 `plugins.<id>` 的 JSON Pointer，将资源存档与使用选择分开：
+
+```yaml
+config_scope:
+  default: core                 # 默认所有字段仅当前核心独立
+  shared: [/config/voice_profiles]
+```
+
+或全部字段共享（例如 ASR）：
+
+```yaml
+config_scope:
+  default: shared
+```
+
+也可以 `default: shared` 配合 `core: [/config/active_profile]`。声明的映射覆盖其全部子项；不能声明数组下标或父子重叠路径。共享配置保存后会刷新到所有核心，核心独立字段不会互相覆盖。插件运行时仍通过 `ctx.get_plugin_config` 读取合并后的完整配置。
 
 允许的 `permissions`：
 
@@ -134,6 +152,17 @@ send:channel
 权限是声明约束，加载器只校验取值；不要把它当成安全隔离。
 
 ## 3. 五个 Hook 类型
+
+### Hook 共用的只读 `Frame`
+
+内核调用 Hook 时，最后一个参数 `frame` 是冻结的 `core.contracts.Frame`。`trace_id`、`turn_id` 用于关联日志和回合，`stage`、`plugin_id` 标识当前阶段和插件。`contract_version` 默认为 `1`，`deadline_ms` 默认为 `None`。
+
+- `frame.persona_id` 是本轮实际人格的规范 ID，适合关联持久数据。
+- `frame.persona_name` 是该人格的显示名称，适合匹配同名配置。会话选择“跟随默认人格”且没有其他绑定时，这里直接得到默认人格的名称。
+
+内核在 `ingress` 前按频道解析器、会话绑定、私聊个人绑定、租户绑定、全局默认人格的顺序选定人格。同一回合的各阶段使用同一份人格快照。插件需要跨阶段或排队处理时，按 `frame.turn_id` 保存选择结果。两个新字段追加在 `deadline_ms` 后，手动构造 `Frame` 时均默认为空字符串，原有位置参数顺序不变。
+
+例如，GSV 开启人格跟随后，在 `ingress` 中用 `frame.persona_name` 精确匹配 `voice_profiles` 的键。名称为空或未命中时跳过本轮语音翻译和合成，文字回复照常投递。
 
 ### 3.1 observe
 
@@ -221,6 +250,8 @@ tool / retriever / channel / memory / llm / expression
 | `delivery` | S8 | `AcceptedOutput → DeliveryPlan` | 分段、引用、通道选择 |
 | `send` | S9 | `DeliveryPlan → tuple[Receipt, ...]` | 发送包裹、外部输出 |
 | `commit` | S10 | `AcceptedOutput \| None → CommittedTurn` | 只能观察/转换子步骤 |
+
+S5 `prompt.compile` 的 `PromptPacket.messages` 是模型侧 Prompt：历史消息正文开头的元数据已转换为紧凑 JSON 数组，字段顺序为 `message_id, speaker_id, speaker_name, time, types, reply_to, channel, role, attachments`，缺失值为 `null`，未知扩展字段放在末尾对象中；附件对象保持原样。Web 与 NapCatQQ 格式相同。该转换只影响发给模型的 Prompt，不影响 `RawInput`、`Message.metadata`、插件 context、HTTP/JSON 输入输出或本地持久化。后置 Prompt 插件应把 `messages` 当作最终提示词文本，不要将其当作可回写的原始消息/元数据。
 
 S10 子步骤：
 
@@ -456,10 +487,10 @@ def register(ctx):
 
 要求：
 
-- capability 名必须是 `tool:<id>`；
+- capability 名可用 `tool:<id>`，新插件建议 `tool:<插件ID>:<名称>`；
 - factory 无参，返回 `(ToolSpec, async callable)`；
 - `ToolSpec.name` 只能使用 `[A-Za-z0-9_-]`，长度 1–64；
-- callable 必须是 `async`；
+- callable 必须是 `async`；原有单参数兼容，双参数 `(arguments, tasks)` 可使用回合绑定的任务端口；
 - `parameters` 必须是合法 JSON Schema；
 - `timeout` 默认 60 秒，最大 60；`result_limit` 最大 8000；
 - 插件声明的工具等级不会自动获得 user 权限；未在 `tools.user_allowlist` 中核实的能力按 admin 处理；
@@ -575,7 +606,7 @@ def create_host(application):
 - 核心不包含插件 ID 或连接协议的专用逻辑。宿主文件必须位于插件目录内，入口格式及路径在启用/保存配置时校验。
 - `Application.start()`（包括 `python -m core.http` 和 CLI）按插件依赖顺序启动已启用宿主；`start()` 只负责创建后台任务并及时返回，不要直接等待长连接循环。启动超时 15 秒。
 - 每次 registry generation 更新（保存设置、启停、重载）先按反向顺序停止旧宿主，再按依赖顺序创建新实例。当前实现重建全部已启用宿主，即使只修改了其他插件；宿主需支持安全取消在途任务。
-- 核心退出时先停止宿主，再停止其他服务。`stop()` 必须清理连接、后台任务及安装到应用对象的包装器或 sender，允许部分启动失败后的清理，超时 10 秒。旧实例不保证跨重载复用。
+- 核心退出时先停止通用工具任务调度及在途执行，再停止插件宿主及其他服务。`stop()` 必须清理连接、后台任务及安装到应用对象的包装器或 sender，允许部分启动失败后的清理，超时 10 秒。旧实例不保证跨重载复用。
 - 一个宿主启动失败不会阻止其他宿主和 WebUI 运行。日志记录插件 ID 与错误类型；`GET /api/v1/plugins` 的 `host` 字段显示 `running/stopped/failed`。启动失败修复后可点击“重载全部插件”重试。
 - 网络断线重连、队列上限、消息去重和任务异常监控由宿主实现。`running` 表示生命周期启动成功，不表示远端连接一定已建立。输入应携带真实会话/用户 ID；不能绕过安全检查或自动授予远端用户管理员权限。
 - 参考 `plugins/napcatqq/host.py` 的 `RuntimeAdapter` 和 manifest。后续插件只需添加自己的 `host_entry`，不需要改核心或另外启动进程。
@@ -778,13 +809,13 @@ attach: []
 
 ### 配置界面的通用模型选择器
 
-字符串字段可声明 `x-options-source: models`，插件页自动读取核心 LLM 提供商，显示 ID 与模型名称：
+字符串字段可声明 `x-options-source: models`，V2 插件页统一选择主回复或辅助模型池：
 
 ```json
-{"type":"string","title":"判断模型 ID","default":"","x-options-source":"models"}
+{"type":"string","title":"判断模型类型","default":"auxiliary","x-options-source":"models"}
 ```
 
-保存值是 provider 的 `id`，不是远端模型名称，不包含 API Key。空值、模型用途和失效 ID 的处理语义由插件定义；界面会保留已失效的选项以便用户修正。空选项显示当前 planner 提供商 ID；planner 为空时显示“跟随核心默认模型路由”。列表读取 `/config` 返回的 `values.llm.providers`，包含全部已配置提供商。其他用途请在字段说明中明确空值语义。数组字段配合 `x-line-separated: true` 则按每行一项读取并保存为数组。
+保存值为 `main` 或 `auxiliary`，插件不选择具体 provider 或模型名称；需要多模态时另设布尔字段并传入 `requires_multimodal`。核心按用户排序、角色及多模态能力选择模型，沿用超时拉黑和故障转移。数组字段配合 `x-line-separated: true` 则按每行一项读取并保存为数组。
 
 
 ### 当前用户消息引用
@@ -873,7 +904,210 @@ GSV 的现有 ingress observe / delivery observe 因而同时支持普通和主�
 ### 最终提示词预算
 
 - 核心在全部 `prompt.compile/post` Hook 之后执行最终历史裁剪。历史按原始 turn ID 整组移除，工具调用与结果一并保留或移除；替换消息布局时按 user 边界分组。不要依赖每条旧历史必定保留。
-- `core.services.prompt_budget` 统一计算消息 JSON 序列化字符数（`ensure_ascii=False`）与工具定义开销；这是确定性的保守估算，不是提供商 tokenizer 的精确 token 数。
+- `core.services.prompt_budget` 统一估算消息 JSON（`ensure_ascii=False`）与工具定义的 Token 开销；当前估算器按中日韩字符约 1.5 Token、其他字符约 1/3 Token，再加消息协议开销，不是提供商 tokenizer 的精确计数。
 - 普通工具回合额外预留 `budget.tools`，Agent 实际工具定义使用相同计量口径，定义总量不超过该预留。后台 proactive 路由不携带工具，不预留该项。
 - 上限为 `budget.total - budget.reserved_output`。最终裁剪会重新计算 Prompt hash，并记录 `prompt.budget` 和 `history.final_prompt_budget`。
 - 固定内容已超限或当前工具调用过程中新增消息超限时，不拆分当前工具组、不截断核心约束；记录 `prompt.budget_exceeded` 的阶段、actual、limit、tool_cost。日志不包含提示词正文。插件应限制自身追加长度。
+## 模型用量统计接口
+
+概览按数据库中累计的实际请求统计，不再限定最近 500 个回合。主回复、Agent 工具轮次、图片解析、辅助任务、后台压缩/抽取、主动回复 planner、插件独立模型调用及提供商测试均纳入。每次重试是不同请求；失败、取消或回合提交失败前已消耗的用量也保留。计数来自提供商的 `usage`，不使用 Prompt 预算估算器补齐消耗。
+
+### 使用核心模型的插件
+
+宿主经通用门面调用，不能自行指定模型名称。`role` 可取 `main` 或 `auxiliary`，`requires_multimodal` 声明是否需要多模态；`plugin_id` 和 `purpose` 用于归属统计。
+
+```python
+response = await application.services.invoke(
+    packet, ctx, role='auxiliary', requires_multimodal=False,
+    plugin_id='my_plugin', purpose='classify',
+)
+# response.text / tool_calls 是结果；usage 是提供商统计，usage_id 是本次请求编号。
+result = {'text': response.text, 'usage': dict(response.usage), 'usage_id': response.usage_id}
+```
+
+`ctx` 必须携带 `config`、`turn_id`、`trace`，有会话时同时传 `conversation`（ConversationKey）或 `conversation_key`。核心自动登记各次请求，不需要再次上报。门面返回值会隐藏具体模型和原始提供商响应。插件转换或拆分 LLMResponse 时须保留 `usage` 和 `usage_id`；用 `dataclasses.replace` 可以保留这些字段。已有主回复的语音翻译、QQ JSON 回复/动作解析共用同一次请求，不应作为插件新请求再次计数。
+
+LuvPet 的独立动作选择与编辑器生成现使用该门面。其内部 JSON 映射结果保留 `.usage` / `.usage_id` 属性，避免将用量字段混入动作映射；编辑器 `compose` 返回 `{"mappings": {...}, "usage": {...}, "usage_id": "..."}`。动作选择的引用写入回合 state。GPT-SoVITS 的音频记录新增 `llm_usage={usage, usage_id, shared: true}`，只引用主回复用量，不重复上报。当前本地 ASR 与 TTS 服务没有提供商 LLM Token 统计，不能用转写字数、音频长度冒充 Token。
+
+### 插件自行访问外部模型
+
+确实需要自有协议的插件，在宿主中通过 `application.services.usage`（公开类型 `core.sdk.UsagePort`）上报。每一次实际网络请求生成独立 `call_id`，同一请求重复上报相同 ID 不会重复累加；首次登记后不覆盖，因此应在响应结束、异常或取消的 finally 中只提交最终已知数据。重试请求使用新 ID。
+
+```python
+import uuid
+
+call_id = uuid.uuid4().hex
+usage = {}
+status = 'error'
+try:
+    response = await my_client.generate(...)
+    usage = response.get('usage') or {}
+    status = 'ok'
+finally:
+    application.services.usage.report(
+        usage, call_id=call_id, ctx=ctx, source='plugin', plugin_id='my_plugin',
+        role='auxiliary', purpose='classify', status=status,
+    )
+```
+
+`report` 返回请求 ID。无 ctx 时可显式传 `turn_id`、`conversation_key`；不要伪造会话归属。`usage` 支持 OpenAI 的 `prompt_tokens/completion_tokens/total_tokens`，也支持 `input_tokens/output_tokens`；计数必须是非负整数，不接受布尔值。未给 total 时汇总已知输入与输出。其他提供商明细字段原样保留，不额外加到 total 中，避免重复计算缓存、推理等子项。未返回 usage 时传 `{}`，该请求计入 unknown，Token 合计不填估算值。返回部分字段时只合计已知数据；reported 表示至少返回一个计数字段，不代表完整账单。异常若携带 usage，须保留并上报。不得把密钥、Prompt 或完整响应写入 usage。
+
+### 查询接口与历史导入
+
+- `GET /api/v1/usage`：`total`（prompt/completion/total）、`coverage`（calls/reported/unknown）、`by_conversation`、`by_source`、`by_plugin`、最近 100 条 `calls`；`scope=all_saved_requests`。
+- `GET /api/v1/usage/calls?limit=100&offset=0&plugin_id=my_plugin`：返回 `items/count/limit/offset`，limit 范围 1–500，支持 `plugin_id`、`source`、`conversation_key` 精确筛选。单条含 call_id、时间、归属、角色、用途、状态、原始 usage、known 和汇总计数。
+- 宿主可直接调用 `application.services.usage.summary()` 或 `.calls(limit=100, offset=0, plugin_id='my_plugin')`，参数及返回语义与 HTTP 相同。普通 Hook 通过自己的宿主/能力接口取得该端口，不导入核心存储实现。
+
+首次查询自动分批读取旧 turns/jobs trace，并保存导入进度；优先读取 `model.response`，避免与 Agent/aux 的重复 usage 事件相加。新 trace 的 usage_id 与账本共用，重复扫描不会重复计数。账本在程序重启后保留；清理会话不清除累计消耗。旧版本未保存的插件调用、被覆盖的后台重试 trace 或提供商未返回的用量无法恢复。FakeProvider 不产生远端模型消耗，不计入实际请求统计。
+
+## 计划任务、动作与斜杠指令扩展
+
+此节适用于 BandoriBotV2 新的通用任务服务。原有 `calculate`、`memory_search` 保留，新增 `tasks` 模型工具；聊天中的普通请求由模型结合人设决定是否创建，`/task <描述>` 强制进入参数解析与创建流程。两种入口共用持久化、权限和调度；命令、回执及后续真实回复全部进入上下文。
+
+核心提供三份独立契约：`task:<插件ID>:<名称>` 登记其他工具的计划任务，`action:<插件ID>:<名称>` 供定时工具调用插件动作，`command:<插件ID>:<名称>` 注册命令。使用 `ctx.provide(name, factory)`，factory 返回 `(spec字典, async处理器)`；manifest 需要 `register:capability`，新增插件只修改自己的目录。
+
+可运行的完整示例位于 `plugins/task_example/`，默认停用。在插件页启用后，`/task_example:count 一段文字` 登记一个非定时任务，由插件宿主统计字符数并回报，结果会进入独立「任务管理」页。它同时演示动作及指令注册，不依赖真实模型和外部通道。
+
+## 一、登记工具自己的计划任务
+
+```python
+def register(ctx):
+    async def lifecycle(request):
+        # operation=start/update/pause/resume/cancel；不得重新执行已成功的外部动作。
+        # 可由宿主读取通用任务列表，按最新状态协调自己的工作。
+        return {'state': 'success'}
+
+    ctx.provide('task:demo:export', lambda: ({
+        'parameters': {'type': 'object', 'properties': {'query': {'type': 'string'}},
+                       'required': ['query'], 'additionalProperties': False},
+        'controls': ['pause', 'resume', 'cancel', 'update'],
+        'timeout_s': 30,
+    }, lifecycle))
+
+    async def command(request, tasks):
+        staged = tasks.register('task:demo:export', {'query': request['argument']},
+            operation_id=request['turn_id'] + ':export', title='导出任务')
+        return '任务已提交：' + staged['id']
+
+    ctx.provide('command:demo:export', lambda: ({'description': '创建导出任务'}, command))
+```
+
+`parameters` 校验来源工具自己的 payload，不需要 `first_run_at` 等定时字段。`controls` 只声明确实支持的管理操作，页面据此显示按钮；`update` 的新 payload 使用同一 Schema 校验。命令端口 `tasks.register` 只允许当前插件自己的命名空间，创建者、租户与权限由核心从真实调用身份确定。
+
+模型工具同样可以登记任务：保留原有单参数 `async handler(arguments)`，也支持 `async handler(arguments, tasks)`。第二个参数是核心绑定当前回合和插件身份的同一任务端口；使用 `tasks.operation_id` 作为操作 ID，可在重复提交时去重，同时区分不同回合和不同工具调用。`ToolSpec.read_only` 默认 false；只有声明为只读的工具可以并发读取，不能通过只读端口登记任务。插件工具仍沿用原来的 `tools.user_allowlist` 权限规则。
+
+```python
+from core.contracts import ToolSpec
+
+async def export_tool(arguments, tasks):
+    return tasks.register('task:demo:export', arguments,
+                          operation_id=tasks.operation_id, title='导出任务')
+
+ctx.provide('tool:demo:export', lambda: (
+    ToolSpec('demo_export', '创建导出任务', parameters, read_only=False), export_tool))
+```
+
+登记返回 `pending_commit`；自然语言模型工具随本回合 S10 成功提交后生效，显式 `/` 命令则在空人设执行事务提交后、人格回复生成前生效。插件不得在登记时立即开始可产生外部效果的工作。事务提交后核心投递 `start` 控制请求，后续控制请求含 `operation_id`、`operation`、`attempt`、`version`、`data` 和 `task`。过期版本请求标记跳过；处理中重启则标记结果未知，不自动重新投递。
+
+宿主通过已有的 `application.services` 门面取得自己来源的生产者端口：
+
+```python
+producer = application.services.tasks.producer('task:demo:export')
+for task in producer.list():
+    if task['state'] == 'active':
+        # 在此协调自己的工作；处理外部效果时自行持久化幂等键和执行进度。
+        producer.report(task['id'], expected_version=task['version'],
+                        state='completed', result={'download': '结果引用'})
+```
+
+`producer.list()` 仅返回该来源的任务。`report()` 只允许对本来源、当前 active 且版本匹配的任务提交 `active/completed/failed` 状态和结果；暂停、取消或已被更新时会拒绝过期回报。通用列表中的 `payload.progress` 保存工具回报的进度或结果，不要求工具修改核心页面。
+
+管理变更先由核心保存状态，再投递给来源处理器；执行详情中的 `control_requests` 展示是否已收到成功、失败或未知回执。插件应结合最新任务状态和版本协调工作，而不能把历史 `start` 通知当成永久执行许可。已完成的远端动作无法通过取消撤回。
+
+## 二、注册定时工具可调用的插件动作
+
+```python
+async def echo(request):
+    return {'state': 'success', 'value': request['arguments']['text']}
+
+ctx.provide('action:demo:echo', lambda: ({
+    'description': '返回指定文本作为动作结果',
+    'parameters': {'type': 'object', 'properties': {'text': {'type': 'string'}},
+                   'required': ['text'], 'additionalProperties': False},
+    'channels': ['web', 'napcatqq'],
+    'timeout_s': 30,
+}, echo))
+```
+
+动作请求包含 `task_id`、`occurrence_id`、`action_id`、`attempt`、完整 `target` 会话对象、`target_user_id` 和 `arguments`。会话对象包含租户、通道、群聊/私聊、会话 ID 与 thread_id，不用会话名称或昵称代替稳定 ID。插件继续检查自己的开关、白名单、目标及通道权限；核心登记成功不会绕过这些限制。
+
+回执 `state` 必须为 `success/failed/unknown`；可附 `value` 和 `error`。`success` 表示插件确认动作成功，`failed` 表示已确认未完成，`unknown` 表示可能已经发生外部效果但无法确认。超时、连接异常和非法回执按未知处理。不能把“请求已入队”描述为远端执行成功；异步插件需自行对账后返回可信回执，或返回 unknown。
+
+QQ 插件现已在自己的 `plugin.py` 注册 `action:napcatqq:poke`，参数为 `{"user_id":"目标QQ号"}`，复用原通道的 `poke` 能力及发送开关、白名单校验。该动作只执行戳一戳，不伪造聊天文本；是否写入聊天上下文仍由插件决定，核心调度器不实现戳一戳上下文规则。
+
+### 定时计划格式
+
+```json
+{
+  "title": "分次问候",
+  "first_run_at": "2026-12-14T08:00:00+08:00",
+  "count": 3,
+  "interval_min_s": 5,
+  "interval_max_s": 5,
+  "target": "napcatqq:group:123456",
+  "target_user_id": "987654",
+  "actions": [
+    {"id":"reply", "kind":"reply", "instruction":"结合执行时的上下文简短问候"},
+    {"id":"poke", "kind":"plugin", "name":"action:napcatqq:poke",
+     "arguments":{"user_id":"987654"}, "depends_on":["reply"]}
+  ]
+}
+```
+
+`text` 动作使用 `text` 字段原样投递；`reply` 使用 `instruction`，每次读取执行时的上下文并走主回复 S0–S10 及现有插件 JSON 回复钩子；`plugin` 使用注册名称和参数。`target` 省略时为创建所在会话，显式指定时使用完整 policy_id 或完整会话对象。示例日期只是格式演示，实际请求必须是当前或未来时间。
+
+`media` 动作可发送已保存的图片或音频，结构为 `{"kind":"media","text":"可选正文","attachments":[{"type":"image","id":"核心媒体ID"}]}`，纯媒体时可省略 text。附件必须先经 `application.services.media.save(data, mime)` 保存，调度器不接受任意本地路径；原文件和核心解析结果继续由媒体服务管理。
+
+插件动作也可返回 `{"state":"success","value":{},"message":{"text":"正文","attachments":[...]}}`，将待发送的回复交给核心统一投递。此时不要在处理器里再次发送同一消息；任务动作的最终成功以核心投递回执为准，回复和附件正常入库并参与上下文及主动回复计算。`value` 仍只是工具结果，不会自动变成聊天消息；戳一戳等纯动作可只返回执行回执。
+
+通道发送器通过 `supports_attachments = True` 声明支持 `DeliveryPart.attachments`，必须确认所有文本及媒体均已被通道接受后才返回 delivered。Web/CLI 本地邮箱和 NapCat 已适配；未声明支持的通道会明确失败，不会默默丢弃媒体后报告成功。计划执行不会引用合成的任务消息 ID，QQ 引用仅使用已有真实消息。
+
+`depends_on` 引用动作 ID，核心校验引用存在且无环；省略表示独立动作。参数中的 `{"$from":"前置动作ID"}` 引用该动作整个 `value`，且必须声明相同依赖。前置动作明确成功才解锁依赖，失败或未知时依赖动作跳过，独立动作继续；成功动作不会重放。
+
+次数表示计划执行点的总数，每次到期领取或被恢复流程标记错过后消耗一个计划点。错过或失败不会为了凑足成功数而延长任务。随机计划每次抽取并立即保存下一次时间，重启复用该值；不补发停机期间错过的计划点。任务仅在主程序运行期间执行。
+
+### 重试和幂等
+
+来源任务处理器和插件动作均默认不重试。只有明确失败且错误码符合声明时，才按如下策略重试；unknown 永不自动重试，已经成功的动作也不重试。
+
+```python
+spec['retry'] = {'max_attempts': 3, 'delay_s': 2, 'errors': ['temporarily_rejected']}
+```
+
+`max_attempts` 为含首次在内的总尝试次数，范围 1–5；`delay_s` 为 0–3600 秒。外部幂等键建议使用 `(task_id, occurrence_id, action_id)`，不能加入 attempt 而使同一动作变成新效果。若远端支持查询，插件应先对账；远端不提供幂等或查询能力时，不能承诺恰好执行一次。
+
+## 三、通用斜杠指令
+
+显式命令和补问后的继续执行采用空人设执行上下文（空 PersonaText、PersonaRender、用户档案及无人格钩子），权限仍使用真实调用者身份。命令先提交真实执行结果，再由本轮选定人格通过主模型表述；该阶段不开放工具，也不允许 QQ JSON 额外戳一戳；@ 和引用仍遵守插件开关及有效 JSON 选择。任务变更不在聊天中附加内部执行回执，明细保留在管理页与 trace；表达模型失败时回退到简短确认；不能以人格拒绝或回复中断撤销已提交命令。S10 继续保存命令输入、人格回复与 trace，自然语言非指令的自主工具调用仍沿用原有 S10 提交规则。
+
+命令执行回执与命令变更在同一事务保存，以真实输入的 tenant/channel/message_id 去重。即使执行后 S10 聊天记录提交失败，重放同一消息也只读取已有执行结果，不再次创建任务或修改人格绑定。
+
+`command:<插件ID>:<名称>` 默认对应 `/<插件ID>:<名称>`，spec 支持 `description`、`aliases`、`admin` 和 `timeout_s`。处理器为 `async handler(request, tasks)`，request 含 `argument`、`turn_id`、真实 `actor` 和 `conversation`，返回非空文本；`tasks` 是绑定当前回合和插件来源的任务登记端口。
+
+`/help` 自动收集可见指令。核心保留 `/help`、`/persona`、`/task`，注册时拒绝与核心或其他指令/别名冲突。`admin=true` 由核心按 `tasks.admins` 中的稳定用户 ID 校验，不能依赖消息声称的管理员身份。普通命令不得直接操作数据库或通过私有核心函数实现新分支。
+
+`/task` 支持描述直接创建，以及 `list/show/update/pause/resume/cancel`。定时任务的 update 接受自然语言；其他来源的 update 接受该来源 Schema 对应的 JSON payload。`/task discard` 放弃当前会话中该用户待补充的请求。需要补问时暂不创建任务，后续补充仍保留原有强制创建语义。
+
+只有当前真实文本输入会触发指令。历史、引用、图片解析或音频转写里的斜杠文本不会再次执行。所有命令输入、固定回复、模型回复和附带媒体正常保存，未来任务输出同样进入上下文；纯插件动作的上下文处理由插件负责。
+
+命令只能位于消息开头，或紧跟 @ 机器人、当前人格触发词后，允许空白及中英文标点分隔，不能夹入普通正文。配置的触发前缀沿用仅消息开头生效的规则。NapCat 在移除真实 @ 消息段时记录 `bot_mention_offsets`，核心据此精确判断命令是否跟在 @ 后。普通句子、引号、Markdown 引用、代码或网址中的命令不触发强制执行；完整原文保留在历史与审计，`command.extract` 记录提取结果。
+
+## 管理页、配置与追踪
+
+独立「任务管理」页面展示所有来源工具的计划任务，并按声明能力提供管理按钮；非定时任务无需伪造时间字段。管理 API 位于 `/api/v1/tasks`，请求更新需携带稳定 `operation_id` 和当前 `expected_version`，旧版本冲突返回 409。HTTP 管理页沿用本地管理员边界，不接受请求体自行声明身份；聊天和命令入口只允许创建者及配置的管理员管理。
+
+`tasks` 配置包含 `admins`、`timezone`、`poll_s`、`random_min_s`、`random_max_s` 和 `max_active`，均可在任务管理页设置。管理员 ID 使用身份服务的稳定用户键，例如 `napcatqq:123456`，绑定账号时沿用其统一用户键。
+
+核心按实际 delivered 回执记录 `last_bot_output`，包括纯图片或音频以及部分投递成功的回合，供冷场间隔与发言后观察使用；概率接话的历史评分同样读取这些机器人消息。计划执行不伪装成新的用户输入，也不消耗自主主动回复的每日次数。任务状态 completed 表示计划点已处理结束，是否成功需查看每次执行及动作回执。
+
+主回复动作可跳转原始回合 trace；插件动作的请求、参数、尝试、结果、依赖跳过和来源控制回执记录在任务执行详情及审计中。任务与普通回复允许同会话并行，任务回合不会伪装成新的用户输入；文本与媒体按实际回执记入历史。插件自己在核心投递结束后开启的后台工作，应通过自己的任务来源登记和回报，不能把文本发送回执当成后台媒体或其他动作的成功证明。

@@ -67,13 +67,57 @@ class ToolRegistry:
         async def calc(args):return str(calculate(args['expression']))
         async def memory(args):return json.dumps([{'content':h.item.content,'evidence':list(h.item.evidence)} for h in await self.runtime.memory.retrieve(ctx,args['query'])],ensure_ascii=False)
         def parameters(name):return {'type':'object','properties':{name:{'type':'string','maxLength':4000}},'required':[name],'additionalProperties':False}
-        entries['calculate']=(ToolSpec('calculate','本地四则运算',parameters('expression'),'user'),calc)
-        entries['memory_search']=(ToolSpec('memory_search','查询当前身份可见的记忆',parameters('query'),'user'),memory)
+        entries['calculate']=(ToolSpec('calculate','本地四则运算',parameters('expression'),'user',read_only=True),calc)
+        entries['memory_search']=(ToolSpec('memory_search','查询当前身份可见的记忆',parameters('query'),'user',read_only=True),memory)
+        async def tasks(args):
+            service = self.runtime.tasks
+            who = service.principal(ctx)
+            op = args['operation']
+            if op == 'list': return service.listing(who)
+            if op == 'get': return service.get(args['task_id'], who)
+            data = {k: v for k, v in args.items() if k != 'operation'}
+            if 'payload' in data:data['plan']=data.pop('payload')
+            return service.prepare(ctx, op, operation_id=ctx.turn_id + ':' + ctx.state['tool_operation_id'], **data)
+        task_parameters = {'type':'object','properties':{
+            'operation':{'enum':['create','list','get','update','pause','resume','cancel']},
+            'task_id':{'type':'string'},'expected_version':{'type':'integer'},
+            'payload':{'type':'object','description':'修改其他来源任务的参数，先get查看parameters'},
+            'plan':{'type':'object','properties':{
+                'first_run_at':{'type':'string','description':'带时区ISO时间'},
+                'count':{'type':'integer'},'interval_min_s':{'type':'number'},'interval_max_s':{'type':'number'},
+                'title':{'type':'string'},'target':{'type':'string','description':'省略为当前会话；其他会话用完整policy_id'},
+                'target_user_id':{'type':'string'},
+                'actions':{'type':'array','items':{'type':'object','properties':{
+                    'id':{'type':'string'},'kind':{'enum':['text','reply','media','plugin']},
+                    'text':{'type':'string'},'instruction':{'type':'string'},'name':{'type':'string'},
+                    'attachments':{'type':'array','items':{'type':'object','properties':{'id':{'type':'string'},'type':{'enum':['image','audio']}},'required':['id','type']}},
+                    'arguments':{'type':'object'},'depends_on':{'type':'array','items':{'type':'string'}}},'required':['kind']}}
+            },'required':['first_run_at','actions']}
+        },'required':['operation'],'additionalProperties':False}
+        description = ('创建或管理计划任务，可按人设决定是否创建。text原样发送，reply每次按上下文生成，media发送核心已保存的图片/音频ID，plugin调用注册动作。'
+            '次数按用户要求；未给首次时间或随机间隔范围时自行判断并在最终回复告知，间隔须在配置范围内。'
+            '目标或必填参数不明先补问，不要猜测身份。变更待本回合提交后生效，不能声称未来动作已经执行。')
+        entries['tasks']=(ToolSpec('tasks',description,task_parameters,'user'),tasks)
+        if ctx.state.get('source') == 'scheduled': entries.pop('tasks')
         for name,factory in ctx.state.get('capabilities',{}).items():
             if not name.startswith('tool:'):continue
             value=factory()
             spec,fn=value
             if not isinstance(spec,ToolSpec) or spec.name in entries:raise ValueError('Invalid plugin tool')
+            if not inspect.iscoroutinefunction(fn):raise ValueError('Plugin tool must be async')
+            try:
+                inspect.signature(fn).bind({},None)
+                accepts_port=True
+            except TypeError:
+                accepts_port=False
+            if accepts_port:
+                from core.services.commands import TaskPort
+                owner=getattr(factory,'plugin_id','')
+                if not owner:raise ValueError('Tool task port requires registered plugin ownership')
+                original_fn=fn
+                async def with_port(args,fn=original_fn,owner=owner,read_only=spec.read_only):
+                    return await fn(args,TaskPort(self.runtime.tasks,ctx,owner,read_only=read_only))
+                fn=with_port
             if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',spec.name) or not inspect.iscoroutinefunction(fn) or not 0<spec.timeout<=60 or not 0<spec.result_limit<=8000:
                 raise ValueError('Invalid plugin tool contract')
             Draft202012Validator.check_schema(plain(spec.parameters))
@@ -97,6 +141,7 @@ class ToolRegistry:
         tool=entries.get(call.name)
         if not tool:return ToolResult(call.call_id,'Unknown tool','unknown')
         spec,fn=tool
+        intent_count=len(ctx.state.get('task_intents', []))
         try:
             Draft202012Validator(plain(spec.parameters)).validate(plain(call.arguments))
             if spec.level=='admin' and not await self.runtime.approvals.request(spec.name,plain(call.arguments),ctx):
@@ -106,16 +151,21 @@ class ToolRegistry:
             if asyncio.current_task().cancelling() or (ctx.state.get('is_current') and not ctx.state['is_current']()):raise asyncio.CancelledError()
             event('工具调用',turn=ctx.turn_id,tool=spec.name,call_id=call.call_id)
             started=time.monotonic()
+            if not spec.read_only:ctx.state['tool_operation_id']=call.call_id
             async with asyncio.timeout(min(spec.timeout,ctx.config.values['tools']['timeout_s'])):value=await fn(plain(call.arguments))
             self.failures[spec.name]=(0,0)
             content=value if isinstance(value,str) else json.dumps(plain(value),ensure_ascii=False)
             limit=min(spec.result_limit,ctx.config.values['tools']['result_limit'])
             truncated=len(content)>limit
             content=content[:limit]
-            ctx.trace.append({'event':'tool','name':spec.name,'call_id':call.call_id,'result_hash':digest(content),'truncated':truncated,'latency_ms':int((time.monotonic()-started)*1000)})
+            ctx.trace.append({'event':'tool','name':spec.name,'call_id':call.call_id,'arguments':plain(call.arguments),'result':content,'result_hash':digest(content),'truncated':truncated,'latency_ms':int((time.monotonic()-started)*1000)})
             return ToolResult(call.call_id,content)
         except asyncio.CancelledError:raise
         except Exception as exc:
+            if not spec.read_only:
+                del ctx.state.get('task_intents', [])[intent_count:]
+            ctx.trace.append({'event':'tool.error','name':spec.name,'call_id':call.call_id,
+                              'arguments':plain(call.arguments),'error':safe_error(exc)})
             count,_=self.failures.get(spec.name,(0,0));self.failures[spec.name]=(count+1,time.time())
             event('工具失败',level=logging.WARNING,turn=ctx.turn_id,tool=spec.name,error=safe_error(exc))
             return ToolResult(call.call_id,safe_error(exc),'error')
@@ -161,7 +211,7 @@ class Agent:
             assistant={'role':'assistant','content':response.text or '', 'tool_calls':wire}
             messages.append(assistant);transcript.append(assistant)
             results={}
-            readers=[c for c in calls if c.name in entries and entries[c.name][0].level=='user']
+            readers=[c for c in calls if c.name in entries and entries[c.name][0].read_only]
             read_results=await asyncio.gather(*(self.runtime.tools.invoke(c,entries,ctx) for c in readers))
             results.update({r.call_id:r for r in read_results})
             for call in calls:

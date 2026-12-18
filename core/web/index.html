@@ -1,3 +1,57 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BandoriBotV2 · 控制台</title><link rel="stylesheet" href="/static/app.css"><script defer src="/static/app.js"></script><script defer src="/static/plugin-ui.js"></script><script defer src="/static/memory.js"></script><script defer src="/static/logo-bg.js"></script><script defer src="/static/v2-ui.js"></script></head>
-<body><div id="logo-bg" aria-hidden="true"><div class="wrap"></div></div><div class="shell"><aside id="sidebar"><a class="brand" href="#overview"><span class="brand-icon"><img src="/static/assets/brand-icon.png" alt=""></span><span>BandoriBotV2</span></a><p class="nav-label">工作空间</p><nav id="workspace-nav" aria-label="工作空间"></nav><div class="sidebar-bottom"><span class="dot"></span> 本地工作空间<p>核心 S0–S10<br>QQ / Live2D 接口已预留</p></div></aside><main><header><button id="menu" class="icon-button" aria-label="切换导航">☰</button><div><p class="eyebrow">BANDORIBOT / WORKSPACE</p><h1 id="title"></h1></div><span id="mode" class="pill">连接中</span></header><div id="notice" role="status" aria-live="polite"></div><section id="content"></section><footer>BandoriBotV2</footer></main></div></body></html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>BandoriBotV2 · 控制台</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/workspace.css">
+  <script defer src="/static/app.js"></script>
+  <script defer src="/static/workspace.js"></script>
+  <script defer src="/static/plugin-ui.js"></script>
+  <script defer src="/static/memory.js"></script>
+  <script defer src="/static/tasks.js"></script>
+  <script defer src="/static/logo-bg.js"></script>
+  <script defer src="/static/v2-ui.js"></script>
+</head>
+<body>
+  <div id="logo-bg" aria-hidden="true"><div class="wrap"></div></div>
+  <div class="shell">
+    <aside id="sidebar">
+      <div class="brand">
+        <button class="brand-icon" id="core-switcher" title="切换与管理核心" aria-label="切换与管理核心" aria-haspopup="dialog" aria-controls="core-dialog"><img src="/static/assets/brand-icon.png" alt=""></button>
+        <div class="brand-copy"><a href="#overview">BandoriBotV2</a><small id="sidebar-core-name">选择核心</small></div>
+      </div>
+      <p class="nav-label">工作空间</p>
+      <nav id="workspace-nav" aria-label="工作空间"></nav>
+      <div class="sidebar-bottom" id="core-count">本地工作空间</div>
+    </aside>
+    <main>
+      <header>
+        <button id="menu" class="icon-button" aria-label="切换导航">☰</button>
+        <div><p class="eyebrow">BANDORIBOT / WORKSPACE</p><h1 id="title"></h1></div>
+        <span id="mode" class="pill">连接中</span>
+      </header>
+      <div id="core-info" role="status" hidden></div>
+      <div id="notice" role="status" aria-live="polite"></div>
+      <section id="content"></section>
+      <footer>BandoriBotV2</footer>
+    </main>
+  </div>
+  <dialog id="core-dialog" aria-labelledby="core-dialog-title">
+    <div class="row between"><h2 id="core-dialog-title">核心管理</h2><button id="core-close" aria-label="关闭核心管理">✕</button></div>
+    <p class="muted">切换仅影响本标签页。</p>
+    <div id="core-list"></div>
+    <form id="core-form" hidden>
+      <h3 id="core-form-title"></h3>
+      <div class="fields">
+        <label>核心名称<input name="name" id="core-input" required autocomplete="off" placeholder="例如 群聊助手"></label>
+        <label id="copy-field">复制独立设置<select id="copy-from"></select></label>
+      </div>
+      <div class="row"><button type="submit" class="primary" id="core-submit">创建核心</button><button type="button" id="core-cancel">取消</button></div>
+    </form>
+    <div id="core-feedback" role="status" aria-live="polite"></div>
+    <div class="row between" id="core-actions"><button id="core-create" class="primary">＋ 新建核心</button><button id="core-shutdown" class="danger">退出管理服务</button></div>
+  </dialog>
+</body>
+</html>

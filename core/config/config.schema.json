@@ -922,6 +922,17 @@
                 "type": "number",
                 "minimum": 0.01,
                 "maximum": 600
+              },
+              "thinking_enabled": {
+                "type": "boolean"
+              },
+              "thinking_parameter": {
+                "enum": [
+                  "auto",
+                  "enable_thinking",
+                  "thinking",
+                  "reasoning_effort"
+                ]
               }
             },
             "required": [
@@ -1309,6 +1320,54 @@
         "skip_self_images"
       ],
       "additionalProperties": false
+    },
+    "timezone": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "tasks": {
+      "type": "object",
+      "properties": {
+        "admins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "poll_s": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 60
+        },
+        "random_min_s": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 86400
+        },
+        "random_max_s": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 31536000
+        },
+        "max_active": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        }
+      },
+      "required": [
+        "admins",
+        "timezone",
+        "poll_s",
+        "random_min_s",
+        "random_max_s",
+        "max_active"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
@@ -1332,7 +1391,9 @@
     "relationship",
     "tools",
     "mcp",
-    "media"
+    "media",
+    "timezone",
+    "tasks"
   ],
   "additionalProperties": false
 }

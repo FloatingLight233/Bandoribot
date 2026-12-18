@@ -35,6 +35,9 @@
     "raw_payload": {
       "type": "object",
       "additionalProperties": {}
+    },
+    "usage_id": {
+      "type": "string"
     }
   },
   "required": [
@@ -46,7 +49,8 @@
     "model",
     "latency_ms",
     "raw_ref",
-    "raw_payload"
+    "raw_payload",
+    "usage_id"
   ],
   "additionalProperties": false
 }

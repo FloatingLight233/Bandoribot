@@ -145,7 +145,7 @@ async function mountChat(context) {
   }
   const timer=setInterval(async()=>{if(polling||disposed)return;polling=true;try{await refresh();}finally{polling=false;}},500);
   const release=()=>request('stop').catch(()=>{});
-  const hide=()=>{fetch('/api/v1/plugins/asr/editor',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'stop',owner}),keepalive:true}).catch(()=>{});};
+  const hide=()=>{fetch(ctx.apiURL('/plugins/asr/editor'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'stop',owner}),keepalive:true}).catch(()=>{});};
   window.addEventListener('pagehide',hide);
   onCleanup(()=>{disposed=true;clearInterval(timer);window.removeEventListener('pagehide',hide);release();manual.remove();continuous.remove();footer.remove();});
   await refresh();

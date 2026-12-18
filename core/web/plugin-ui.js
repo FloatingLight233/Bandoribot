@@ -23,7 +23,7 @@ async function mountPluginUI(host,slot,plugins){
     let disposed=false;
     const cleanup=()=>{if(disposed)return;disposed=true;controller.abort();for(const cb of callbacks.reverse()){try{cb();}catch(e){console.error(e);}}container.remove();};
     pluginUI.cleanups.push(cleanup);
-    const assetURL=file=>'/api/v1/plugins/'+encodeURIComponent(plugin.id)+'/assets/'+file.split('/').map(encodeURIComponent).join('/')+'?v='+ui.revision;
+    const assetURL=file=>{const path='/plugins/'+encodeURIComponent(plugin.id)+'/assets/'+file.split('/').map(encodeURIComponent).join('/');return '/api/v1'+(window.__coreApiPath?window.__coreApiPath(path):path)+'?v='+ui.revision;};
     try{
       const module=await import(assetURL(ui.entry));
       if(epoch!==pluginUI.epoch||!host.isConnected){cleanup();continue;}
@@ -31,6 +31,7 @@ async function mountPluginUI(host,slot,plugins){
       const teardown=await module.mount({host:container,slot,plugin,signal:controller.signal,
         api,node,card,button,notice,state,assetURL,
         editor:(operation,data={})=>api('/plugins/'+encodeURIComponent(plugin.id)+'/editor','POST',{...data,operation}),
+        apiURL:path=>window.__coreApiPath?'/api/v1'+window.__coreApiPath(path):'/api/v1'+path,
         onCleanup:fn=>{if(disposed)fn();else callbacks.push(fn);}});
       if(typeof teardown==='function'){if(disposed)teardown();else callbacks.push(teardown);}
     }catch(e){cleanup();notice(plugin.name+' 界面扩展加载失败：'+e.message);}

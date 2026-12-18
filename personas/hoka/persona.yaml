@@ -1,0 +1,14 @@
+id: hoka
+name: 和泉朋花
+aliases:
+- 朋花
+- hoka
+trigger_names:
+- 朋花
+- hoka
+- 和泉朋花
+version: 2.0.0
+files:
+- A_和泉朋花.md
+- soul.md
+persona_mode: unitized

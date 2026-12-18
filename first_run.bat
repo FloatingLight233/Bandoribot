@@ -36,11 +36,10 @@ echo [2/3] Installing project dependencies (internet access may be needed) ...
 if errorlevel 1 goto failed
 
 echo.
-echo [3/3] Starting WebUI at http://127.0.0.1:8765
-echo Keep this window open. Press Ctrl+C to stop.
-echo For later runs, you can use start.bat.
+echo [3/3] Opening BandoriBotV2 WebUI
+echo Use start-*.bat to start a specific core later.
 echo.
-".venv\Scripts\python.exe" -m core.http %*
+".venv\Scripts\python.exe" -m core.launch --first-run %*
 set "run_exit_code=%ERRORLEVEL%"
 if not "%run_exit_code%"=="0" goto server_failed
 popd

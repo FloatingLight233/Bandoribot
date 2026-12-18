@@ -21,10 +21,16 @@ def add_routes(app,runtime):
         return response(await management.save_memory(await request.json()), 201)
 
     async def memory_item(request):
-        if request.method == 'DELETE':
-            await management.delete_memory(request.match_info['mid'])
-            return response({'ok': True})
-        return response(await management.save_memory(await request.json(), request.match_info['mid']))
+        from core.services.management import MemoryConflict
+        try:
+            if request.method == 'DELETE':
+                body = await request.json() if request.can_read_body else {}
+                expected = body.get('revision') if isinstance(body, dict) else None
+                await management.delete_memory(request.match_info['mid'], expected_revision=expected)
+                return response({'ok': True})
+            return response(await management.save_memory(await request.json(), request.match_info['mid']))
+        except MemoryConflict as exc:
+            return response({'error': exc.public_message, 'code': 'memory_revision_conflict'}, 409)
 
     async def memory_summary(request):
         return response(await management.summary())
@@ -98,7 +104,7 @@ def add_routes(app,runtime):
         store.identity_override(scope,context.conversation.key if scope=='conversation' else context.state['shared_key'],body['mode'])
         return response({'ok':True})
     async def links(request):
-        if request.method=='GET':return response([dict(r) for r in store.db.execute('SELECT * FROM account_links WHERE tenant=?', (management.tenant_id,))])
+        if request.method=='GET':return response([dict(r) for r in store.db.execute(f'SELECT * FROM {store._table("account_links")} WHERE tenant=?', (management.tenant_id,))])
         body=await request.json()
         if body.get('confirmed') is not True:raise ValueError('Account ownership must be confirmed by administrator')
         if body.get('tenant_id', 'default') != management.tenant_id:raise ValueError('Unknown tenant')
@@ -149,6 +155,12 @@ def add_routes(app,runtime):
         if type(body.get('approved')) is not bool:raise ValueError('Invalid approval')
         runtime.approvals.resolve(request.match_info['aid'],body['approved']);return response({'ok':True})
     async def jobs(request):return response(store.jobs())
+    async def job_trace(request):
+        row = store.job_trace(request.match_info['jid'])
+        if row is None:
+            return response({'error': '后台任务不存在'}, 404)
+        # The trace is stored as JSON already. Avoid re-encoding megabytes of text.
+        return web.Response(text=row['trace'] or '[]', content_type='application/json')
     async def retry_job(request):
         jid=request.match_info['jid']
         store.retry_job(jid)
@@ -168,5 +180,6 @@ def add_routes(app,runtime):
       ('GET','/identity',identity),('PUT','/identity',identity),('GET','/account-links',links),('POST','/account-links',links),
       ('GET','/relationships',relationships),('PUT','/relationships',relationships),('GET','/summaries',summaries),('POST','/summaries',summaries),
       ('GET','/proactive',proactive),('PUT','/proactive',proactive),('GET','/tools',tools),('GET','/mcp',mcp),('POST','/mcp',mcp),
+      ('GET','/jobs/{jid}/trace',job_trace),
       ('GET','/approvals',approvals),('POST','/approvals/{aid}',approval),('GET','/jobs',jobs),('POST','/jobs/{jid}/retry',retry_job),('GET','/admin/conversations',conversations),('GET','/memory-backends',backends),('GET','/audit',audit)]
     for method,path,handler in definitions:app.router.add_route(method,'/api/v1'+path,handler)

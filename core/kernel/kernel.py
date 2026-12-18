@@ -65,7 +65,8 @@ class Kernel:
         self.epochs={}
 
     async def call_hook(self, hook, payload, ctx, next_call=None):
-        frame = Frame(ctx.trace_id, ctx.turn_id, hook.stage, hook.plugin_id)
+        frame = Frame(ctx.trace_id, ctx.turn_id, hook.stage, hook.plugin_id,
+                      persona_id=ctx.persona.id, persona_name=ctx.persona.name)
         start = time.monotonic()
         before_hash = digest(payload) if hook.op != 'provide' else digest(sorted(payload))
         after_hash = before_hash
@@ -210,9 +211,10 @@ class Kernel:
             (raw.tenant_id, raw.channel, raw.message_id, raw.conversation_id, raw.user_id)) or not isinstance(raw.text, str):
             raise ValueError('Invalid RawInput')
         conv = conversation_of(raw)
+        raw = replace(raw, received_at=raw.received_at or time.time())
         invocation=invocation or TrustedInvocation()
         if raw.source!=invocation.source:raise ValueError('Input source requires trusted adapter invocation')
-        key = conv.key
+        key = conv.key if invocation.source != 'scheduled' else 'scheduled:' + (invocation.occurrence_id or raw.message_id) + ':' + invocation.action_id
         event('消息接收', channel=raw.channel, conversation=conv.conversation_id,
               actor=raw.user_id, message_id=raw.message_id, text=raw.text)
         if self.store.seen(raw) or self.store.input_key(raw) in self.seen_inflight:
@@ -253,8 +255,15 @@ class Kernel:
                     ctx.state['capabilities'] = dict(self.plugins.capabilities)
                     ctx.state.update(source=invocation.source,approval_mode=invocation.approval_mode,link_mode=mode,
                                      memory_person_id=self.identity.memory_person(actor) if self.identity else f'{actor.channel_id}:{actor.platform_user_id}')
+                    if invocation.source == 'scheduled':
+                        ctx.state.update(task_id=invocation.task_id, occurrence_id=invocation.occurrence_id,
+                                         action_id=invocation.action_id, fixed_text=invocation.fixed_text,
+                                         output_attachments=invocation.output_attachments,
+                                         memory_person_id='')
+                        if invocation.fixed_text is not None:
+                            ctx.state['command'] = invocation.fixed_text
                     epoch=self.epochs.setdefault(key,0)
-                    ctx.state['is_current']=lambda:self.epochs.get(key)==epoch and not task.cancelling()
+                    ctx.state['is_current']=lambda:self.epochs.get(key)==epoch and not task.cancelling() and (invocation.current is None or invocation.current())
                     # Freeze persona render and the current chat subject once per turn so
                     # UI saves, binding changes or plugin hooks cannot change them mid-turn.
                     scene = str(raw.raw_meta.get('scene') or conv.conversation_type)
@@ -266,19 +275,21 @@ class Kernel:
                                                   match_threshold=snapshot.values['persona'].get('match_threshold', .15))
                     ctx.state['persona_render'] = render
                     subject = SubjectSnapshot()
-                    if self.subjects and invocation.source != 'proactive':
+                    if self.subjects and invocation.source == 'user':
                         subject_id = self.subjects.subject_id(
                             conv, actor, ctx.state['memory_person_id'],
                             bot_user_id=snapshot.values.get('bot_user_id', ''),
                             group_isolation=snapshot.values['subjects']['group_isolation'])
                         subject = self.subjects.snapshot(subject_id)
-                    elif invocation.source == 'proactive':
+                    elif invocation.source in ('proactive', 'scheduled'):
                         # A proactive turn has no unique current speaker; never inject a
                         # personal profile into a conversation (especially a group).
-                        ctx.state['subject_suppressed'] = 'proactive'
+                        ctx.state['subject_suppressed'] = invocation.source
                     ctx.state['subject'] = subject
                     event('回合开始', turn=tid, persona=persona.id, config_generation=snapshot.generation)
                     ctx.trace.append({'event': 'turn.start', 'config_generation': snapshot.generation,
+                                      'source': invocation.source, 'task_id': invocation.task_id,
+                                      'occurrence_id': invocation.occurrence_id, 'action_id': invocation.action_id,
                                       'plugin_generation': generation, 'persona': persona.id + '@' + persona.version,
                                       'persona_mode': persona.persona_mode,
                                       'persona_render_hash': render.render_hash,
@@ -287,7 +298,12 @@ class Kernel:
                                       'subject_hash': subject.subject_hash,
                                       'subject_profile_version': subject.version,
                                       'subject_suppressed': ctx.state.get('subject_suppressed', '')})
-                    return await self._execute(ctx)
+                    contexts = self.__dict__.setdefault('contexts', {})
+                    contexts[tid] = ctx
+                    try:
+                        return await self._execute(ctx)
+                    finally:
+                        contexts.pop(tid, None)
                 finally:
                     self.seen_inflight.discard(input_key)
         finally:
@@ -304,7 +320,7 @@ class Kernel:
         try:
             for spec in self.stages[:-1]:
                 if not ctx.state['is_current']():raise asyncio.CancelledError()
-                if ctx.state['source']=='proactive' and spec.name in ('ingress','normalize','session','trigger'):
+                if ctx.state['source'] in ('proactive','scheduled') and spec.name in ('ingress','normalize','session','trigger'):
                     if spec.name=='ingress':
                         # Metadata consumers (voice, tracing, etc.) also need trusted proactive inputs.
                         # Never run ingress transforms/defaults or normal wake policies here.
@@ -312,9 +328,12 @@ class Kernel:
                             if hook.stage=='ingress' and hook.op=='observe':
                                 await self.call_hook(hook, ctx.raw, ctx)
                     if spec.name=='trigger':
-                        ctx.state['message']=Message(ctx.raw.message_id,ctx.conversation,ctx.actor,ctx.raw.text,source='proactive')
-                        payload=TurnDecision('respond','proactive')
+                        ctx.state['message']=Message(ctx.raw.message_id,ctx.conversation,ctx.actor,ctx.raw.text,source=ctx.state['source'])
+                        payload=TurnDecision('respond',ctx.state['source'])
                     continue
+                if spec.name == 'trigger' and ctx.state['source'] == 'user' and hasattr(self, 'commands'):
+                    reply = await self.commands.dispatch(payload, ctx)
+                    if reply is not None: ctx.state['command'] = reply
                 payload = await self.run_stage(spec, payload, ctx)
                 if spec.name == 'ingress' and ctx.state.get('skip'):
                     return TurnResult(ctx.turn_id, 'skipped', trace_id=ctx.trace_id)

@@ -1,0 +1,51 @@
+id: irodori_tts
+name: Irodori-TTS
+version: V1.0
+api_version: 1
+runtime: in_process
+entry: plugin.py:register
+host_entry: host.py:create_host
+editor_entry: host.py:create_editor
+description: Irodori 日语语音合成
+error_policy: skip
+timeout: 10
+requires:
+  contracts: ">=1.0,<2.0"
+  plugins: []
+permissions:
+  - read:context
+  - read:config
+  - write:output
+  - write:prompt
+  - register:capability
+config_schema: config.schema.json
+attach:
+  - stage: delivery
+    op: observe
+    phase: pre
+    priority: 10
+  - stage: ingress
+    op: observe
+    phase: pre
+    priority: 10
+  - stage: delivery
+    op: observe
+    phase: post
+    priority: 9999
+  - stage: prompt.compile
+    op: transform
+    phase: post
+    priority: 9000
+  - stage: llm.invoke
+    op: transform
+    phase: post
+    priority: 1
+
+web_ui:
+  entry: web/ui.js
+  slots: [settings]
+  settings_when_disabled: true
+  assets: [web/style.css]
+
+config_scope:
+  default: shared

@@ -22,6 +22,8 @@ from core.services.mcp import MCPManager
 from core.services.proactive import InitiativeScheduler
 from core.services.management import Management
 from core.hosts import PluginHosts
+from core.services.tasks import TaskService
+from core.services.commands import CommandService
 
 
 async def local_sender(part, ctx, index):
@@ -29,17 +31,32 @@ async def local_sender(part, ctx, index):
     return Receipt(part.channel, ctx.turn_id + ':' + str(index), 'delivered', time.time())
 
 
+local_sender.supports_attachments = True
+
+
 class Application:
-    def __init__(self, root, config_path=None, db_path=None, router=None, senders=None):
+    def __init__(self, root, config_path=None, db_path=None, router=None, senders=None,
+                 *, workspace=None, core_id='default'):
         self.root = Path(root)
-        self.config = ConfigManager(config_path or self.root / 'config.yaml')
+        self.workspace, self.core_id = workspace, core_id
+        self.run_id = None
+        self.web_tasks, self.web_results = {}, {}
+        self.saving_config = False
+        self.config = (workspace.config.view(core_id) if workspace else
+                       ConfigManager(config_path or self.root / 'config.yaml'))
+        self.plugin_settings = self.config.values['plugins']
+        self.run_root = self.root / 'data'
+        if workspace and core_id != 'default':
+            self.run_root = self.run_root / 'cores' / core_id
         self.store = SQLiteStore(db_path or self.root / 'data' / 'chatbot.sqlite3',
-                                 self.config.values['memory']['migration_default_importance'])
+                                 self.config.values['memory']['migration_default_importance'],
+                                 core_id=core_id if workspace else None)
         self.personas = PersonaRegistry(self.root / 'personas')
         self.subject_profiles = SubjectProfiles(self.root / 'data' / 'subject_profiles')
         self.plugins = PluginManager(self.root / 'plugins', self.config.values['compat']['plugin_api_version'])
         self.plugins.reload(self.config.values['plugins'])
         router=router or ModelRouter()
+        router.usage = self.store.usage
         self.media = MediaService(self.root / 'data' / 'media', router, lambda: self.plugins.capabilities)
         self.services = PluginServices(self, router)
         self.identity=IdentityService(self.store)
@@ -75,6 +92,12 @@ class Application:
         self.started=False
         self.management=Management(self)
         self.hosts = PluginHosts(self)
+        self.tasks = TaskService(self)
+        self.tasks.validate_extensions()
+        self.store.task_service = self.tasks
+        self.commands = CommandService(self)
+        self.kernel.commands = self.commands
+        self.services.tasks = self.tasks
 
     async def start(self):
         if self.started:return
@@ -85,28 +108,47 @@ class Application:
         self.worker.start();self.initiative.start()
         try:
             await self.hosts.start()
+            await self.tasks.start()
         except BaseException:
             await self.stop()
             raise
 
     async def stop(self):
+        await self.tasks.stop()
         await self.hosts.stop()
         await self.initiative.stop();await self.worker.stop();await self.mcp.close();self.started=False
 
-    def update_config(self, values):
-        # Validate all dependent registries before replacing the effective configuration.
-        from core.plugins import PluginManager
-        checked = self.config.validate(self.config.prepare_update(values))
+    def prepare_plugins(self, checked):
         self.personas.reload()
         self.personas.resolve(checked['persona']['default'])
         candidate = PluginManager(self.root / 'plugins', checked['compat']['plugin_api_version'])
         candidate.reload(checked['plugins'])
+        CommandService.validate(candidate.capabilities)
+        self.tasks.validate_extensions(candidate.capabilities)
         if checked['memory']['backend']=='provider':
             self.memory.backend(checked['memory'],candidate.capabilities)
-        self.config.save(checked)
+        return candidate
+
+    def install_plugins(self, candidate):
         candidate.generation = self.plugins.generation + 1
         self.plugins = candidate
         self.kernel.plugins = candidate
+        self.plugin_settings = self.config.values['plugins']
+
+    def update_config(self, values, *, force_reload=False, expected_revision=None):
+        checked = self.config.validate(self.config.prepare_update(values))
+        candidate = self.prepare_plugins(checked)
+        reload_needed = force_reload or not self.workspace or self.plugin_settings != checked['plugins']
+        self.saving_config = True
+        try:
+            if self.workspace:
+                self.config.save(checked, expected_revision=expected_revision)
+            else:
+                self.config.save(checked)
+        finally:
+            self.saving_config = False
+        if reload_needed:
+            self.install_plugins(candidate)
         self.store.audit('config.update', {'generation': self.config.generation})
         event('配置已更新', generation=self.config.generation, providers=len(self.config.values['llm']['providers']))
 

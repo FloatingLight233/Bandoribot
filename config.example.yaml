@@ -1,0 +1,214 @@
+# BandoriBotV2-MultiCore example configuration.
+# Generated from built-in defaults; contains no local settings or API keys.
+# First launch creates config.yaml automatically when it is missing.
+# Alternatively, copy this file to config.yaml BEFORE first launch.
+# Configure model providers, API keys and plugin services in the WebUI.
+# shared: resources shared by all cores; cores: independent core settings.
+# Add/manage cores through the WebUI to preserve configuration consistency.
+# An unconfigured model uses demo replies until a provider is configured.
+
+workspace_version: 1
+revision: 1
+shared_revision: 1
+shared:
+  llm:
+    providers: []
+cores:
+  default:
+    name: 默认
+    revision: 1
+    values:
+      identity:
+        link_mode: same
+        person_overrides: {}
+        conversation_overrides: {}
+      persona:
+        default: hoka
+        unit_budget: 12000
+        read_mode: all
+        match_threshold: 0.15
+      subjects:
+        group_isolation: false
+        profile_max_chars: 2000
+        profile_budget: 2000
+      memory:
+        backend: builtin
+        enabled: true
+        provider: ''
+        extract_after_turns: 5
+        max_items: 300
+        min_confidence: 0.6
+        layer_limits:
+          world: 4
+          user: 4
+          session: 6
+        total_top_k: 12
+        user_enabled: true
+        decay_half_life_days: 180
+        importance_weight: 1.0
+        pinned_decay_floor: 1.0
+        decay_half_life_by_kind: {}
+        migration_default_importance: 0.5
+        importance_strength: 4.0
+      trigger:
+        judge:
+          mode: 'off'
+        prefixes:
+        - '!'
+        random_probability: 0.0
+        whitelist: []
+        silent: false
+      proactive:
+        enabled: false
+        release_mode: llmplanner
+        rule_score_threshold: 60
+        planner_role: auxiliary
+        planner_multimodal: false
+        planner_timeout_s: 110
+        planner_interest: 0.5
+        planner_images: true
+        deduplicate_replies: false
+        dialogue:
+          quote_random: false
+          context_limit: 30
+          filter_enabled: false
+          sensitive_words: ''
+          weak_enabled: false
+          weak_users: []
+          weak_probability: 0.5
+          allow_all: false
+          whitelist: []
+          blacklist: []
+          reply_probability: 0
+          reply_enabled: false
+          context_enabled: true
+        session:
+          enabled: false
+          trigger_probability: 0.02
+          check_interval_seconds: 60
+          idle_threshold_seconds: 900
+          min_interval_between_proactive_seconds: 1800
+          max_consecutive_bot_messages: 3
+          allow_all: false
+          whitelist: []
+          blacklist: []
+          observation:
+            enabled: false
+            trigger_probability: 0.3
+            min_wait_seconds: 10
+            default_wait_seconds: 60
+            max_wait_seconds: 600
+            debounce_seconds: 8
+            max_debounce_seconds: 20
+            min_continuation_interval_seconds: 30
+            allow_all: false
+            whitelist: []
+            blacklist: []
+        schedule:
+          quiet_start: 00:30
+          quiet_end: 08:00
+          timezone: Asia/Shanghai
+          daily_cap: 8
+        rule_scoring:
+          base_score: 50
+          no_context_score: 0
+          text_score: 10
+          help_score: 20
+          short_reply_score: -35
+          quote_score: 30
+          recent_reply_score: 20
+          consecutive_bot_score: -20
+          busy_chat_score: -15
+          help_terms:
+          - '?'
+          - ？
+          - 怎么
+          - 如何
+          - 为什么
+          - 能否
+          - 帮忙
+          - 请问
+          short_reply_terms:
+          - 嗯
+          - 哦
+          - 好
+          - 好的
+          - 哈哈
+          - 哈哈哈
+          - ok
+          - 收到
+          - 谢谢
+      budget:
+        total: 32000
+        persona: 12000
+        history: 3000
+        dynamic: 3000
+        tools: 1000
+        reserved_output: 1000
+        history_rounds: 60
+        minimum_rounds: 6
+      llm:
+        primary: ''
+        timeout: 120
+        attempts: 3
+        fake_delay: 0.0
+        blacklist_seconds: 300
+      delivery:
+        mode: split
+        pattern: \n\n+
+        delay_ms: 0
+        quote: false
+      validation:
+        blocked_terms: []
+        length_warning: 4000
+      concurrency:
+        private: interrupt
+        group: queue
+      bot_user_id: bandoribot
+      plugins: {}
+      compat:
+        plugin_api_version: 1
+      config_version: 2
+      aux:
+        extract: auxiliary
+        compose: auxiliary
+        summary: auxiliary
+        judge: auxiliary
+        planner: auxiliary
+        proactive: auxiliary
+        relation: auxiliary
+      compression:
+        enabled: true
+        after_rounds: 40
+        keep_recent: 20
+        minimum_rounds: 3
+        interval_s: 180
+        model_window: 32768
+      relationship:
+        preset: generic
+        enforce_floor: false
+        floors:
+          affection: 0
+          trust: 0
+          familiarity: 0
+        model_extract: false
+      tools:
+        enabled: true
+        max_rounds: 30
+        timeout_s: 60
+        result_limit: 8000
+        approval_timeout_s: 120
+        user_allowlist: []
+      mcp:
+        servers: []
+      media:
+        image_count: 1
+        skip_self_images: false
+      timezone: Asia/Shanghai
+      tasks:
+        admins: []
+        timezone: Asia/Shanghai
+        poll_s: 0.5
+        random_min_s: 1
+        random_max_s: 86400
+        max_active: 32

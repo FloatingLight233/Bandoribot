@@ -1,5 +1,9 @@
 # 开发接口
 
+V2 的计划任务、通用 `/` 命令和插件扩展说明见 [任务设计与交付记录](./SCHEDULED_TASKS_PLAN.md) 及 [插件指南](./PLUGIN_GUIDE.md#计划任务动作与斜杠指令扩展)。公开通道载荷 `DeliveryPart` 新增默认空的 `attachments`；工具增加 `read_only`，默认按可变更操作串行执行，不再把 user 权限当作只读标记。可信 `scheduled` 来源使用独立执行标识，可与普通回合并行。
+
+独立工具任务 API 为 `GET/POST /api/v1/tasks`、`GET/POST /api/v1/tasks/{id}` 和 `GET/PUT /api/v1/task-settings`。它们与旧的内部记忆/摘要后台 jobs 队列分开：工具任务默认不重试、启动跳过过期计划点，未知外部结果不自动重放；新任务、动作和操作回执均可追踪到持久记录。
+
 ## 内核与目录
 
 `core.bootstrap.Application` 是组合入口。`core.kernel.Kernel` 只持有注入的 StageSpec、配置、人格、插件及 CommitPort；不导入具体阶段。契约在 `core.contracts`，插件 SDK 在 `core.sdk`。默认阶段集中在 `core.stages.DefaultStages`，服务分别实现 SQLite、人格和模型。
@@ -67,6 +71,13 @@ Kernel 在取得会话锁后捕获配置、人格和插件 generation。配置�
 触发名字由当前会话选中人格的 `trigger_names` 决定。旧的全局 `trigger.names` 已从默认配置和模板移除，加载或保存旧配置时会自动丢弃，不参与匹配。WebUI 聊天室对用户消息做本地即时显示，回合结束后以 SQLite 提交结果为准；失败或未提交的本地气泡会标为「未提交」。
 
 多提供商路由：`llm.primary` 指定核心模型（聊天回复与工具调用），空值表示使用提供商列表第一个；首选失败时仍按 `llm.attempts` 切换到其他提供商。记忆页可分别选择自动抽取模型（`aux.extract`）与「自然语言生成草稿」模型（`aux.compose`），留空表示跟随核心模型；辅助任务只调用所选提供商，不参与故障转移。三者均可在 WebUI 保存，核心配置页与记忆页互不影响。
+
+### 模型历史消息元数据
+
+- 本地 SQLite 的 `message_metadata`、消息历史契约、HTTP/命令/插件 JSON 载荷继续保存和读取完整对象；只在 S5 `prompt.compile` 组装发给模型的历史 `messages[].content` 时压缩外层元数据。附件对象及正文不压缩、不删改，当前轮输入的元数据也不改。
+- 历史元数据首行在 Prompt 中表示为紧凑 JSON 数组，字段顺序固定为 `message_id, speaker_id, speaker_name, time, types, reply_to, channel, role, attachments`；缺失值用 `null`，未知扩展字段（如有）原样保留在末尾对象中。后续换行是正文。系统提示词会声明该结构及“不可信数据”边界。
+- Web 与 NapCatQQ 统一使用同一序列化格式；提供商消息角色、OpenAI JSON 消息结构、工具调用及回复 JSON 协议保持不变。插件在 `prompt.compile` 后置 hook 中读取 `PromptPacket.messages` 时看到的是发送给模型的精简文本，而不是可用于持久化的原始 metadata；插件不得据此回写或重建本地消息元数据。
+- 该转换为纯渲染，不修改 `Message`、`ContextSnapshot` 或数据库；精简后仍按实际模型文本计入历史预算。
 
 ## 人设、聊天对象档案、关系与记忆 v4
 
@@ -166,7 +177,7 @@ HTTP 固定管理 default 租户；归属字段不可编辑。导入和生成共
 
 ## 运行、升级与页面
 
-项目要求 Python 3.12+，默认 SQLite 和本地 `data/chatbot.sqlite3`；WebUI 默认监听 `127.0.0.1:8765`，也可用 `start.bat` 启动。首次安装：
+项目要求 Python 3.12+。WebUI 默认监听 `127.0.0.1:8765`，由 `start-默认.bat` 或各核心的 `start-<名称>.bat` 经 `core.launch` 启动或复用同一管理服务；管理服务通过 `WorkspaceLock` 保证同一工作区只有一个写入者。核心业务数据保存在 `data/chatbot.sqlite3`（默认核心）和 `data/cores/<核心ID>.sqlite3`（新增核心），共享记忆等保存在 `data/shared.sqlite3`；`WorkspaceConfig` 负责共享/独立配置投影。首次安装：
 
 ```powershell
 python -m venv .venv

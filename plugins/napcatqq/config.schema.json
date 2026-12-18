@@ -56,22 +56,24 @@
     },
     "quote_reply": {
       "type": "boolean",
-      "title": "回复时引用消息（文本和 GSV 音频）",
+      "title": "回复时引用消息",
+      "description": "关闭后禁止引用，模型不能覆盖。开启且启用 JSON 动作时，文本引用由模型选择；关闭 JSON 动作时按此开关发送。",
       "default": true
     },
     "at_reply": {
       "type": "boolean",
       "title": "回复时 @ 对方",
+      "description": "关闭后禁止 @，模型不能覆盖。开启且启用 JSON 动作时由模型选择；关闭 JSON 动作时按此开关发送。",
       "default": false
     },
     "send_gsv_audio": {
       "type": "boolean",
-      "title": "发送 GSV 插件生成的音频（文本先发，音频就绪后补发并清理）",
+      "title": "发送语音（Irodori-TTS / GSV）",
       "default": false
     },
     "gsv_audio_timeout": {
       "type": "integer",
-      "title": "等待 GSV 音频的最长秒数",
+      "title": "语音等待秒数",
       "default": 600,
       "minimum": 1,
       "maximum": 3600

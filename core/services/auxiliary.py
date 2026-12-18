@@ -22,6 +22,7 @@ class AuxiliaryModels:
         pid=config['aux'].get('proactive','')
         proxy=type('ProactiveContext',(),{})()
         proxy.config=replace(ctx.config,values=config);proxy.turn_id=ctx.turn_id;proxy.trace=ctx.trace
+        self.copy_usage_context(ctx, proxy)
         response=await self.router.generate(packet,proxy,role='main')
         ctx.trace.append({'event':'aux','task':'proactive','usage':plain(response.usage),'prompt_hash':packet.hash})
         return response
@@ -47,9 +48,17 @@ class AuxiliaryModels:
         proxy.request_purpose=kind
         proxy.turn_id=ctx.turn_id+':'+kind
         proxy.trace=ctx.trace
+        self.copy_usage_context(ctx, proxy)
         event('辅助任务调用',task=kind,turn=ctx.turn_id)
         response=await self.router.generate(packet,proxy,role=role,requires_multimodal=requires_multimodal)
         ctx.trace.append({'event':'aux','task':kind,'usage':plain(response.usage),'prompt_hash':packet.hash})
         value=json.loads(response.text.strip().removeprefix('```json').removeprefix('```').removesuffix('```').strip())
         if not isinstance(value,dict):raise ValueError('Auxiliary response must be an object')
         return value
+
+    @staticmethod
+    def copy_usage_context(ctx, proxy):
+        for key in ('conversation', 'conversation_key', 'usage_source', 'usage_plugin_id'):
+            if hasattr(ctx, key):
+                setattr(proxy, key, getattr(ctx, key))
+        proxy.usage_turn_id = getattr(ctx, 'usage_turn_id', ctx.turn_id)

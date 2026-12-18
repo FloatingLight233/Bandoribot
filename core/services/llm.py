@@ -6,6 +6,29 @@ import httpx
 from core.contracts import LLMRequest, LLMResponse, digest, plain
 from core.observability import event, register_secrets
 import logging
+from urllib.parse import urlsplit
+
+
+def thinking_params(endpoint):
+    """An unset switch preserves the provider's existing default behavior."""
+    if 'thinking_enabled' not in endpoint:
+        return {}
+    enabled = endpoint['thinking_enabled']
+    parameter = endpoint.get('thinking_parameter', 'auto')
+    if parameter == 'auto':
+        host = (urlsplit(endpoint['base_url']).hostname or '').lower()
+        model = endpoint.get('model', '').lower()
+        if host == 'api.deepseek.com':
+            parameter = 'thinking'
+        elif host == 'api.openai.com' or model.startswith(('gpt-', 'o1', 'o3', 'o4')):
+            parameter = 'reasoning_effort'
+        else:
+            parameter = 'enable_thinking'
+    if parameter == 'thinking':
+        return {'thinking': {'type': 'enabled' if enabled else 'disabled'}}
+    if parameter == 'reasoning_effort':
+        return {'reasoning_effort': 'medium' if enabled else 'none'}
+    return {'enable_thinking': enabled}
 
 
 class ProviderError(Exception):
@@ -34,9 +57,9 @@ class OpenAICompatibleProvider:
         if endpoint is None:
             raise ProviderError('missing_endpoint', False)
         key = endpoint.get('api_key') or os.environ.get(endpoint.get('key_env', ''))
-        if not key:
-            raise ProviderError('missing_key', False)
-        register_secrets([key])
+        if key:
+            register_secrets([key])
+        headers = {'Authorization': 'Bearer ' + key} if key else {}
         start = time.monotonic()
         if request.params.get('response_format'):
             event('模型结构化请求', request_id=request.request_id, model=endpoint['model'],
@@ -47,10 +70,10 @@ class OpenAICompatibleProvider:
         try:
             async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
                 response = await client.post(endpoint['base_url'].rstrip('/') + '/chat/completions',
-                    headers={'Authorization': 'Bearer ' + key},
+                    headers=headers,
                     json={'model': endpoint['model'], 'messages': plain(request.messages), 'stream': False,
                           **({'tools':plain(request.tools)} if request.tools else {}),
-                          **plain(request.params)})
+                          **plain(request.params), **thinking_params(endpoint)})
             if response.status_code >= 400:
                 raise ProviderError('timeout' if response.status_code == 408 else 'rate_limit' if response.status_code == 429 else 'http_' + str(response.status_code),
                                     response.status_code in (408, 429) or response.status_code >= 500)
@@ -83,8 +106,11 @@ class ModelRouter:
         self.real = real or OpenAICompatibleProvider()
         self.blacklist = {}
         self.publish = None
+        self.usage = None
 
     async def _attempt(self, request, packet, ctx, endpoint, timeout, role, purpose, requires_multimodal):
+        import uuid
+        usage_id = uuid.uuid4().hex
         ctx.trace.append({'event':'model.request', 'provider':endpoint['id'], 'role':role,
                           'multimodal':requires_multimodal, 'request':plain(request)})
         if self.publish:
@@ -92,14 +118,21 @@ class ModelRouter:
         try:
             async with asyncio.timeout(timeout):
                 result = await self.real.generate(request, endpoint, timeout)
-        except ProviderError as exc:
-            if exc.raw_payload is not None:
-                raw = exc.raw_payload
+        except (ProviderError, TimeoutError, asyncio.CancelledError) as exc:
+            raw = getattr(exc, 'raw_payload', None)
+            usage = {}
+            if raw is not None:
                 usage = {k:v for k,v in (raw.get('usage') or {}).items()
                          if type(v) is int and v >= 0}
-                ctx.trace.append({'event':'model.response', 'provider':endpoint['id'], 'error':exc.category,
-                                  'response':{'usage':usage, 'raw_payload':raw}})
+            ctx.trace.append({'event':'model.response', 'provider':endpoint['id'], 'error':getattr(exc, 'category', type(exc).__name__),
+                              'response':{'usage':usage, 'usage_id':usage_id, 'raw_payload':raw or {}}})
+            if self.usage:
+                self.usage.report(usage, call_id=usage_id, ctx=ctx, role=role, purpose=purpose,
+                                  provider=endpoint['id'], status='error')
             raise
+        result = replace(result, usage_id=usage_id)
+        if self.usage:
+            self.usage.report(result.usage, call_id=usage_id, ctx=ctx, role=role, purpose=purpose, provider=endpoint['id'])
         ctx.trace.append({'event':'model.response', 'provider':endpoint['id'], 'response':plain(result)})
         return result
 
@@ -120,7 +153,9 @@ class ModelRouter:
             if self.blacklist.get(endpoint['id'], 0) > time.monotonic():
                 continue
             timeout = endpoint.get('timeout', config['timeout'])
-            request = LLMRequest(endpoint['model'], packet.messages, tools=tools, params=packet.generation_params, request_id=ctx.turn_id)
+            request = LLMRequest(endpoint['model'], packet.messages, tools=tools,
+                                 params={**plain(packet.generation_params), **thinking_params(endpoint)},
+                                 request_id=ctx.turn_id)
             try:
                 try:
                     return await self._attempt(request, packet, ctx, endpoint, timeout, role, purpose, requires_multimodal)

@@ -121,7 +121,7 @@ class RawInput(Contract):
     raw_meta: Mapping[str, Any] = field(default_factory=dict)
     tenant_id: str = 'default'
     thread_id: str | None = None
-    source: Literal['user', 'proactive'] = 'user'
+    source: Literal['user', 'proactive', 'scheduled'] = 'user'
 
 
 def conversation_of(raw):
@@ -239,6 +239,7 @@ class LLMResponse(Contract):
     latency_ms: int = 0
     raw_ref: str = ''
     raw_payload: Mapping[str, Any] = field(default_factory=dict)
+    usage_id: str = ''
 
 
 @dataclass(frozen=True)
@@ -257,6 +258,7 @@ class DeliveryPart(Contract):
     channel: str
     quote: str | None = None
     delay_ms: int = 0
+    attachments: tuple[Attachment, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -301,6 +303,8 @@ class Frame(Contract):
     plugin_id: str = ''
     contract_version: int = 1
     deadline_ms: int | None = None
+    persona_id: str = ''
+    persona_name: str = ''
 
 
 @dataclass(frozen=True)
@@ -468,6 +472,7 @@ class ToolSpec(Contract):
     level: Literal['user', 'admin'] = 'admin'
     timeout: float = 60
     result_limit: int = 8000
+    read_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -522,6 +527,12 @@ class TrustedInvocation:
     source: str = 'user'
     approval_mode: str = 'deny'
     expected_activity: float | None = None
+    task_id: str = ''
+    occurrence_id: str = ''
+    action_id: str = ''
+    fixed_text: str | None = None
+    output_attachments: tuple[Attachment, ...] = ()
+    current: Any = None
 
 
 @dataclass(frozen=True)

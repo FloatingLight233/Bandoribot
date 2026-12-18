@@ -5,7 +5,20 @@ import logging
 import sys
 from core.contracts import digest
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 _secrets = set()
+_active_core = ContextVar('bandori_core_name', default='管理服务')
+
+
+@contextmanager
+def core_context(name):
+    token = _active_core.set(name)
+    try:
+        yield
+    finally:
+        _active_core.reset(token)
 
 
 def register_secrets(values):
@@ -26,6 +39,7 @@ def redact(text):
 
 class SecretFormatter(logging.Formatter):
     def format(self, record):
+        record.core_name = _active_core.get()
         return redact(super().format(record))
 
 
@@ -34,7 +48,7 @@ def configure_logging(level='INFO'):
     if not any(getattr(h, '_bandoribot', False) for h in root.handlers):
         handler = logging.StreamHandler(sys.stdout)
         handler._bandoribot = True
-        handler.setFormatter(SecretFormatter('%(asctime)s %(levelname)-7s %(message)s', datefmt='%Y-%m-%d %H:%M:%S'))
+        handler.setFormatter(SecretFormatter('%(asctime)s [%(core_name)s] %(levelname)-7s %(message)s', datefmt='%H:%M:%S'))
         root.addHandler(handler)
     root.setLevel(level)
     logging.getLogger('httpx').setLevel(logging.WARNING)

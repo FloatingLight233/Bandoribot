@@ -66,18 +66,20 @@ class ReplyJSON:
                     data=value;break
             except ValueError:pass
         if data is None:
-            LOG.warning('JSON reply not decoded turn=%s; no QQ actions accepted',frame.turn_id)
+            LOG.warning('JSON reply not decoded turn=%s; using plain text as reply and disabling QQ actions',frame.turn_id)
             # Plain text is usable, but never execute actions from malformed JSON.
             structured=raw.startswith(('{','[','```')) or bool(re.search(r'"(?:reply|voice_translation|napcat)"\s*:',raw))
-            if not structured:return response
-            text=''
-            match=re.search(r'"reply"\s*:\s*',raw)
-            if match:
-                try:
-                    value,_=json.JSONDecoder(strict=False).raw_decode(raw[match.end():])
-                    if isinstance(value,str):text=value
-                except ValueError:pass
-            return replace(response,text=text)
+            if not structured:
+                data={'reply':raw}
+            else:
+                text=''
+                match=re.search(r'"reply"\s*:\s*',raw)
+                if match:
+                    try:
+                        value,_=json.JSONDecoder(strict=False).raw_decode(raw[match.end():])
+                        if isinstance(value,str):text=value
+                    except ValueError:pass
+                return replace(response,text=text)
         if not data['reply'].strip():return replace(response,text='')
         if 'napcat' in data:
             actions=data['napcat']
@@ -92,6 +94,7 @@ class ReplyJSON:
 
 
 class Channel:
+    supports_attachments = True
     adapter=None
 
     def ready(self):
@@ -119,6 +122,22 @@ def register(ctx):
     channel=Channel()
     ctx.provide('expression:reply_json',lambda:protocol)
     ctx.provide('channel:napcatqq',lambda:channel)
+    async def scheduled_poke(request):
+        if not ctx.get_plugin_config('send_poke', False):
+            return {'state':'failed','error':'poke_disabled'}
+        target=request['target']
+        try:
+            await channel.poke(target['conversation_type'],target['conversation_id'],request['arguments']['user_id'])
+            return {'state':'success'}
+        except ValueError:
+            return {'state':'failed','error':'poke_rejected'}
+        except Exception:
+            return {'state':'unknown','error':'poke_unconfirmed'}
+    ctx.provide('action:napcatqq:poke',lambda:({
+        'description':'在目标 QQ 会话戳指定用户一次；不发送聊天正文',
+        'channels':['napcatqq'],'timeout_s':30,
+        'parameters':{'type':'object','properties':{'user_id':{'type':'string','pattern':'^[1-9][0-9]{0,19}$'}},
+                      'required':['user_id'],'additionalProperties':False}},scheduled_poke))
     pending=OrderedDict()
 
     @ctx.hook('ingress','observe',phase='post',priority=100)
@@ -134,11 +153,16 @@ def register(ctx):
                 '当本轮用户明确请你戳我、拍拍我、拍一拍我或要求使用此功能时，优先设置 poke=true 执行一次，'
                 '配合简短自然的正文回应，不要仅用文字描写动作，也不要声称没有此能力。'
                 '无需等待用户要求：日常亲近、安慰、打招呼和群聊互动时可自行主动戳任何合适的用户，不必每轮使用；系统主动发言回合也可使用。'
-                '无需额外工具调用，宿主会在正文发送成功后执行真实 QQ 戳一戳。'
+                '即时单次动作无需额外工具调用，宿主会在正文发送成功后执行真实 QQ 戳一戳。'
+                '用户要求未来时间、重复次数或间隔时，使用 tasks 工具安排 action:napcatqq:poke；'
+                '不要用当次 JSON poke=true 代替定时计划，除非用户另外要求现在也戳一次。'
                 if enabled else '主动戳一戳已关闭，poke 必须为 false，不能承诺已经执行。')
             protocol.request_field(frame.turn_id,'napcat',
                 'JSON 对象 {"quote":布尔值,"at":布尔值,"poke":布尔值,"poke_user_id":"目标QQ号"}，不是字符串。'
-                'quote 控制引用当前消息，at 控制群聊@本轮用户；poke=true 时戳／拍 poke_user_id 指定的任意用户一次。'
+                'quote 控制引用当前消息，at 控制群聊@本轮用户；'
+                +('引用消息已开启，可按情境选择 quote。' if ctx.get_plugin_config('quote_reply',True) else '引用消息已关闭，quote 必须为 false。')
+                +('群聊@已开启，可按情境选择 at。' if ctx.get_plugin_config('at_reply',False) else '群聊@已关闭，at 必须为 false。')+
+                'poke=true 时戳／拍 poke_user_id 指定的任意用户一次。'
                 '群聊在当前群内戳该用户，私聊通过好友戳一戳接口戳指定用户，不限本轮发言人。'
                 '目标QQ号使用上下文或用户明确提供的真实号码，不猜测号码；只有昵称而无法确定QQ号时先询问。'
                 '普通回复可省略目标以戳当前用户，系统主动发言必须明确填写目标。'+behavior+

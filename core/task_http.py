@@ -65,7 +65,7 @@ def add_routes(app, runtime):
         if request.method == 'GET': return web.json_response(plain(service.settings))
         body = await request.json()
         values = plain(runtime.config.values); values['tasks'] = body
-        runtime.update_config(values)
+        runtime.update_config(values, expected_revision=request.headers.get('X-Config-Revision'))
         return web.json_response(plain(service.settings))
 
     app.router.add_get('/api/v1/tasks', listing)

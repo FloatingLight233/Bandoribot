@@ -100,6 +100,12 @@
       "default": false,
       "description": "默认关闭：仅用提示词要求原文与译文 JSON，避免部分提供商 JSON 模式空回复。开启会发送 response_format=json_object；关闭不影响 JSON 解析与语音译文提取。"
     },
+    "translation_terms": {
+      "type": "string",
+      "title": "专有名称翻译映射",
+      "default": "",
+      "maxLength": 4000
+    },
     "translate_language": {
       "type": "string",
       "title": "翻译目标语言",
@@ -171,6 +177,12 @@
       "description": "默认 data/gptsovits_voice。相对路径按 BandoriBotV2 根目录解析；绝对路径也可用。",
       "default": "data/gptsovits_voice",
       "maxLength": 500
+    },
+    "follow_persona_profile": {
+      "type": "boolean",
+      "title": "语音配置跟随当前人格",
+      "description": "启用后，按核心实际使用的人设名称选择同名 GSV 配置，默认人设会解析为具体名称。无匹配时沿用本核心上次成功合成的配置，尚未合成时使用当前启用配置。共享服务的模型切换与合成依次执行。",
+      "default": false
     },
     "active_profile": {
       "type": "string",

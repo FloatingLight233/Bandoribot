@@ -73,10 +73,10 @@ views.memory=async host=>{
       const content=node('textarea');content.value=item.content;content.maxLength=500;content.setAttribute('aria-label','编辑记忆 '+item.id);
       const fields=node('div',undefined,'fields');const kind=selectField(fields,'类型',['note','profile','preference','relationship','manual','favorite'],item.kind);const confidence=field(fields,'置信度',item.confidence,'number');const importance=field(fields,'重要度（0–1，不绕过权限/证据）',item.importance??0.5,'number');const pinned=checkField(fields,'置顶（仅衰减下限）',item.pinned);
       const audience=layer==='user'?selectField(fields,'用户可见性',['private','shareable'],item.audience):null;
-      row.append(content,fields,button('保存修改',async()=>{await api('/memory/'+encodeURIComponent(item.id),'PUT',{content:content.value,kind:kind.value,confidence:Number(confidence.value),importance:Number(importance.value),pinned:pinned.checked,...(audience?{audience:audience.value}:{})});notice('记忆已更新');await refresh();}),button('删除',async()=>{
+      row.append(content,fields,button('保存修改',async()=>{await api('/memory/'+encodeURIComponent(item.id),'PUT',{content:content.value,kind:kind.value,confidence:Number(confidence.value),importance:Number(importance.value),pinned:pinned.checked,...(audience?{audience:audience.value}:{}),revision:item.revision??0});notice('记忆已更新');await refresh();}),button('删除',async()=>{
         if(!confirm('删除这条'+memoryLayers[layer]+'记忆？'))return;
         if((layer==='world'||layer==='persona')&&!confirm('此操作影响跨聊天的共享设定，确认删除？'))return;
-        await api('/memory/'+encodeURIComponent(item.id),'DELETE',{});await refresh();
+        await api('/memory/'+encodeURIComponent(item.id),'DELETE',{revision:item.revision??0});await refresh();
       },'danger'));
       if(layer==='session'&&item.actor_id)row.append(button('提升为角色 × 用户',async()=>{if(!confirm('将该事实作为此角色对该用户的跨聊天记忆？默认仍仅私聊可见，原记录保留。'))return;await api('/memory/'+encodeURIComponent(item.id)+'/promote','POST',{target_layer:'user',confirm:true});notice('已提升，原记录保留');}));
       listHost.append(row);

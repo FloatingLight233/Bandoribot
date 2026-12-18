@@ -29,6 +29,9 @@ class BackgroundWorker:
         if not job:return False
         payload=json.loads(job['payload']);trace=[]
         ctx=SimpleNamespace(turn_id=job['id'],config=self.runtime.config.snapshot(),trace=trace)
+        ctx.usage_source = 'background'
+        if payload.get('conversation'):
+            ctx.conversation = ConversationKey(**payload['conversation'])
         try:
             effects=await self.process(job['kind'],payload,ctx)
             store.commit_job(job['id'],effects,trace=trace)

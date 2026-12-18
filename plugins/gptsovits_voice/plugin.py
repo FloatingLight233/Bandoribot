@@ -38,6 +38,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 import yaml
+from core.sdk.voice_terms import VoiceTerms
 from core.contracts import ConversationKey
 
 
@@ -414,7 +415,30 @@ def _resolve_relative(value: str, base: Path) -> Path:
 # ---------------------------------------------------------------------------
 
 
-class Settings:
+class VoiceProfile:
+    def __init__(self, name, selected, root, remote_gsv):
+        self.active_profile = name
+        required = ("gpt_weights_path", "sovits_weights_path", "ref_audio_path", "prompt_text", "prompt_lang")
+        if any(key not in selected for key in required):
+            raise ValueError("语音存档缺少模型或模板字段")
+        profile_get = selected.get
+        self.gpt_weights_path = as_text(profile_get("gpt_weights_path", ""))
+        self.sovits_weights_path = as_text(profile_get("sovits_weights_path", ""))
+
+        raw_ref = as_text(profile_get("ref_audio_path", DEFAULT_REF_AUDIO)).strip()
+        if remote_gsv:
+            self.ref_audio_path = raw_ref
+        elif raw_ref:
+            self.ref_audio_path = _resolve_relative(raw_ref, root)
+        else:
+            self.ref_audio_path = ""
+        self.prompt_text = as_text(profile_get("prompt_text", DEFAULT_PROMPT_TEXT))
+        self.prompt_lang = as_text(profile_get("prompt_lang", "all_ja")) or "all_ja"
+        if self.prompt_lang not in ALLOWED_API_LANGS:
+            self.prompt_lang = "all_ja"
+
+
+class Settings(VoiceProfile):
     def __init__(self, ctx, plugin_dir: Path):
         get = ctx.get_plugin_config
         self.plugin_dir = plugin_dir.resolve()
@@ -454,30 +478,14 @@ class Settings:
         # Config is frozen by the SDK, so accept Mapping rather than dict only.
         from collections.abc import Mapping
         self.active_profile = as_text(get("active_profile", "默认配置"))
+        self.follow_persona_profile = as_bool(get("follow_persona_profile", False), False)
         profiles = get("voice_profiles", {})
-        if not self.active_profile or not isinstance(profiles, Mapping) or self.active_profile not in profiles:
+        if not isinstance(profiles, Mapping) or not self.active_profile or self.active_profile not in profiles:
             raise ValueError(f"语音存档不存在：{self.active_profile}")
-        selected = profiles[self.active_profile]
-        if not isinstance(selected, Mapping):
+        if not isinstance(profiles[self.active_profile], Mapping):
             raise ValueError("语音存档必须是对象")
-        required = ("gpt_weights_path", "sovits_weights_path", "ref_audio_path", "prompt_text", "prompt_lang")
-        if any(key not in selected for key in required):
-            raise ValueError("语音存档缺少模型或模板字段")
-        profile_get = selected.get
-        self.gpt_weights_path = as_text(profile_get("gpt_weights_path", ""))
-        self.sovits_weights_path = as_text(profile_get("sovits_weights_path", ""))
-
-        raw_ref = as_text(profile_get("ref_audio_path", DEFAULT_REF_AUDIO)).strip()
-        if self.remote_gsv:
-            self.ref_audio_path = raw_ref
-        elif raw_ref:
-            self.ref_audio_path = _resolve_relative(raw_ref, self.root)
-        else:
-            self.ref_audio_path = ""
-        self.prompt_text = as_text(profile_get("prompt_text", DEFAULT_PROMPT_TEXT))
-        self.prompt_lang = as_text(profile_get("prompt_lang", "all_ja")) or "all_ja"
-        if self.prompt_lang not in ALLOWED_API_LANGS:
-            self.prompt_lang = "all_ja"
+        super().__init__(self.active_profile, profiles[self.active_profile], self.root, self.remote_gsv)
+        self.voice_profiles = profiles
         self.text_lang = as_text(get("text_lang", "all_zh")) or "all_zh"
         if self.text_lang not in ALLOWED_API_LANGS:
             self.text_lang = "all_zh"
@@ -485,6 +493,8 @@ class Settings:
 
         self.translate_enabled = as_bool(get("translate_enabled", False), False)
         self.force_json_output = as_bool(get("force_json_output", False), False)
+        self.terms = VoiceTerms(as_text(get('translation_terms', '')))
+        self.translation_terms = self.terms.hint
         self.translate_language = as_text(get("translate_language", "日语")) or "日语"
         if self.translate_language not in LANG_TO_API:
             self.translate_language = "日语"
@@ -530,6 +540,8 @@ class GptsovitsVoicePlugin:
         self._tasks: set[asyncio.Task] = set()
         self._audio_jobs = OrderedDict()
         self._synth_lock = asyncio.Lock()
+        # Per-core history; never inherit another core's selected voice.
+        self._last_voice_profile = self.settings.active_profile
         self._service_requested = False
         self._service_checked = False
         self._service_process = None
@@ -797,7 +809,15 @@ class GptsovitsVoicePlugin:
         conversation_id = as_text(getattr(raw, "conversation_id", ""))
         channel = as_text(getattr(raw, "channel", ""))
         tenant_id = as_text(getattr(raw, "tenant_id", "default")) or "default"
+        name = self.settings.active_profile
+        matched = True
+        if self.settings.follow_persona_profile:
+            persona_name = as_text(getattr(frame, "persona_name", ""))
+            matched = persona_name in self.settings.voice_profiles
+            name = persona_name if matched else self._last_voice_profile
         self._turn_meta[turn_id] = {
+            "voice_profile": name,
+            "follow_profile_fallback": not matched,
             "turn_id": turn_id,
             "trace_id": as_text(getattr(frame, "trace_id", "")),
             "message_id": as_text(getattr(raw, "message_id", "")),
@@ -830,12 +850,12 @@ class GptsovitsVoicePlugin:
 
     def prepare_core_translation(self, packet, frame):
         meta = self._turn_meta.get(as_text(frame.turn_id))
-        if not (self.settings.enabled and self.settings.translate_enabled and meta and self._allowed(meta)):
+        if not (self.settings.enabled and self.settings.translate_enabled and meta and meta["voice_profile"] and self._allowed(meta)):
             return packet
         protocol = self._reply_json_protocol()
         if protocol is not None:
             protocol.request_field(frame.turn_id, 'voice_translation',
-                f'reply 完整对应的{self.settings.translate_language}译文字符串；NO_SPEAK 时为空。')
+                f'reply 完整对应的{self.settings.translate_language}译文字符串；NO_SPEAK 时为空。{self.settings.translation_terms}')
             meta['core_translation_requested'] = True
             meta['delegated_json'] = True
             return packet
@@ -843,6 +863,7 @@ class GptsovitsVoicePlugin:
             "\n[语音输出协议] 本次最终回复必须是单个 JSON 对象，不加代码围栏或解释："
             '{"reply":"原语言的正常回复","voice_translation":"对应译文"}。'
             f"voice_translation 必须是 reply 完整对应的{self.settings.translate_language}译文。"
+            f"{self.settings.translation_terms}"
             "reply 保持正常回复语言、人格、安全约束和 <split> 分段。"
             "只返回中文原句、JSON字符串或缺少 voice_translation 的对象都不满足输出协议。"
             '例如日语目标：{"reply":"你好","voice_translation":"こんにちは"}。' 
@@ -871,6 +892,9 @@ class GptsovitsVoicePlugin:
 
     def extract_core_translation(self, response, frame):
         meta = self._turn_meta.get(as_text(frame.turn_id))
+        if meta:
+            # Shared main reply, already accounted by core. Keep a reference only.
+            meta['llm_usage'] = {'usage': dict(response.usage), 'usage_id': response.usage_id, 'shared': True}
         if response.model == 'command' or not meta or not meta.get('core_translation_requested'):
             return response
         meta.pop("core_voice_text", None)
@@ -881,7 +905,7 @@ class GptsovitsVoicePlugin:
             if data and data.get('reply') == response.text:
                 voice = data.get('voice_translation')
                 if isinstance(voice, str) and voice.strip() and len(voice.strip()) <= self.settings.max_text_chars:
-                    meta['core_voice_text'] = voice.strip()
+                    meta['core_voice_text'] = self.settings.terms.apply(voice.strip())
                     meta['core_reply_text'] = response.text
             return response
         raw = response.text.strip()
@@ -915,7 +939,7 @@ class GptsovitsVoicePlugin:
             text = data['reply']
             voice = data.get('voice_translation', '')
             if isinstance(voice, str) and voice.strip() and len(voice.strip()) <= self.settings.max_text_chars:
-                meta['core_voice_text'] = voice.strip()
+                meta['core_voice_text'] = self.settings.terms.apply(voice.strip())
                 meta['core_reply_text'] = text
                 self._log(f'核心译文已提取 turn={frame.turn_id} reply_chars={len(text)} voice_chars={len(voice.strip())} target={self.settings.translate_language}')
             else:
@@ -956,7 +980,7 @@ class GptsovitsVoicePlugin:
         if not meta:
             self._log(f"跳过语音 turn={turn_id}：没有 ingress 会话信息", "WARNING")
             return
-        if meta.get('skip_voice'):
+        if meta.get('skip_voice') or not meta['voice_profile']:
             return
         if not self._allowed(meta):
             self._log(f"跳过语音 turn={turn_id} channel={meta['channel']} "
@@ -971,7 +995,7 @@ class GptsovitsVoicePlugin:
         ).strip()
         if not text:
             return
-        self._log(f"语音已排队 turn={turn_id} profile={self.settings.active_profile} chars={len(text)}")
+        self._log(f"语音已排队 turn={turn_id} profile={meta['voice_profile']} chars={len(text)}")
         self._schedule(meta, text)
 
     def _allowed(self, meta: dict) -> bool:
@@ -1135,8 +1159,18 @@ class GptsovitsVoicePlugin:
 
     async def _run(self, meta: dict, text: str) -> None:
         label = f"{meta.get('conversation_type', '?')} {meta.get('conversation_id', '?')}"
+        lock = self._synth_lock
+        workspace = getattr(self, '_synth_workspace', None)
+        resources = getattr(workspace, 'resources', None)
+        # The native API owns mutable model weights. Share the lock across
+        # cores for both registry implementations, through the entire TTS job.
+        key = 'gptsovits_voice:synth'
+        if isinstance(resources, dict):
+            lock = resources.setdefault(key, asyncio.Lock())
+        elif resources is not None:
+            lock = resources.get(key, asyncio.Lock)
         try:
-            async with self._synth_lock:
+            async with lock:
                 return await self._synthesize(meta, text, label)
         except asyncio.CancelledError:
             raise
@@ -1181,15 +1215,22 @@ class GptsovitsVoicePlugin:
             )
             return
 
-        ref_path = self.settings.ref_audio_path
+        # Resolve fallback after acquiring the lock: earlier queued jobs may
+        # have successfully selected a different profile since ingress.
+        name = (self._last_voice_profile if meta.get("follow_profile_fallback")
+                else meta["voice_profile"])
+        profile = self.settings
+        if name != self.settings.active_profile:
+            profile = VoiceProfile(name, self.settings.voice_profiles[name], self.settings.root, self.settings.remote_gsv)
+        ref_path = profile.ref_audio_path
         if not self.settings.remote_gsv and not is_absolute_path(str(ref_path)):
             self._log(f"{label} 跳过语音：模板音频路径无法解析为绝对路径")
             return
-        if bool(self.settings.gpt_weights_path) != bool(self.settings.sovits_weights_path):
+        if bool(profile.gpt_weights_path) != bool(profile.sovits_weights_path):
             self._log(f"{label} 跳过语音：GPT 模型和 SoVITS 模型路径必须一起填写")
             return
 
-        use_models = bool(self.settings.gpt_weights_path)
+        use_models = bool(profile.gpt_weights_path)
         try:
             endpoint = tts_endpoint(self.settings.api_url)
         except ValueError as exc:
@@ -1200,8 +1241,8 @@ class GptsovitsVoicePlugin:
             "text": voice_text,
             "text_lang": text_lang,
             "ref_audio_path": str(ref_path),
-            "prompt_lang": self.settings.prompt_lang,
-            "prompt_text": self.settings.prompt_text,
+            "prompt_lang": profile.prompt_lang,
+            "prompt_text": profile.prompt_text,
             "text_split_method": "cut1",
             "speed_factor": 1.0,
             "fragment_interval": 0.3,
@@ -1216,10 +1257,12 @@ class GptsovitsVoicePlugin:
         }
         await self._ensure_service()
         if use_models:
-            await self._select_native_models(endpoint)
+            await self._select_native_models(endpoint, profile)
         audio = await self._request_complete_audio(endpoint, payload, label)
         info = wav_info(audio)
+        self._last_voice_profile = name
         record = self._save(
+            profile=profile,
             meta=meta,
             original_text=original,
             voice_text=voice_text,
@@ -1251,12 +1294,12 @@ class GptsovitsVoicePlugin:
 
 
 
-    async def _select_native_models(self, endpoint):
+    async def _select_native_models(self, endpoint, profile):
         """Native model selection is global; caller holds the synthesis lock."""
         parts = urlsplit(endpoint)
         base = parts.path[:-len('/tts')]
-        for route, weight in (("set_sovits_weights", self.settings.sovits_weights_path),
-                              ("set_gpt_weights", self.settings.gpt_weights_path)):
+        for route, weight in (("set_sovits_weights", profile.sovits_weights_path),
+                              ("set_gpt_weights", profile.gpt_weights_path)):
             url = urlunsplit((parts.scheme, parts.netloc, base + '/' + route, parts.query, ''))
             for attempt in range(2):
                 try:
@@ -1378,6 +1421,7 @@ class GptsovitsVoicePlugin:
     def _save(
         self,
         *,
+        profile: VoiceProfile,
         meta: dict,
         original_text: str,
         voice_text: str,
@@ -1407,8 +1451,8 @@ class GptsovitsVoicePlugin:
         project_relative_file = _project_relative(audio_path, self.settings.root)
         project_relative_record = _project_relative(record_path, self.settings.root)
         output_relative = _project_relative(self.settings.output_dir, self.settings.root)
-        template_relative = (str(self.settings.ref_audio_path) if self.settings.remote_gsv
-                             else _project_relative(self.settings.ref_audio_path, self.settings.root))
+        template_relative = (str(profile.ref_audio_path) if self.settings.remote_gsv
+                             else _project_relative(profile.ref_audio_path, self.settings.root))
         gsv_root_relative = (
             _project_relative(self.settings.gsv_root, self.settings.root)
             if self.settings.gsv_root
@@ -1438,6 +1482,7 @@ class GptsovitsVoicePlugin:
             "voice_text": voice_text,
             "text_lang": text_lang,
             "translated": bool(translated),
+            "llm_usage": meta.get('llm_usage', {}),
             "translate_note": as_text(translate_note),
             "file": project_relative_file,
             "absolute_file": str(audio_path),
@@ -1460,16 +1505,16 @@ class GptsovitsVoicePlugin:
             },
             "template": {
                 "ref_audio_path": template_relative,
-                "absolute_ref_audio": ("" if self.settings.remote_gsv else str(self.settings.ref_audio_path)),
+                "absolute_ref_audio": ("" if self.settings.remote_gsv else str(profile.ref_audio_path)),
                 "path_scope": "gsv_server" if self.settings.remote_gsv else "bot_host",
-                "prompt_text": self.settings.prompt_text,
-                "prompt_lang": self.settings.prompt_lang,
+                "prompt_text": profile.prompt_text,
+                "prompt_lang": profile.prompt_lang,
             },
-            "voice_profile": self.settings.active_profile,
+            "voice_profile": profile.active_profile,
             "model": {
                 "api_url": safe_url(endpoint),
-                "gpt_weights_path": self.settings.gpt_weights_path,
-                "sovits_weights_path": self.settings.sovits_weights_path,
+                "gpt_weights_path": profile.gpt_weights_path,
+                "sovits_weights_path": profile.sovits_weights_path,
             },
             "service": {
                 "remote": self.settings.remote_gsv,
@@ -1543,6 +1588,13 @@ def register(ctx):
 
     @ctx.hook("ingress", "observe", phase="pre", priority=10)
     async def remember_turn(raw, frame):
+        # The senders select Irodori first. Avoid a second JSON envelope and synthesis.
+        try:
+            ctx.capability('expression:irodori_audio')
+        except KeyError:
+            pass
+        else:
+            return None
         plugin.remember_ingress(raw, frame)
         return None
 
@@ -1556,7 +1608,8 @@ def register(ctx):
 
     @ctx.hook("delivery", "observe", phase="post", priority=9999)
     async def schedule_voice(plan, frame):
-        plugin.on_delivery(plan, frame)
+        if frame.turn_id in plugin._turn_meta:
+            plugin.on_delivery(plan, frame)
         return None
 
     return plugin

@@ -14,6 +14,8 @@ requires:
   plugins: []
 permissions: [read:config, register:capability]
 config_schema: config.schema.json
+config_scope:
+  default: shared
 attach: []
 
 web_ui:

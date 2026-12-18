@@ -25,6 +25,9 @@
     },
     "result_limit": {
       "type": "integer"
+    },
+    "read_only": {
+      "type": "boolean"
     }
   },
   "required": [
@@ -34,7 +37,8 @@
     "parameters",
     "level",
     "timeout",
-    "result_limit"
+    "result_limit",
+    "read_only"
   ],
   "additionalProperties": false
 }

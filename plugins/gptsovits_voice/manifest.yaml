@@ -41,3 +41,8 @@ web_ui:
   slots: [settings]
   settings_when_disabled: true
   assets: [web/style.css]
+
+config_scope:
+  default: core
+  shared:
+    - /config/voice_profiles

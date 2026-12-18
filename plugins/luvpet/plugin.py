@@ -219,8 +219,6 @@ class Bridge:
 
     async def deliver(self, frame):
         import aiohttp
-        provider = None
-        record = None
         text = '\n'.join(p.text.strip() for p in frame.plan.parts if p.text.strip())
         if self.cfg('selection_mode', 'mapping') == 'llm':
             try:
@@ -228,35 +226,47 @@ class Bridge:
                     raise ValueError('Live2D LLM host unavailable')
                 value = await self.judge(self.model, frame.accepted.text, frame.accepted.emotion,
                                          self.profile.get('mappings', {}),
-                                         self.profile.get('resource_meanings', ''))
+                                         self.profile.get('resource_meanings', ''), context=frame)
                 validate_mapping({'selection': value}, self.model)
                 frame.state['live2d_selection'] = value
+                frame.state['live2d_usage'] = {'usage': dict(getattr(value, 'usage', {})),
+                                              'usage_id': getattr(value, 'usage_id', '')}
             except Exception:
                 LOG.exception('Live2D LLM selection failed; falling back to mood mapping')
         audio = None
-        if self.cfg('send_audio', False):
-            factory = frame.state.get('capabilities', {}).get('expression:gsv_audio')
+        audio_provider = None
+        audio_record = None
+        audio_capability = None
+        if self.cfg('send_irodori_audio', False):
+            audio_capability = 'expression:irodori_audio'
+        elif self.cfg('send_audio', False):
+            audio_capability = 'expression:gsv_audio'
+        if audio_capability:
+            factory = frame.state.get('capabilities', {}).get(audio_capability)
             if factory:
-                provider = factory()
+                audio_provider = factory()
                 try:
-                    record = await provider.wait_audio(frame.turn_id, self.cfg('audio_timeout', 600))
-                    if record:
-                        if (record.get('turn_id') != frame.turn_id or record.get('text') != text
-                            or record.get('core_conversation_key') != frame.conversation.key):
-                            record = None
-                            raise ValueError('GSV reply mismatch')
-                        path = Path(record['absolute_file']).resolve()
-                        if path.parent != provider.settings.audio_dir.resolve() or path.suffix != '.wav':
-                            raise ValueError('Invalid GSV path')
+                    audio_record = await audio_provider.wait_audio(frame.turn_id, self.cfg('audio_timeout', 600))
+                    if audio_record:
+                        if (audio_record.get('turn_id') != frame.turn_id
+                            or audio_record.get('core_conversation_key') != frame.conversation.key):
+                            audio_record = None
+                            raise ValueError('voice reply mismatch')
+                        if audio_capability == 'expression:gsv_audio' and audio_record.get('text') != text:
+                            audio_record = None
+                            raise ValueError('GSV reply text mismatch')
+                        path = Path(audio_record['absolute_file']).resolve()
+                        if path.parent != audio_provider.settings.audio_dir.resolve() or path.suffix != '.wav':
+                            raise ValueError('Invalid voice audio path')
                         if path.stat().st_size > 8 * 1024 * 1024:
-                            raise ValueError('GSV audio exceeds 8 MiB')
+                            raise ValueError('voice audio exceeds 8 MiB')
                         audio = base64.b64encode(await asyncio.to_thread(path.read_bytes)).decode('ascii')
                 except asyncio.CancelledError:
                     raise
                 except Exception:
-                    LOG.exception('Live2D GSV unavailable; sending text only')
+                    LOG.exception('Live2D voice audio unavailable; sending text only')
             else:
-                LOG.warning('Live2D: enable GPT-SoVITS plugin for audio')
+                LOG.warning('Live2D: enable %s plugin for audio', audio_capability)
         # Serialize whole replies, so concurrent conversations cannot interleave text/audio.
         async with self.lock:
             slot = self.cfg('model_id', 0)
@@ -284,8 +294,8 @@ class Bridge:
                             await asyncio.wait_for(ws.send_json({'msg': msg, 'msgId': i, 'data': data}), 15)
                             await acknowledge(ws, i)
             # Command ACK confirms acceptance, not completion of playback. Base64 sends a copy, so file lifetime is independent.
-            if record is not None and audio:
-                provider.release_audio(record)
+            if audio_record is not None and audio:
+                audio_provider.release_audio(audio_record)
 
 
 def register(ctx):
@@ -334,11 +344,13 @@ def register(ctx):
         if (turn.accepted and turn.accepted.outcome == 'ok' and turn.plan and turn.plan.parts
             and receipts and all(r.status == 'delivered' for r in receipts)
             and ('*' in channels or turn.raw.channel in channels)):
-            try:
-                factory = ctx.capability('expression:gsv_audio')
-            except KeyError:
-                factory = None
-            turn.state['capabilities'] = {'expression:gsv_audio':factory} if factory else {}
+            capabilities = {}
+            for capability in ('expression:irodori_audio', 'expression:gsv_audio'):
+                try:
+                    capabilities[capability] = ctx.capability(capability)
+                except KeyError:
+                    pass
+            turn.state['capabilities'] = capabilities
             bridge.schedule(turn)
 
 
