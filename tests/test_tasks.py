@@ -546,7 +546,7 @@ async def test_real_forced_parser_uses_auxiliary_without_persona_and_resolves_to
     assert result.outcome=='ok'
     assert len(requests)==2 and requests[0][2]=={'role':'auxiliary'} and requests[1][2]=={'role':'main'}
     assert requests[0][1].request_purpose=='task-parser'
-    assert '不扮演人格' in requests[0][0].system
+    assert '不扮演人设' in requests[0][0].system
     item=app.tasks.listing(app.tasks.admin())[0]
     assert item['next_run']==datetime(2026,12,14,8,tzinfo=ZoneInfo('Asia/Shanghai')).timestamp()
 
@@ -571,3 +571,33 @@ async def test_admin_update_keeps_creator_actor_target_and_future_schedule(app):
     before=len(app.store.messages(ctx.conversation.key))
     await app.tasks.tick();await drain(app)
     assert len(app.store.messages(ctx.conversation.key))==before
+
+@pytest.mark.asyncio
+async def test_core_command_permissions(app):
+    async def handler(payload, port):
+        return 'ok'
+
+    app.plugins.capabilities['command:demo:echo'] = lambda: ({'aliases': ['echo']}, handler)
+    app.config.values.update(admins=['web:alice'], admin_commands=['/persona', 'echo'])
+    async def run(user, text):
+        return await app.commands._dispatch(SimpleNamespace(text=text, modality='text'), context(app, user))
+
+    async with TestClient(TestServer(create_app(app))) as client:
+        settings = await (await client.get('/api/v1/task-settings')).json()
+        assert 'admins' not in settings and 'admin_commands' not in settings
+        commands = await (await client.get('/api/v1/commands')).json()
+        assert {item['name'] for item in commands if item['admin']} >= {'persona', 'echo', 'demo:echo'}
+    for name in ('persona', 'echo', 'demo:echo'):
+        assert await run('bob', '/' + name) == '此命令仅限管理员'
+        assert '/' + name not in await run('bob', '/help')
+        assert '/' + name in await run('alice', '/help')
+    assert await run('alice', '/demo:echo') == 'ok'
+    app.config.values['admin_commands'] = []
+    assert await run('bob', '/echo') == 'ok'
+
+
+@pytest.mark.asyncio
+async def test_create_unit_persona(app):
+    detail = app.personas.create('New Unit Persona', None, units=[{'type':'baseline', 'text':'Test baseline'}])
+    assert detail['persona_mode'] == 'unitized'
+    assert detail['units'][0]['text'] == 'Test baseline'

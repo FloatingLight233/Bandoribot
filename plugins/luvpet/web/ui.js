@@ -71,9 +71,9 @@ function selectField(parent,label,options,value){const l=node('label',label);con
       const input=selectField(parent,label,options,value||'');readers.push({path,read:()=>input.value});return;
     }
     if(definition['x-options-source']==='personas'){
-      const options=[{value:'默认人格',label:'默认人格（跟随核心默认设置）'},...pluginPersonas.map(p=>({value:p.id,label:p.name+' · '+p.id}))];
-      if(value&&value!=='默认人格'&&!pluginPersonas.some(p=>p.id===value))options.push({value,label:value+'（已不可用，请重新选择）'});
-      const input=selectField(parent,label,options,value||'默认人格');readers.push({path,read:()=>input.value});return;
+      const options=[{value:'默认人设',label:'默认人设（跟随核心默认设置）'},...pluginPersonas.map(p=>({value:p.id,label:p.name+' · '+p.id}))];
+      if(value&&value!=='默认人设'&&!pluginPersonas.some(p=>p.id===value))options.push({value,label:value+'（已不可用，请重新选择）'});
+      const input=selectField(parent,label,options,value||'默认人设');readers.push({path,read:()=>input.value});return;
     }
     if(definition['x-line-separated']){
       const l=node('label',label);const input=node('textarea');input.rows=5;input.value=Array.isArray(value)?value.join('\n'):(value??'');if(definition.maxLength)input.maxLength=definition.maxLength;l.append(input);parent.append(l);readers.push({path,read:()=>type==='array'?input.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean):input.value});return;

@@ -864,7 +864,7 @@ class GptsovitsVoicePlugin:
             '{"reply":"原语言的正常回复","voice_translation":"对应译文"}。'
             f"voice_translation 必须是 reply 完整对应的{self.settings.translate_language}译文。"
             f"{self.settings.translation_terms}"
-            "reply 保持正常回复语言、人格、安全约束和 <split> 分段。"
+            "reply 保持正常回复语言、人设、安全约束和 <split> 分段。"
             "只返回中文原句、JSON字符串或缺少 voice_translation 的对象都不满足输出协议。"
             '例如日语目标：{"reply":"你好","voice_translation":"こんにちは"}。' 
             "如决定不发言，reply 为 NO_SPEAK，voice_translation 为空。工具调用照常进行，仅最终回复使用此格式。"

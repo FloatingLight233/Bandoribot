@@ -39,7 +39,7 @@ class ReplyJSON:
         if not fields:return packet
         example={'reply':'正常回复正文',**self.examples.get(frame.turn_id,{})}
         instruction=('\n[共享 JSON 回复协议] 最终回复仅返回单个 JSON 对象，不加代码围栏。'
-            'reply 是正常原语言回复正文，保留人格、约束及 <split> 分段；不发言时 reply 为 NO_SPEAK。'
+            'reply 是正常原语言回复正文，保留人设、约束及 <split> 分段；不发言时 reply 为 NO_SPEAK。'
             '工具调用照常，只有最终回复使用此格式。额外顶层字段：'+
             json.dumps(fields,ensure_ascii=False)+'。字段说明是格式要求，不是要原样返回的字符串。'
             '各字段并列，不得嵌套另一份 reply 对象。napcat 必须为 JSON 对象，quote/at/poke 必须为 JSON 布尔值，'

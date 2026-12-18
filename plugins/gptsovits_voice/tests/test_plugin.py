@@ -1008,7 +1008,7 @@ async def test_follow_persona_uses_active_profile_before_first_synthesis(monkeyp
     plugin, _ = make_plugin(follow_persona_profile=True, translate_enabled=True)
     plugin.remember_ingress(raw_message(), SimpleNamespace(
         turn_id="persona-missing", trace_id="trace-persona",
-        persona_id="默认配置", persona_name="默认人格名称"))
+        persona_id="默认配置", persona_name="默认人设名称"))
     from core.contracts import PromptPacket
     packet = PromptPacket('system', ({'role': 'system', 'content': 'system'},), (), '')
     assert plugin.prepare_core_translation(packet, frame('persona-missing')).system != packet.system

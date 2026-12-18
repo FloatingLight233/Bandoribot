@@ -105,6 +105,11 @@ def create_app(runtime):
             raise web.HTTPForbidden()
         return ConversationKey(*data)
 
+    async def commands(request):
+        return json_response([{'name': name, 'description': spec.get('description', ''), 'admin': spec['admin'],
+                               'canonical': spec.get('_canonical', name), 'required': spec['_required']}
+                              for name, (spec, _) in runtime.commands.catalog().items()])
+
     async def status(request):
         return json_response({**runtime.store.stats(), 'demo': not runtime.config.values['llm']['providers'],
                               'config_generation': runtime.config.generation, 'active_turns': len(getattr(runtime.kernel, 'contexts', {})),
@@ -113,6 +118,12 @@ def create_app(runtime):
                                                 for turn, stage in runtime.kernel.active_stages.items()]})
 
     async def flow(request):
+        revisions = {'prompt_revision': runtime.prompt_revision, 'plugin_revision': runtime.plugin_revision}
+        active = [{'turn_id': turn, 'stage': stage} for turn, stage in runtime.kernel.active_stages.items()]
+        latest = request.query.get('latest') == '1'
+        unchanged = latest and request.query.get('prompt') == runtime.prompt_revision
+        if unchanged and request.query.get('plugins') == runtime.plugin_revision:
+            return json_response({**revisions, 'active': active})
         channels = sorted(name[8:] for name in runtime.plugins.capabilities if name.startswith('channel:'))
         plugins = [{
             'id': item['id'], 'name': item['name'], 'version': item['version'],
@@ -125,11 +136,10 @@ def create_app(runtime):
             'outputs': ['本地回执', 'WebUI', 'CLI'] + channels,
             'capabilities': channels,
             'plugins': plugins,
-            'active': [{'turn_id': turn, 'stage': stage}
-                       for turn, stage in runtime.kernel.active_stages.items()],
+            **revisions, 'active': active,
             'reply_prompt_assembly': __import__('core.services.prompt_layout', fromlist=['ASSEMBLY']).ASSEMBLY,
-            'main_prompt': ({'turn_id': next(reversed(runtime.kernel.live_prompts)), **next(reversed(runtime.kernel.live_prompts.values()))} if runtime.kernel.live_prompts else None),
-            'prompts': {tid: {**packet, 'sections': [{**section, 'estimated_tokens': __import__('core.services.token_estimator', fromlist=['estimate']).estimate(section['text'])} for section in packet.get('sections', [])]} for tid, packet in runtime.kernel.live_prompts.items()},
+            'main_prompt': None if unchanged else ({'turn_id': next(reversed(runtime.kernel.live_prompts)), **next(reversed(runtime.kernel.live_prompts.values()))} if runtime.kernel.live_prompts else None),
+            'prompts': {} if latest else {tid: {**packet, 'sections': [{**section, 'estimated_tokens': __import__('core.services.token_estimator', fromlist=['estimate']).estimate(section['text'])} for section in packet.get('sections', [])]} for tid, packet in runtime.kernel.live_prompts.items()},
             'generation': runtime.plugins.generation,
         })
 
@@ -147,7 +157,7 @@ def create_app(runtime):
             if runtime.workspace:
                 workspace = runtime.workspace.config
                 metadata.update(scopes=workspace.scopes, revision=workspace.revision(runtime.core_id))
-            return json_response({'values': runtime.config.public_values(), 'schema': SCHEMA, **metadata})
+            return json_response({'values': runtime.config.public_values(), 'schema': SCHEMA, 'plugin_revision': runtime.plugin_revision, **metadata})
         runtime.update_config(await request.json(), expected_revision=request.headers.get('X-Config-Revision'))
         if runtime.started:
             await runtime.mcp.refresh(runtime.config.values['mcp']['servers'])
@@ -173,8 +183,8 @@ def create_app(runtime):
     async def personas(request):
         if request.method=='POST':
             body=await request.json()
-            if not isinstance(body,dict):raise ValueError('人格数据格式无效')
-            detail=runtime.personas.create(body.get('name'),body.get('files'),body.get('trigger_names'),body.get('id'))
+            if not isinstance(body,dict):raise ValueError('人设数据格式无效')
+            detail=runtime.personas.create(body.get('name'),body.get('files'),body.get('trigger_names'),body.get('id'),units=body.get('units'))
             runtime.store.audit('persona.create',{'id':detail['id'],'files':[f['name'] for f in detail['files']]})
             return json_response(detail,201)
         runtime.personas.reload()
@@ -251,14 +261,14 @@ def create_app(runtime):
             raise PublicError('LLM 转写失败，请检查模型配置或重试') from None
         units = value.get('units') if isinstance(value, dict) else None
         if not isinstance(units, list) or not units or len(units) > MAX_UNITS:
-            raise PublicError('模型未返回有效的人格单元列表，请重试')
+            raise PublicError('模型未返回有效的人设单元列表，请重试')
         if count is not None and len(units) != count:
             raise PublicError('模型返回的单元条数与指定条数不符，请重试')
         batch = uuid.uuid4().hex[:12]
         drafts = []
         for i, raw in enumerate(units):
             if not isinstance(raw, dict):
-                raise PublicError('模型返回的人格单元格式无效，请重试')
+                raise PublicError('模型返回的人设单元格式无效，请重试')
             drafts.append({**raw, 'id': f'import-{batch}-{i + 1}', 'source': 'llm-transcription'})
         normalized = public_call(normalize_units, drafts)
         return json_response({'units': normalized})
@@ -622,7 +632,7 @@ def create_app(runtime):
     app.router.add_post(prefix + '/media', media_upload)
     app.router.add_get(prefix + '/media/{media_id}', media_read)
 
-    routes = [('GET', '/status', status), ('GET', '/flow', flow), ('GET', '/usage', usage), ('GET', '/usage/calls', usage_calls),
+    routes = [('GET', '/commands', commands), ('GET', '/status', status), ('GET', '/flow', flow), ('GET', '/usage', usage), ('GET', '/usage/calls', usage_calls),
               ('GET', '/config', config), ('PUT', '/config', config), ('POST', '/providers/test', provider_test),
               ('GET', '/personas', personas), ('POST', '/personas', personas),
               ('GET', '/subjects', subjects), ('POST', '/subjects', subjects),

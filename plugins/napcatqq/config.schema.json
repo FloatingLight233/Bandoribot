@@ -21,7 +21,7 @@
       "format": "password"
     },
     "trigger_words": {
-      "title": "额外唤醒词（每行一个，同时保留核心人格触发词）",
+      "title": "额外唤醒词（每行一个，同时保留核心人设触发词）",
       "default": "",
       "maxLength": 20000,
       "x-line-separated": true,

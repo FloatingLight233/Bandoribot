@@ -157,12 +157,12 @@ send:channel
 
 内核调用 Hook 时，最后一个参数 `frame` 是冻结的 `core.contracts.Frame`。`trace_id`、`turn_id` 用于关联日志和回合，`stage`、`plugin_id` 标识当前阶段和插件。`contract_version` 默认为 `1`，`deadline_ms` 默认为 `None`。
 
-- `frame.persona_id` 是本轮实际人格的规范 ID，适合关联持久数据。
-- `frame.persona_name` 是该人格的显示名称，适合匹配同名配置。会话选择“跟随默认人格”且没有其他绑定时，这里直接得到默认人格的名称。
+- `frame.persona_id` 是本轮实际人设的规范 ID，适合关联持久数据。
+- `frame.persona_name` 是该人设的显示名称，适合匹配同名配置。会话选择“跟随默认人设”且没有其他绑定时，这里直接得到默认人设的名称。
 
-内核在 `ingress` 前按频道解析器、会话绑定、私聊个人绑定、租户绑定、全局默认人格的顺序选定人格。同一回合的各阶段使用同一份人格快照。插件需要跨阶段或排队处理时，按 `frame.turn_id` 保存选择结果。两个新字段追加在 `deadline_ms` 后，手动构造 `Frame` 时均默认为空字符串，原有位置参数顺序不变。
+内核在 `ingress` 前按频道解析器、会话绑定、私聊个人绑定、租户绑定、全局默认人设的顺序选定人设。同一回合的各阶段使用同一份人设快照。插件需要跨阶段或排队处理时，按 `frame.turn_id` 保存选择结果。两个新字段追加在 `deadline_ms` 后，手动构造 `Frame` 时均默认为空字符串，原有位置参数顺序不变。
 
-例如，GSV 开启人格跟随后，在 `ingress` 中用 `frame.persona_name` 精确匹配 `voice_profiles` 的键。名称为空或未命中时跳过本轮语音翻译和合成，文字回复照常投递。
+例如，GSV 开启人设跟随后，在 `ingress` 中用 `frame.persona_name` 精确匹配 `voice_profiles` 的键。名称为空或未命中时跳过本轮语音翻译和合成，文字回复照常投递。
 
 ### 3.1 observe
 
@@ -199,7 +199,7 @@ async def replace_llm(packet, frame):
 ```
 
 - 每个阶段最多一个 replace；同一阶段冲突会导致加载失败。
-- replace 替代阶段默认实现，但**不能绕过**内核硬约束：SafetyGate、锁定人格、身份、预算、发送边界等仍会执行。
+- replace 替代阶段默认实现，但**不能绕过**内核硬约束：SafetyGate、锁定人设、身份、预算、发送边界等仍会执行。
 - S10 `commit` 禁止 replace；只能使用 `commit.memory / commit.relation / commit.audit` 子步骤的 observe/transform。
 
 ### 3.4 around
@@ -359,7 +359,7 @@ def register(ctx):
         instruction = (
             '\n请将最终回复输出为单个 JSON 对象，不加代码围栏：'
             '{"reply":"正常回复原文","auxiliary":{"emotion":"情绪标签"}}。'
-            '保留原有安全与人格要求。工具调用照常进行，只有最终回复使用该结构。'
+            '保留原有安全与人设要求。工具调用照常进行，只有最终回复使用该结构。'
         )
         system = packet.system + instruction
         messages = (dict(packet.messages[0], content=system), *packet.messages[1:])
@@ -380,7 +380,7 @@ def register(ctx):
         return replace(response, text=data['reply'])
 ```
 
-`prompt.compile` 的锁定人格、安全内容、消息角色和预算检查仍生效；增加协议文本也会占用 Prompt 预算。修改 system 时应同步 messages[0].content，不能覆盖原 system。`llm.invoke` 的后置 transform 在后续 validate、delivery、send、commit 之前执行，后续消费者拿到的是拆分后的正文，不需要自行解析协议。直接调用提供商或在拆分 Hook 之前读取响应的插件仍可能拿到原始结构。
+`prompt.compile` 的锁定人设、安全内容、消息角色和预算检查仍生效；增加协议文本也会占用 Prompt 预算。修改 system 时应同步 messages[0].content，不能覆盖原 system。`llm.invoke` 的后置 transform 在后续 validate、delivery、send、commit 之前执行，后续消费者拿到的是拆分后的正文，不需要自行解析协议。直接调用提供商或在拆分 Hook 之前读取响应的插件仍可能拿到原始结构。
 
 ### 参数与兼容边界
 
@@ -602,7 +602,7 @@ def create_host(application):
     return Host(application)
 ```
 
-- 普通 `entry` 仍须遵守仅导入 SDK/contracts 的边界；`host_entry` 是明确的例外，可使用传入的完整应用对象进行通道、模型和人格集成。它拥有同进程可信代码权限，不能作为不可信插件沙箱。
+- 普通 `entry` 仍须遵守仅导入 SDK/contracts 的边界；`host_entry` 是明确的例外，可使用传入的完整应用对象进行通道、模型和人设集成。它拥有同进程可信代码权限，不能作为不可信插件沙箱。
 - 核心不包含插件 ID 或连接协议的专用逻辑。宿主文件必须位于插件目录内，入口格式及路径在启用/保存配置时校验。
 - `Application.start()`（包括 `python -m core.http` 和 CLI）按插件依赖顺序启动已启用宿主；`start()` 只负责创建后台任务并及时返回，不要直接等待长连接循环。启动超时 15 秒。
 - 每次 registry generation 更新（保存设置、启停、重载）先按反向顺序停止旧宿主，再按依赖顺序创建新实例。当前实现重建全部已启用宿主，即使只修改了其他插件；宿主需支持安全取消在途任务。
@@ -618,7 +618,7 @@ def create_host(application):
 | `application.config.values['plugins'][plugin_id]` | 读取当前启停状态与用户配置；不要直接写核心配置文件 |
 | `application.kernel.handle(raw, invocation=TrustedInvocation('user', 'deny'))` | 将真实外部事件适配为 `RawInput` 后交给完整处理流程；`RawInput`、`TrustedInvocation` 从 `core.contracts` 导入 |
 | `application.defaults.senders[channel]` | 注册 `async (part, turn_ctx, index) -> Receipt` 输出函数；停止时恢复旧值或移除自己注册的项 |
-| `application.personas` | 读取人格列表与解析已选人格；不要修改全局默认来影响其他通道 |
+| `application.personas` | 读取人设列表与解析已选人设；不要修改全局默认来影响其他通道 |
 | `application.kernel.stages` | 可信宿主确需包装阶段时使用；必须保留核心约束，停止时撤销自己的包装 |
 
 不要在 `plugin.py:register` 或宿主模块的顶层执行网络连接、创建监听端口或启动任务：配置校验和重载会加载代码，应把这些副作用放在宿主 `start()` 中，把清理放在 `stop()` 中。宿主接入使用的是完整应用对象，属于可信组合接口；普通插件应继续优先通过 SDK Hook 与 capability 扩展。
@@ -640,13 +640,13 @@ await application.kernel.handle(raw, invocation=TrustedInvocation('user', 'deny'
 ```
 
 - 会话键由 `tenant_id + channel + conversation_type + conversation_id + thread_id` 确定。群聊应始终用群号作为 `conversation_id`，私聊用稳定的对端用户 ID；`message_id` 每条消息变化，不能当作会话 ID。仅当平台确实存在独立话题时设置 `thread_id`。
-- `conversation_title` 只影响显示，不改变会话键、人格归属或记忆范围。核心在提交阶段自动创建会话，规范化标题空白并最多保留 100 字；无标题时回退为“通道 · 群聊/私聊 ID”。
+- `conversation_title` 只影响显示，不改变会话键、人设归属或记忆范围。核心在提交阶段自动创建会话，规范化标题空白并最多保留 100 字；无标题时回退为“通道 · 群聊/私聊 ID”。
 - 兼容旧会话的“新会话”标题，列表和记忆来源会显示可辨识的通道与平台 ID；收到带标题的新事件后可升级自动名称。用户手动改过的标题会保留。
 - `GET /api/v1/conversations` 列出当前本地租户的全部通道会话，包含 `channel`、`conversation_type`、`can_send`；`GET /api/v1/messages?conversation_key=...` 可查看外部通道历史。会话列表、记忆所属会话和来源会话共用同一标题。
 - 外部通道在聊天室中仅供查看。当前 `can_send` 仅对 `web` 通道为 true，核心拒绝把浏览器输入伪装成外部用户事件；应在原通道发言。这样后续 IM 插件可直接显示历史，而无需修改核心。
 - 回合 ID、消息 ID 和记忆 evidence 是单次交互的来源记录，不代表创建了新的会话。不同群或私聊对象分别隔离，同一会话的多次回合共用一个稳定会话键。
 
-人格预算 `budget.persona` 现在可在 WebUI“核心配置”的常用参数中调整。它是固定的提示阈值，不会自动增大或截断人格；`budget.total` 与输出预留仍决定整个回合的可用预算。增加人格预算不会自动增加总预算。
+人设预算 `budget.persona` 现在可在 WebUI“核心配置”的常用参数中调整。它是固定的提示阈值，不会自动增大或截断人设；`budget.total` 与输出预留仍决定整个回合的可用预算。增加人设预算不会自动增加总预算。
 
 ### 10.3 通用消息来源标注与多模态时间线
 
@@ -702,7 +702,7 @@ raw_meta={'message_context': {
 
 - `entry: plugin.py:register` 注册唤醒 Hook，`host_entry: host.py:create_adapter` 注册通用生命周期宿主。
 - 正常启动核心后自动管理 WebSocket 连接、消息接入和回复发送；无需单独启动 `host.py`。
-- 支持触发词、@、戳一戳唤醒；群号、QQ 号和额外唤醒词每行一项；QQ 人格通过下拉框选择，默认跟随核心默认人格。
+- 支持触发词、@、戳一戳唤醒；群号、QQ 号和额外唤醒词每行一项；QQ 人设通过下拉框选择，默认跟随核心默认人设。
 - 所选多模态模型解析图片，默认从最近唤醒位置起取 1 张；回复支持引用、@及戳一戳，并预留音频、图片和表情图片发送接口。
 - Token 可直接填写或从环境变量读取；控制台打印收发消息、连接关闭与鉴权错误。使用前请核对 NapCat 的正向 WebSocket 地址和 Token。
 
@@ -876,7 +876,7 @@ GSV 的现有 ingress observe / delivery observe 因而同时支持普通和主�
 
 - 每回合开始时核心冻结 `PersonaRender`（人设）与 `SubjectSnapshot`（当前聊天对象档案）。`prompt.compile` 的 `post` Hook 收到的是不可变 `PromptPacket`；`pre` Hook 收到的是 `ContextSnapshot`，不要把它当 Prompt。
 - 锁定 section：`persona`、`role`、`safety`、`user_profile`。任何 Hook 都不得改写这些 section 的文本，也不得让 `packet.system` 不再以核心 system 开头；核心 guard 会直接判定回合失败。
-- 插件新增 section 必须满足：`id` 以 `plugin:` 开头，`source` 等于该插件在 `manifest.yaml` 中的 `id`。未注册来源的 section 会被 guard 拒绝。新增文本仍计入总 Prompt 预算。全部 post Hook 完成并通过结构校验后，核心会按最终消息大小移除最旧的完整历史回合；人格、当前输入、插件输出协议不会被截断。固定内容本身超限时仍明确失败。
+- 插件新增 section 必须满足：`id` 以 `plugin:` 开头，`source` 等于该插件在 `manifest.yaml` 中的 `id`。未注册来源的 section 会被 guard 拒绝。新增文本仍计入总 Prompt 预算。全部 post Hook 完成并通过结构校验后，核心会按最终消息大小移除最旧的完整历史回合；人设、当前输入、插件输出协议不会被截断。固定内容本身超限时仍明确失败。
 - 插件可以修改 `style`/`time`/`context` 等非锁定 section；不要新增会覆盖 `user_profile` 或把档案/聊天内容提升为 system 指令的逻辑。
 - 主动回复、语音格式等“必要提示”应作为 plugin section 加入，而不是直接改写 `packet.messages` 的 system/user 内容。历史做法（例如 GSV 的格式约束、主动回复的 `NO_SPEAK` 约束）已改为注册 section；新插件请沿用。
 
@@ -884,7 +884,7 @@ GSV 的现有 ingress observe / delivery observe 因而同时支持普通和主�
 
 - 输入适配器只提供事实身份（平台、主体 ID、群 ID、发言人）；不要直接读/写 `user.md`，也不要自行把显示名当 person id。核心用 `subjects.group_isolation` 决定群档案隔离。
 - `PersonaText` 不再有 `user` 字段。需要用户信息时只能依赖核心注入的 `user_profile` 区；插件贡献的用户相关上下文必须带来源/证据、明确的 audience 与 untrusted 语义。
-- 人格切换：通道插件通过 `app.personas.set_channel_resolver(channel, resolver)` 注册解析器（`plugins/napcatqq` 已迁移）。resolver 在每回合开始时求值，因此只影响下一回合；不要 monkey-patch `Personas.select`，不要在一轮中途改人格。
+- 人设切换：通道插件通过 `app.personas.set_channel_resolver(channel, resolver)` 注册解析器（`plugins/napcatqq` 已迁移）。resolver 在每回合开始时求值，因此只影响下一回合；不要 monkey-patch `Personas.select`，不要在一轮中途改人设。
 - 需要给模型增加语音/输出格式时，声明 `output_format`/格式 section 并接受预算与 guard 校验，不能改 persona snapshot。
 
 ### 16.3 记忆与关系
@@ -1007,7 +1007,7 @@ ctx.provide('tool:demo:export', lambda: (
     ToolSpec('demo_export', '创建导出任务', parameters, read_only=False), export_tool))
 ```
 
-登记返回 `pending_commit`；自然语言模型工具随本回合 S10 成功提交后生效，显式 `/` 命令则在空人设执行事务提交后、人格回复生成前生效。插件不得在登记时立即开始可产生外部效果的工作。事务提交后核心投递 `start` 控制请求，后续控制请求含 `operation_id`、`operation`、`attempt`、`version`、`data` 和 `task`。过期版本请求标记跳过；处理中重启则标记结果未知，不自动重新投递。
+登记返回 `pending_commit`；自然语言模型工具随本回合 S10 成功提交后生效，显式 `/` 命令则在空人设执行事务提交后、人设回复生成前生效。插件不得在登记时立即开始可产生外部效果的工作。事务提交后核心投递 `start` 控制请求，后续控制请求含 `operation_id`、`operation`、`attempt`、`version`、`data` 和 `task`。过期版本请求标记跳过；处理中重启则标记结果未知，不自动重新投递。
 
 宿主通过已有的 `application.services` 门面取得自己来源的生产者端口：
 
@@ -1088,9 +1088,9 @@ spec['retry'] = {'max_attempts': 3, 'delay_s': 2, 'errors': ['temporarily_reject
 
 ## 三、通用斜杠指令
 
-显式命令和补问后的继续执行采用空人设执行上下文（空 PersonaText、PersonaRender、用户档案及无人格钩子），权限仍使用真实调用者身份。命令先提交真实执行结果，再由本轮选定人格通过主模型表述；该阶段不开放工具，也不允许 QQ JSON 额外戳一戳；@ 和引用仍遵守插件开关及有效 JSON 选择。任务变更不在聊天中附加内部执行回执，明细保留在管理页与 trace；表达模型失败时回退到简短确认；不能以人格拒绝或回复中断撤销已提交命令。S10 继续保存命令输入、人格回复与 trace，自然语言非指令的自主工具调用仍沿用原有 S10 提交规则。
+显式命令和补问后的继续执行采用空人设执行上下文（空 PersonaText、PersonaRender、用户档案及无人设钩子），权限仍使用真实调用者身份。命令先提交真实执行结果，再由本轮选定人设通过主模型表述；该阶段不开放工具，也不允许 QQ JSON 额外戳一戳；@ 和引用仍遵守插件开关及有效 JSON 选择。任务变更不在聊天中附加内部执行回执，明细保留在管理页与 trace；表达模型失败时回退到简短确认；不能以人设拒绝或回复中断撤销已提交命令。S10 继续保存命令输入、人设回复与 trace，自然语言非指令的自主工具调用仍沿用原有 S10 提交规则。
 
-命令执行回执与命令变更在同一事务保存，以真实输入的 tenant/channel/message_id 去重。即使执行后 S10 聊天记录提交失败，重放同一消息也只读取已有执行结果，不再次创建任务或修改人格绑定。
+命令执行回执与命令变更在同一事务保存，以真实输入的 tenant/channel/message_id 去重。即使执行后 S10 聊天记录提交失败，重放同一消息也只读取已有执行结果，不再次创建任务或修改人设绑定。
 
 `command:<插件ID>:<名称>` 默认对应 `/<插件ID>:<名称>`，spec 支持 `description`、`aliases`、`admin` 和 `timeout_s`。处理器为 `async handler(request, tasks)`，request 含 `argument`、`turn_id`、真实 `actor` 和 `conversation`，返回非空文本；`tasks` 是绑定当前回合和插件来源的任务登记端口。
 
@@ -1100,7 +1100,7 @@ spec['retry'] = {'max_attempts': 3, 'delay_s': 2, 'errors': ['temporarily_reject
 
 只有当前真实文本输入会触发指令。历史、引用、图片解析或音频转写里的斜杠文本不会再次执行。所有命令输入、固定回复、模型回复和附带媒体正常保存，未来任务输出同样进入上下文；纯插件动作的上下文处理由插件负责。
 
-命令只能位于消息开头，或紧跟 @ 机器人、当前人格触发词后，允许空白及中英文标点分隔，不能夹入普通正文。配置的触发前缀沿用仅消息开头生效的规则。NapCat 在移除真实 @ 消息段时记录 `bot_mention_offsets`，核心据此精确判断命令是否跟在 @ 后。普通句子、引号、Markdown 引用、代码或网址中的命令不触发强制执行；完整原文保留在历史与审计，`command.extract` 记录提取结果。
+命令只能位于消息开头，或紧跟 @ 机器人、当前人设触发词后，允许空白及中英文标点分隔，不能夹入普通正文。配置的触发前缀沿用仅消息开头生效的规则。NapCat 在移除真实 @ 消息段时记录 `bot_mention_offsets`，核心据此精确判断命令是否跟在 @ 后。普通句子、引号、Markdown 引用、代码或网址中的命令不触发强制执行；完整原文保留在历史与审计，`command.extract` 记录提取结果。
 
 ## 管理页、配置与追踪
 

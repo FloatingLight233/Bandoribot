@@ -128,6 +128,7 @@ def _effective(core, shared, scopes):
     # an empty core has no local enabled/config pair for profile-only plugins.
     shared_rest = copy.deepcopy(shared)
     shared_plugins = shared_rest.pop('plugins', {})
+    core = normalize_legacy(core)
     values = merge(DEFAULTS, core)
     values = merge(values, shared_rest)
     values = merge(values, core)
@@ -425,4 +426,3 @@ class WorkspaceConfig:
         except BaseException:
             temp.unlink(missing_ok=True)
             raise
-

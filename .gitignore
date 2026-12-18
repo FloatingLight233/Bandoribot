@@ -19,6 +19,7 @@ config.yaml
 config.yaml.*
 !config.example.yaml
 config.tmp
+/start-*.bat
 *.pre-m2*.bak
 
 # Test and runtime artifacts

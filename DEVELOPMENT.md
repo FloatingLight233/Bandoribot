@@ -6,7 +6,7 @@ V2 的计划任务、通用 `/` 命令和插件扩展说明见 [任务设计与�
 
 ## 内核与目录
 
-`core.bootstrap.Application` 是组合入口。`core.kernel.Kernel` 只持有注入的 StageSpec、配置、人格、插件及 CommitPort；不导入具体阶段。契约在 `core.contracts`，插件 SDK 在 `core.sdk`。默认阶段集中在 `core.stages.DefaultStages`，服务分别实现 SQLite、人格和模型。
+`core.bootstrap.Application` 是组合入口。`core.kernel.Kernel` 只持有注入的 StageSpec、配置、人设、插件及 CommitPort；不导入具体阶段。契约在 `core.contracts`，插件 SDK 在 `core.sdk`。默认阶段集中在 `core.stages.DefaultStages`，服务分别实现 SQLite、人设和模型。
 
 ```python
 from core.bootstrap import Application
@@ -23,7 +23,7 @@ app.close()
 
 所有公开载荷 dataclass 包含 `schema_version=1`；`TrustedInvocation` 为适配器创建的可信运行时对象，不从用户 JSON 反序列化。映射递归转换为只读 MappingProxyType，序列转换为 tuple。使用 `dataclasses.replace` 创建新载荷，使用 `core.contracts.plain` 转换为 JSON。阶段输入和输出都进行类型及 JSON Schema 校验；静态 schema 导出在 `core/contracts/schemas`。
 
-Kernel 在取得会话锁后捕获配置、人格和插件 generation。配置变更与管理绑定通过管理接口审计；回合业务写入只在 S10。S10 SQLite 事务不包含网络请求。
+Kernel 在取得会话锁后捕获配置、人设和插件 generation。配置变更与管理绑定通过管理接口审计；回合业务写入只在 S10。S10 SQLite 事务不包含网络请求。
 
 ## HTTP API
 
@@ -38,10 +38,10 @@ Kernel 在取得会话锁后捕获配置、人格和插件 generation。配置�
 | PUT `/config` | 完整 values 对象；provider 可写 api_key；省略/空值保留，clear_api_key=true 清除；返回新 generation |
 | POST `/providers/test` | `{provider, timeout?}`；用未保存的表单值测试单个提供商，流式生成一次（最多 256 token）；不保存配置、不切换其他提供商；返回可用性、首字延迟、总耗时、服务端输出 token 与 token/s（无 usage 时为空，不按字符估算） |
 | GET `/personas` | id/name/version/aliases/trigger_names/persona_mode/unit_count 列表 |
-| GET `/personas/default` | `{default}` 当前默认人格 |
+| GET `/personas/default` | `{default}` 当前默认人设 |
 | PUT `/personas/default` | `{persona}`；保存后新会话使用，写入 config |
-| GET `/personas/{id}` | 人格详情：A/soul 文件、`persona_mode`、`units`、渲染预览 `preview`、字数与超限标志、单元预算 |
-| PUT `/personas/{id}` | `{files?, trigger_names?, persona_mode?, units?, unit_budget?}`；`units` 为 `PersonaUnit` 数组，至少一个 baseline；`user.md` 不属于人格，会被拒绝 |
+| GET `/personas/{id}` | 人设详情：A/soul 文件、`persona_mode`、`units`、渲染预览 `preview`、字数与超限标志、单元预算 |
+| PUT `/personas/{id}` | `{files?, trigger_names?, persona_mode?, units?, unit_budget?}`；`units` 为 `PersonaUnit` 数组，至少一个 baseline；`user.md` 不属于人设，会被拒绝 |
 | POST `/personas/{id}/preview` | `{units?, scene?, unit_budget?, now?}`；按 scope/known_by/时效/替代过滤并返回渲染文本、选用/过滤单元、字数与超限标志（不裁剪），不保存 |
 | GET `/subjects` | 已知聊天对象（按会话消息枚举）：平台、会话类型、主体 ID、是否有档案、档案版本、subject_hash；不返回正文 |
 | POST `/subjects` | `{subject_id, text}`；新建空档案，`subject_id` 必须以 `person:` 或 `group:` 开头 |
@@ -68,7 +68,7 @@ Kernel 在取得会话锁后捕获配置、人格和插件 generation。配置�
 
 `/flow` 和 `/plugins` 的挂载点使用阶段名；WebUI 映射为 S0–S10。插件 `config_schema` 是可选的 JSON Schema，WebUI 根据 `boolean/string/enum/number/object` 渲染开关、文本框、选项框和数字框；保存后立即应用。`/usage` 从持久 trace 汇总，Agent 轮次只计一次模型调用，不重复计算最终 `llm.invoke`。
 
-触发名字由当前会话选中人格的 `trigger_names` 决定。旧的全局 `trigger.names` 已从默认配置和模板移除，加载或保存旧配置时会自动丢弃，不参与匹配。WebUI 聊天室对用户消息做本地即时显示，回合结束后以 SQLite 提交结果为准；失败或未提交的本地气泡会标为「未提交」。
+触发名字由当前会话选中人设的 `trigger_names` 决定。旧的全局 `trigger.names` 已从默认配置和模板移除，加载或保存旧配置时会自动丢弃，不参与匹配。WebUI 聊天室对用户消息做本地即时显示，回合结束后以 SQLite 提交结果为准；失败或未提交的本地气泡会标为「未提交」。
 
 多提供商路由：`llm.primary` 指定核心模型（聊天回复与工具调用），空值表示使用提供商列表第一个；首选失败时仍按 `llm.attempts` 切换到其他提供商。记忆页可分别选择自动抽取模型（`aux.extract`）与「自然语言生成草稿」模型（`aux.compose`），留空表示跟随核心模型；辅助任务只调用所选提供商，不参与故障转移。三者均可在 WebUI 保存，核心配置页与记忆页互不影响。
 
@@ -86,9 +86,9 @@ Kernel 在取得会话锁后捕获配置、人格和插件 generation。配置�
 - `persona.yaml` 的 `persona_mode` 取 `legacy`（默认）或 `unitized`。legacy 只拼接排序后的 `A_*.md` 与 `soul.md`；unitized 读取 `persona_units.json`，不再依赖 A/soul，也不再要求角色目录存在 `user.md`。
 - 单元契约见 `core.contracts.PersonaUnit`：稳定 `id`、`type`（baseline/resident/trait/speech/value/boundary/state/event）、`text`、`scope`（`global` 或 `scene:<name>`）、`known_by`（`model/user/owner/others`）、`status`（active/revoked/superseded）、`priority`、`source`、`evidence`、`valid_from/valid_to`（epoch 秒，0 表示无界）、`supersedes`、`version`。
 - 渲染先过滤（superseded → status → scope → known_by → 时效），再按类型顺序/优先级/ID 稳定排序。**单元化人设不做单元级预算裁切**：所有生效单元全部拼接，`truncated` 恒为空；`PersonaRender` 仍含选用/过滤原因/hash，字数超限通过 `details`/preview 的 `over_legacy_cap`、`over_unit_cap`、`over_all_caps` 和 trace 的 `persona.legacy_exceeds_cap`/`persona.unitized_exceeds_cap`/`persona.all_exceeds_cap` 提示。
-- `PersonaUnit.label` 是管理端助记标签，支持数字字母开头、`. _ : -` 组成的 ID（如 `5-age`、`18.weight`）；标签不渲染进 Prompt。Web 人格页把已保存单元按摘要收起（ID · 标签 · 类型 · 范围 · 知悉边界 · 状态 · 优先级 · 字数），点击展开编辑；新增单元单独一栏。
-- Kernel 在回合开始时构造 `PersonaRender` 与 `SubjectSnapshot`，写入 `ctx.state` 与 trace；S5 只消费该快照，不重新读取注册表。UI 保存、通道人格变化、插件 hook 都不能改变在途回合。
-- Web 人格页通过 `/personas/{id}` 的 `units`/`preview` 编辑与预览；保存走 bulk PUT，没有单条单元 CRUD 路由（避免游离的中间状态）。
+- `PersonaUnit.label` 是管理端助记标签，支持数字字母开头、`. _ : -` 组成的 ID（如 `5-age`、`18.weight`）；标签不渲染进 Prompt。Web 人设页把已保存单元按摘要收起（ID · 标签 · 类型 · 范围 · 知悉边界 · 状态 · 优先级 · 字数），点击展开编辑；新增单元单独一栏。
+- Kernel 在回合开始时构造 `PersonaRender` 与 `SubjectSnapshot`，写入 `ctx.state` 与 trace；S5 只消费该快照，不重新读取注册表。UI 保存、通道人设变化、插件 hook 都不能改变在途回合。
+- Web 人设页通过 `/personas/{id}` 的 `units`/`preview` 编辑与预览；保存走 bulk PUT，没有单条单元 CRUD 路由（避免游离的中间状态）。
 
 ### 聊天对象档案
 
@@ -167,7 +167,7 @@ provider 的 `key_env` 改为可选，新增可选 `api_key`（仅写）；直�
 
 M2 的关系、主动、工具、摘要和任务 API 保留。记忆 API 已重写为四层模型，完整契约、导入文档、迁移和错误语义见本章「四层记忆 v3」。旧 `scope/scope_key` 不再是 MemoryItem/MemoryQuery 主路径，旧 `/migrations/*` 接口由 `/memory/import/preview`、`/memory/import`、`/memory/legacy/preview` 和显式 promote 取代；后端搬迁采用导出/切换/导入。
 
-四层查询最多 5 次，所有查询带 tenant，并再次执行角色/用户/会话/可见性过滤。稳定用户在 S2 写入 memory_person_id，不复用 separate 模式的 PersonKey。四层 ContextBlock.source 分别为 world/persona/persona_person/persona_session，动态上下文按层保留完整块，世界观优先，静态人格/role/safety 保持 locked。
+四层查询最多 5 次，所有查询带 tenant，并再次执行角色/用户/会话/可见性过滤。稳定用户在 S2 写入 memory_person_id，不复用 separate 模式的 PersonKey。四层 ContextBlock.source 分别为 world/persona/persona_person/persona_session，动态上下文按层保留完整块，世界观优先，静态人设/role/safety 保持 locked。
 
 公开契约包括 MemoryItem、MemoryQuery、MemoryDraft、MemoryImportItem、MemoryImportDocument、MemoryView；静态 JSON Schema 在 core/contracts/schemas。所有写入经 commit_job/CommitPort，抽取通过 S10 outbox。自动抽取只写 persona_session/private，固定来源角色/稳定用户/发言人/会话和来源回合。
 
@@ -193,8 +193,8 @@ python -m venv .venv
 
 | 页面 | 操作 |
 |---|---|
-| 聊天室 | 即时显示用户消息、停止回合、重命名/删除会话、人格绑定 |
-| 人格 | 默认人格、展开编辑 A/soul/user、触发名字 |
+| 聊天室 | 即时显示用户消息、停止回合、重命名/删除会话、人设绑定 |
+| 人设 | 默认人设、展开编辑 A/soul/user、触发名字 |
 | 核心配置 | 核心模型选择、每个模型提供商的可用性测试、首字延迟与输出 token 速度；密钥仅写入 |
 | 插件 | `config_schema` 驱动的开关/文本框/选项框/数字框；保存或启停立即应用 |
 | 运行流程 | S0–S10、输入/输出通道、插件挂载点、当前活动阶段 |
@@ -311,8 +311,8 @@ node --check core/web/memory.js
 
 `core/services/prompt_budget.py` 为最终 Prompt 校验和 Agent 提供统一的消息 JSON 字符计量、工具定义计量及完整历史回合裁剪。它是保守字符预算，不是模型实际 tokenizer。初始编译仍执行上下文筛选，最终在所有插件 post Hook 完成后补做准确到本地计量口径的检查。
 
-最终校验先验证锁定人格、section 来源、system 一致性与消息角色，再保留 system 和当前 user，按最旧历史 turn ID 移除完整回合（包含工具调用/结果）；插件替换消息布局时按 user 边界分组。开启工具的普通回合预留 budget.tools，Agent 按相同口径计入实际工具定义。proactive 使用独立无工具路由。裁剪后重算 hash，trace 记录 prompt.budget 与 history.final_prompt_budget。
+最终校验先验证锁定人设、section 来源、system 一致性与消息角色，再保留 system 和当前 user，按最旧历史 turn ID 移除完整回合（包含工具调用/结果）；插件替换消息布局时按 user 边界分组。开启工具的普通回合预留 budget.tools，Agent 按相同口径计入实际工具定义。proactive 使用独立无工具路由。裁剪后重算 hash，trace 记录 prompt.budget 与 history.final_prompt_budget。
 
-若只有固定内容仍超限，或 Agent 运行中的当前工具组增长超限，抛出 PromptBudgetExceeded；kernel 记录 prompt.budget_exceeded 及「提示词预算不足」，仅包含阶段、actual、limit、tool_cost，不泄露提示词。不会自动放宽预算或截断人格/当前工具组。
+若只有固定内容仍超限，或 Agent 运行中的当前工具组增长超限，抛出 PromptBudgetExceeded；kernel 记录 prompt.budget_exceeded 及「提示词预算不足」，仅包含阶段、actual、limit、tool_cost，不泄露提示词。不会自动放宽预算或截断人设/当前工具组。
 
 回归验证：`python -m pytest tests/test_prompt_budget.py tests/test_core.py tests/test_m2_runtime.py tests/test_proactive_voice.py`。覆盖插件追加协议后长群聊/私聊历史裁剪并进入模型、完整工具组裁剪、固定内容超限诊断以及既有 guard 行为。

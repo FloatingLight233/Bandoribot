@@ -83,7 +83,7 @@ class TaskService:
         if ctx.state.get('task_local_admin'): return self.admin()
         return {'tenant': ctx.conversation.tenant_id,
                 'id': self.runtime.identity.memory_person(ctx.actor),
-                'admin': self.runtime.identity.memory_person(ctx.actor) in self.settings['admins']}
+                'admin': self.runtime.identity.memory_person(ctx.actor) in self.runtime.config.values['admins']}
 
     def admin(self):
         # Only called by the authenticated local HTTP boundary, never from submitted JSON.
@@ -646,7 +646,7 @@ class TaskService:
         if not ctx.config.values['llm']['providers']:
             return {'clarification': '请先配置辅助模型，才能解析自然语言任务。'}
         instruction = ('解析任务请求，只输出 JSON。有效时返回 {"plan":{...}}，缺少无法推断的必填信息或目标有歧义时返回 {"clarification":"问题"}。'
-            '这是 /task 强制创建指令，不判断愿不愿意，不扮演人格。不得声称已执行。'
+            '这是 /task 强制创建指令，不判断愿不愿意，不扮演人设。不得声称已执行。'
             'plan 字段：title,first_run_at(带时区ISO时间),count(1至10000),interval_min_s,interval_max_s,target(省略为当前会话，可用已知会话的policy_id),target_user_id,actions。'
             'actions 每项 id,kind(text固定原文/reply每次按上下文生成/media保存的媒体/plugin注册动作),depends_on数组；text含text，reply含instruction，media含attachments数组(核心保存的type及id)、可选text，plugin含name和arguments。'
             '插件参数可用 {"$from":"前置动作id"} 引用整个value结果，并在depends_on声明。'

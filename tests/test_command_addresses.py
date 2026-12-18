@@ -68,7 +68,7 @@ async def test_addressed_plugin_preserves_argument(app, address):
     assert seen == ['原样，保留 /help']
 
 
-@pytest.mark.parametrize('argument', ['跟随默认人格', '跟随默认人设', 'reset'])
+@pytest.mark.parametrize('argument', ['跟随默认人设', '跟随默认人设', 'reset'])
 async def test_mention_resets_conversation_persona(app, argument):
     key = '["default","web","private","private:r",null]'
     await app.kernel.handle(RawInput('web','set','private','r','alice','/persona viola'))

@@ -56,6 +56,7 @@
    const epoch=++state.epoch, previous=state.cores.length?state.id:null;
    try{
      const v=await call('/cores');if(epoch!==state.epoch)return;
+     const previousPlugins=current()?.plugin_revision;
      state.cores=v.cores||[];state.revision=v.shared_revision;
      if(v.warnings?.length)feedback(v.warnings.join('；'));
      const wanted=new URLSearchParams(location.search).get('core')||state.id||sessionStorage.getItem('bandori.core');
@@ -63,6 +64,8 @@
      if(state.id)sessionStorage.setItem('bandori.core',state.id);
      if(previous&&previous!==state.id){location.href=selectedUrl(state.id);return;}
      draw();
+     const revision=current()?.plugin_revision;
+     if(revision&&revision!==previousPlugins)window.dispatchEvent(new CustomEvent('plugins-changed',{detail:revision}));
    }catch(e){feedback(e.message);}
  }
 

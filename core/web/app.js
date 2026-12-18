@@ -3,7 +3,7 @@ const $ = s => document.querySelector(s);
 const pendingMedia=[];
 const state = {page:'', conversation:null, conversations:[], personas:[], active:new Map(), config:null, dirty:false, draft:'', trace:null, optimistic:[], flowTimer:null};
 // Page titles and workspace navigation share this single ordered definition.
-const titles = {overview:'概览',chat:'聊天室',config:'核心配置',personas:'人格',plugins:'插件',trace:'运行追踪',flow:'运行流程',memory:'记忆',identity:'身份共享',relationships:'关系与情绪',proactive:'主动回复',tools:'工具与 MCP',tasks:'任务管理',summaries:'摘要与冷历史',jobs:'后台任务'};
+const titles = {overview:'概览',chat:'聊天室',config:'核心配置',personas:'人设',plugins:'插件',trace:'运行追踪',flow:'运行流程',memory:'记忆',identity:'身份共享',relationships:'关系与情绪',proactive:'主动回复',tools:'工具与 MCP',tasks:'任务管理',summaries:'摘要与冷历史',jobs:'后台任务'};
 function node(tag, text, cls) { const n=document.createElement(tag); if(text!==undefined)n.textContent=text; if(cls)n.className=cls; return n; }
 function renderNavigation(){
   const links=Object.entries(titles).map(([key,title])=>{
@@ -23,10 +23,13 @@ function pluginModelOptions(response,value){
 function card(title,desc){const c=node('div',undefined,'card');if(title)c.append(node('h2',title));if(desc)c.append(node('p',desc,'muted'));return c;}
 function field(parent,label,value,type='text'){const l=node('label',label);const input=node('input');input.type=type;input.value=value; l.append(input);parent.append(l);return input;}
 async function refreshStatus(){try{const s=await api('/status');$('#mode').textContent=s.demo?'演示模式':'真实模型已配置';$('#mode').classList.toggle('demo',s.demo);return s;}catch(e){$('#mode').textContent='连接失败';throw e;}}
+let commandCache, commandPanel;
+window.addEventListener('plugins-changed',event=>commandPanel?.(event.detail));
 async function render(){
-  if(state.flowTimer){clearInterval(state.flowTimer);state.flowTimer=null;}
+  if(state.flowTimer){clearTimeout(state.flowTimer);state.flowTimer=null;}
   const page=location.hash.slice(1)||'overview';
   if(state.dirty&&page!==state.page&&!confirm('配置尚未保存，确定离开？')){location.hash=state.page;return;}state.dirty=false;state.page=page in titles?page:'overview';
+  commandPanel=null;
   $('#title').textContent=titles[state.page];document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.hash==='#'+state.page));
   document.body.classList.remove('menu-open');const content=$('#content');
   content.replaceChildren();content.className='';notice();
@@ -56,26 +59,32 @@ function providerChoiceOptions(values,fallback,selected){
   return options;
 }
 function personaCreateForm(host){
-  const panel=node('details',undefined,'card');panel.append(node('summary','＋ 新增人格'));
-  const name=field(panel,'人格名称','');const id=field(panel,'人格 ID（可选，留空自动生成）','');
-  const triggers=field(panel,'触发词（逗号分隔，留空使用人格名称）','');
-  const label=node('label','导入 .md（UFT-8）');const upload=node('input');upload.type='file';upload.accept='.md';upload.multiple=true;label.append(upload);panel.append(label);
-  panel.append(node('p','普通 .md 自动作为 A_ 人设文件；soul.md 会一起渲染。user.md 属于聊天对象，不能作为人格文件导入。','muted'));
-  const editors=node('div');panel.append(editors);let entries=[];
-  function show(files){const allowed=Object.fromEntries(Object.entries(files).filter(([filename])=>filename.toLowerCase()!=='user.md'));if(!Object.keys(allowed).length)throw Error('user.md 属于聊天对象，不能作为人格文件导入');editors.replaceChildren();entries=Object.entries(allowed).map(([filename,text])=>{
-    const l=node('label',filename);const area=node('textarea');area.className='persona-text';area.value=text;area.setAttribute('aria-label','新人格 '+filename);l.append(area);editors.append(l);
+  const panel=node('details',undefined,'card');panel.append(node('summary','＋ 新增人设'));
+  const name=field(panel,'人设名称','');const id=field(panel,'人设 ID（可选，留空自动生成）','');
+  const triggers=field(panel,'触发词（逗号分隔，留空使用人设名称）','');
+  const mode=selectField(panel,'人设模式',[{value:'legacy',label:'A/soul'},{value:'unitized',label:'单元化'}],'legacy');
+  const markdown=node('div');panel.append(markdown);
+  const baseline=node('textarea');baseline.className='persona-text';
+  const unitLabel=node('label','核心身份（baseline）');unitLabel.append(baseline);panel.append(unitLabel);
+  function showMode(){markdown.hidden=mode.value!=='legacy';unitLabel.hidden=!markdown.hidden;}
+  mode.addEventListener('change',showMode);showMode();
+  const label=node('label','导入 .md（UTF-8）');const upload=node('input');upload.type='file';upload.accept='.md';upload.multiple=true;label.append(upload);markdown.append(label);
+  markdown.append(node('p','普通 .md 自动作为 A_ 人设文件；soul.md 会一起渲染。user.md 属于聊天对象，不能作为人设文件导入。','muted'));
+  const editors=node('div');markdown.append(editors);let entries=[];
+  function show(files){const allowed=Object.fromEntries(Object.entries(files).filter(([filename])=>filename.toLowerCase()!=='user.md'));if(!Object.keys(allowed).length)throw Error('user.md 属于聊天对象，不能作为人设文件导入');editors.replaceChildren();entries=Object.entries(allowed).map(([filename,text])=>{
+    const l=node('label',filename);const area=node('textarea');area.className='persona-text';area.value=text;area.setAttribute('aria-label','新人设 '+filename);l.append(area);editors.append(l);
     return {filename,original:text,initial:area.value,area};
   });}
-  show({'A_persona.md':''});
+  show({'A_persona.md':'','soul.md':''});
   upload.addEventListener('change',async()=>{
-    try{const files={};for(const f of upload.files){if(!f.name.toLowerCase().endsWith('.md'))throw Error('只允许导入 .md 文件');if(Object.hasOwn(files,f.name))throw Error('文件名重复');files[f.name]=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await f.arrayBuffer());}if(Object.keys(files).length)show(files);state.dirty=true;notice();}
+    try{const files={};for(const f of upload.files){if(!f.name.toLowerCase().endsWith('.md'))throw Error('只允许导入 .md 文件');if(Object.hasOwn(files,f.name))throw Error('文件名重复');files[f.name]=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await f.arrayBuffer());}if(Object.keys(files).length)show({...files,'soul.md':files['soul.md']||''});state.dirty=true;notice();}
     catch(e){upload.value='';notice('导入失败：请使用 UTF-8 编码的 .md 文件。');}
   });
-  panel.append(button('创建人格',async()=>{
+  panel.append(button('创建人设',async()=>{
     const files=Object.fromEntries(entries.map(e=>[e.filename,e.area.value===e.initial?e.original:e.area.value]));
     const words=triggers.value.split(/[,，\n]/).map(t=>t.trim()).filter(Boolean);
-    await api('/personas','POST',{name:name.value.trim(),...(id.value.trim()?{id:id.value.trim()}:{}),files,...(words.length?{trigger_names:words}:{})});
-    state.dirty=false;await render();notice('人格已创建');
+    await api('/personas','POST',{name:name.value.trim(),...(id.value.trim()?{id:id.value.trim()}:{}),...(mode.value==='legacy'?{files}:{units:[{type:'baseline',text:baseline.value}]}),...(words.length?{trigger_names:words}:{})});
+    state.dirty=false;await render();notice('人设已创建');
   },'primary'));panel.addEventListener('input',()=>state.dirty=true);host.append(panel);
 }
 const unitTypes=['baseline','resident','trait','speech','value','boundary','state','event'];
@@ -111,7 +120,7 @@ function unitEditor(parent,savedUnits,onChange){
   const savedCard=card('已保存单元','按摘要收起；点击展开编辑。ID 支持字母/数字开头及 . _ : -，例如 5-age、18.weight。');
   const savedMeta=node('p','','muted');const savedList=node('div',undefined,'stack');
   savedCard.append(savedMeta,savedList);
-  const draftCard=card('新增单元','新单元默认展开，随下方「保存人格」一起保存。保存单元不会自动切换模式：旧版模式下单元会保存但不参与渲染，需手动切到单元化后生效。');
+  const draftCard=card('新增单元','新单元默认展开，随下方「保存人设」一起保存。');
   const draftList=node('div',undefined,'stack');draftCard.append(draftList);
   function blank(){return {id:'',label:'',type:'trait',text:'',scope:'global',known_by:['model'],status:'active',priority:0,source:'',evidence:[],valid_from:0,valid_to:0,supersedes:'',version:1};}
   function drawSaved(){
@@ -147,10 +156,10 @@ function unitEditor(parent,savedUnits,onChange){
 }
 function personaEditorBody(body,persona,info){
   body.append(node('p','建议 A+soul ≤ '+info.recommended_persona_chars+' 字。模式内容超上限只提示、不裁切；总预算不足时回合会明确报错，不会静默截断人设。user.md 属于聊天对象，不在这里编辑。','muted'));
-  if(info.ignored_files&&info.ignored_files.length)body.append(node('p','已忽略非人格文件：'+info.ignored_files.join('、')+'。user.md 属于聊天对象档案；角色行为约束请移回 A_/soul.md。','muted'));
+  if(info.ignored_files&&info.ignored_files.length)body.append(node('p','已忽略非人设文件：'+info.ignored_files.join('、')+'。user.md 属于聊天对象档案；角色行为约束请移回 A_/soul.md。','muted'));
   const trig=field(body,'触发名字（逗号分隔）',(info.trigger_names||[]).join(','));
-  const mode=selectField(body,'人设模式',[{value:'legacy',label:'旧式 A+soul'},{value:'unitized',label:'单元化'}],info.persona_mode||'legacy');
-  const previewReadMode=selectField(body,'单元读取方式（选择后自动保存，所有单元化人格共用）',[{value:'all',label:'读取全部单元'},{value:'on_demand',label:'抽取部分单元（保留常驻单元）'}],info.read_mode||'all');
+  const mode=selectField(body,'人设模式',[{value:'legacy',label:'A/soul'},{value:'unitized',label:'单元化'}],info.persona_mode||'legacy');
+  const previewReadMode=selectField(body,'单元读取方式（选择后自动保存，所有单元化人设共用）',[{value:'all',label:'读取全部单元'},{value:'on_demand',label:'抽取部分单元（保留常驻单元）'}],info.read_mode||'all');
   previewReadMode.dataset.unitReadMode='true';
   previewReadMode.addEventListener('change',async()=>{
     previewReadMode.disabled=true;
@@ -163,24 +172,24 @@ function personaEditorBody(body,persona,info){
     const ta=node('textarea');ta.className='persona-text';ta.value=f.text;ta.setAttribute('aria-label',f.name);label.append(ta);
     if(f.name==='soul.md')label.append(node('small','如需设置回复字数限制，请注明“仅限制原文”，以免影响附加输出。','muted'));
     body.append(label);editors[f.name]=ta;}
-  const help=node('details');help.append(node('summary','人格单元怎么用（必读）'));
+  const help=node('details');help.append(node('summary','人设单元怎么用（必读）'));
   help.append(node('p','baseline：核心身份，至少一个，必须全局可见、无时效、不可被替代，也不会被预算裁掉；resident：长期设定；trait：性格/行为倾向；value：价值观与关系立场；speech：说话风格；boundary：硬边界；state：只在某场景或时间段有效的状态；event：剧情事件（正文用过去时写，避免被当成当前事实）。','muted'));
   help.append(node('p','范围：global 或 scene:group / scene:private / scene:<raw_meta.scene 的自定义值>。知悉边界：只有包含 model 的单元才会进入 Prompt。优先级只影响同类型排序；证据/来源只用于审计，不会渲染，所以原话要写进正文。日常稳定设定留空生效/失效时间；临时状态才填时间。','muted'));
-  help.append(node('p','读取：全部模式拼接所有有效且可见的单元；按需模式必读 baseline、trait、speech、value、boundary，其余 resident/state/event 按当前输入匹配。先检查范围、知悉边界、状态、时效和替代关系，再决定读取。当前使用文字二元组匹配，不是 LLM 或向量语义检索。预算只统计字数并在超限时提示。旧版 A/soul 与单元化会分别统计；两者都超限会单独提示。总 Prompt 预算不足时回合会明确报错，而不是偷偷丢设定。','muted'));
+  help.append(node('p','读取：全部模式拼接所有有效且可见的单元；按需模式必读 baseline、trait、speech、value、boundary，其余 resident/state/event 按当前输入匹配。先检查范围、知悉边界、状态、时效和替代关系，再决定读取。当前使用文字二元组匹配，不是 LLM 或向量语义检索。预算只统计字数并在超限时提示。A/soul 与单元化会分别统计；两者都超限会单独提示。总 Prompt 预算不足时回合会明确报错，而不是偷偷丢设定。','muted'));
   body.append(help);
   const capWarn=node('div');
-  if(info.over_legacy_cap)capWarn.append(node('p','旧版 A+soul 超限：'+info.legacy_chars+' 字 > '+info.persona_cap+' 字（仅提示，不裁切）','pill demo'));
+  if(info.over_legacy_cap)capWarn.append(node('p','A/soul 超限：'+info.legacy_chars+' 字 > '+info.persona_cap+' 字（仅提示，不裁切）','pill demo'));
   if(info.over_unit_cap)capWarn.append(node('p','单元化单元超限：'+info.unit_chars+' 字 > '+info.unit_budget+' 字（仅提示，不裁切）','pill demo'));
-  if(info.over_all_caps)capWarn.append(node('p','旧版与单元化同时超限：请检查是否两套设定都过长。','pill demo'));
+  if(info.over_all_caps)capWarn.append(node('p','A/soul 与单元化同时超限：请检查是否两套设定都过长。','pill demo'));
   if(capWarn.childNodes.length)body.append(capWarn);
-  body.append(node('h3','人格单元'),node('p','按 scope（global 或 scene:…）、知悉边界、状态与时效过滤后全部拼接；不再按单元预算裁切。','muted'));
+  body.append(node('h3','人设单元'),node('p','按 scope（global 或 scene:…）、知悉边界、状态与时效过滤后全部拼接；不再按单元预算裁切。','muted'));
   const holder=node('div');body.append(holder);
   const editor=unitEditor(holder,info.units||[]);
-  const importer=card('LLM 转写导入单元','粘贴自然语言，或载入 A/soul.md 等 UTF-8 文本。生成后在下方审核、编辑或删除，点击「保存人格」后才保存；模式需自行选择。使用核心模型。');
+  const importer=card('LLM 转写导入单元','粘贴自然语言，或上传 UTF-8 文本。生成后在下方审核、编辑或删除，点击「保存人设」后才保存；模式需自行选择。使用核心模型。');
   const source=node('textarea');source.className='persona-text';source.setAttribute('aria-label','待转写的人设文本');
   const upload=node('input');upload.type='file';upload.multiple=true;upload.accept='.md,.txt,text/plain,text/markdown';upload.setAttribute('aria-label','导入人设文本文件');
   upload.addEventListener('change',async()=>{try{const parts=[];for(const f of upload.files)parts.push(new TextDecoder('utf-8',{fatal:true}).decode(await f.arrayBuffer()));source.value=parts.join('\n\n');}catch(e){notice('文件读取失败，请使用 UTF-8 文本。');}});
-  importer.append(upload,button('载入当前 A/soul 文本',()=>{source.value=Object.entries(editors).filter(([name])=>name==='soul.md'||name.startsWith('A_')).map(([,area])=>area.value).join('\n\n');}),source);
+  importer.append(upload,source);
   const count=field(importer,'生成单元条数（留空由模型判断，1–200）','','number');count.min='1';count.max='200';count.step='1';
   count.setAttribute('data-persona-import-count','');
   importer.append(button('由 LLM 转写并导入待审核单元',async()=>{
@@ -189,7 +198,7 @@ function personaEditorBody(body,persona,info){
     if(n!==null&&(!Number.isInteger(n)||n<1||n>200))throw Error('单元条数须为 1 到 200 的整数，或留空');
     const result=await api('/personas/'+encodeURIComponent(persona.id)+'/transcribe','POST',{text:source.value,count:n});
     if(editor.value.length+result.units.length>200)throw Error('合并后超过 200 个单元，请先删减现有单元或减少生成条数');
-    editor.addDrafts(result.units);state.dirty=true;notice('已添加 '+result.units.length+' 个待审核单元，请在新增单元中编辑，审核后保存人格。');
+    editor.addDrafts(result.units);state.dirty=true;notice('已添加 '+result.units.length+' 个待审核单元，请在新增单元中编辑，审核后保存人设。');
   }));
   holder.before(importer);
   const query=field(body,'按需预览匹配文本','');
@@ -197,13 +206,13 @@ function personaEditorBody(body,persona,info){
   const preview=button('预览渲染',async()=>{
     const result=await api('/personas/'+encodeURIComponent(persona.id)+'/preview','POST',{units:editor.value,query:query.value,read_mode:previewReadMode.value,scene:scene.value.trim()||'private',...(budget.value?{unit_budget:Number(budget.value)}:{})});
     const render=result.render;const warnings=[];
-    if(result.over_legacy_cap)warnings.push('旧版 A+soul 超限 '+result.legacy_chars+' > '+result.persona_cap);
+    if(result.over_legacy_cap)warnings.push('A/soul 超限 '+result.legacy_chars+' > '+result.persona_cap);
     if(result.over_unit_cap)warnings.push('单元化超限 '+result.unit_chars+' > '+result.budget);
-    if(result.over_all_caps)warnings.push('旧版与单元化同时超限');
+    if(result.over_all_caps)warnings.push('A/soul 与单元化同时超限');
     previewOut.replaceChildren(node('p','渲染 '+render.text.length+' 字 / 单元预算 '+(result.budget??'不限')+' · 选用 '+render.unit_ids.length+' 单元 · 过滤 '+render.filtered.length+' · 裁剪 '+render.truncated.length+(warnings.length?' · '+warnings.join('；'):''),'muted'),node('pre','' +render.text),jsonBox({selected:render.unit_ids,filtered:render.filtered,truncated:render.truncated,render_hash:render.render_hash}));
   });
   body.append(preview,previewOut);
-  body.append(button('保存人格',async()=>{
+  body.append(button('保存人设',async()=>{
     const files=Object.fromEntries(Object.entries(editors).map(([name,area])=>[name,area.value]));
     const trigger_names=trig.value.split(',').map(x=>x.trim()).filter(Boolean);
     const units=editor.value;
@@ -214,11 +223,12 @@ function personaEditorBody(body,persona,info){
     const importText=source.value,importCount=count.value;
     body.replaceChildren();
     personaEditorBody(body,persona,saved);
+    persona.updateMode(saved.persona_mode);
     body.querySelector('[aria-label="待转写的人设文本"]').value=importText;
     body.querySelector('[data-persona-import-count]').value=importCount;
-    if(mode.value==='unitized')notice('人格与 '+units.length+' 个单元已保存（单元化），下一轮生效。');
-    else if(units.length)notice('人格与 '+units.length+' 个单元已保存；当前仍是旧版 A+soul 模式，单元不会参与渲染，切换到单元化后生效。');
-    else notice('人格已保存，下一轮生效。');
+    if(mode.value==='unitized')notice('人设与 '+units.length+' 个单元已保存（单元化），下一轮生效。');
+    else if(units.length)notice('人设与 '+units.length+' 个单元已保存；当前仍是 A/soul 模式，单元不会参与渲染，切换到单元化后生效。');
+    else notice('人设已保存，下一轮生效。');
   },'primary'));
 }
 async function subjectsPanel(host){
@@ -258,11 +268,10 @@ async function subjectsPanel(host){
   async function selectSubject(id){current=id;const detail=await api('/subjects/'+encodeURIComponent(id));text.value=detail.text||'';draw();}
   host.append(section,editor,create,merge);draw();
 }
-
 const views={
- async overview(host){const [s,usage]=await Promise.all([api('/status'),api('/usage')]);const hero=node('div',undefined,'hero');hero.append(node('span','核心已就绪','pill'),node('h2','和邦多利角色聊天'));hero.append(button('开始对话 →',()=>{location.hash='chat';}));host.append(hero);const grid=node('div',undefined,'grid');for(const [name,value,desc] of [['对话回合',s.turns],['会话',s.conversations],['正在处理',s.active_turns]]){const c=card(name,desc);c.append(node('div',String(value),'stat'));grid.append(c);}if(s.demo){const c=card('当前使用演示模型','无需密钥即可验证核心、人格与插件；在核心配置中添加 OpenAI-compatible 提供商后开始真实聊天。');c.classList.add('wide');grid.append(c);}if(s.recent_errors.length||s.failed_commits.length){const c=card('近期异常');for(const e of s.recent_errors)c.append(node('p',e.turn_id+' · '+e.outcome,'muted'));for(const tid of s.failed_commits)c.append(button('仅重试提交 '+tid.slice(0,8),async()=>{await api('/turns/'+tid+'/retry-commit','POST');await render();}));c.classList.add('wide');grid.append(c);}const usageCard=card('Token 消耗','累计模型实际返回的用量：主回复、工具轮次、后台任务、planner、插件和模型测试；未返回用量的不估算。');usageCard.classList.add('wide');const totals=usage.total||{};const statRow=node('div',undefined,'usage-stats');for(const [label,value] of [['总 Token',totals.total||0],['输入',totals.prompt||0],['输出',totals.completion||0]]){const box=node('div',undefined,'usage-stat');box.append(node('strong',String(value)),node('span',label));statRow.append(box);}usageCard.append(statRow);usageCard.append(node('p','已记录请求 '+(usage.coverage?.calls||0)+' 次；未返回用量 '+(usage.coverage?.unknown||0)+' 次。','muted'));for(const item of usage.by_source||[])usageCard.append(node('p',item.source+' · '+item.total+' Token · '+item.calls+' 次','muted'));for(const item of usage.by_plugin||[])if(item.plugin_id)usageCard.append(node('p','插件 '+item.plugin_id+' · '+item.total+' Token','muted'));
+ async overview(host){const [s,usage]=await Promise.all([api('/status'),api('/usage')]);const hero=node('div',undefined,'hero');hero.append(node('span','核心已就绪','pill'),node('h2','和邦多利角色聊天'));hero.append(button('开始对话 →',()=>{location.hash='chat';}));host.append(hero);const grid=node('div',undefined,'grid');for(const [name,value,desc] of [['对话回合',s.turns],['会话',s.conversations],['正在处理',s.active_turns]]){const c=card(name,desc);c.append(node('div',String(value),'stat'));grid.append(c);}if(s.demo){const c=card('当前使用演示模型','无需密钥即可验证核心、人设与插件；在核心配置中添加 OpenAI-compatible 提供商后开始真实聊天。');c.classList.add('wide');grid.append(c);}if(s.recent_errors.length||s.failed_commits.length){const c=card('近期异常');for(const e of s.recent_errors)c.append(node('p',e.turn_id+' · '+e.outcome,'muted'));for(const tid of s.failed_commits)c.append(button('仅重试提交 '+tid.slice(0,8),async()=>{await api('/turns/'+tid+'/retry-commit','POST');await render();}));c.classList.add('wide');grid.append(c);}const usageCard=card('Token 消耗','累计模型实际返回的用量：主回复、工具轮次、后台任务、planner、插件和模型测试；未返回用量的不估算。');usageCard.classList.add('wide');const totals=usage.total||{};const statRow=node('div',undefined,'usage-stats');for(const [label,value] of [['总 Token',totals.total||0],['输入',totals.prompt||0],['输出',totals.completion||0]]){const box=node('div',undefined,'usage-stat');box.append(node('strong',String(value)),node('span',label));statRow.append(box);}usageCard.append(statRow);usageCard.append(node('p','已记录请求 '+(usage.coverage?.calls||0)+' 次；未返回用量 '+(usage.coverage?.unknown||0)+' 次。','muted'));for(const item of usage.by_source||[])usageCard.append(node('p',item.source+' · '+item.total+' Token · '+item.calls+' 次','muted'));for(const item of usage.by_plugin||[])if(item.plugin_id)usageCard.append(node('p','插件 '+item.plugin_id+' · '+item.total+' Token','muted'));
 const convTable=node('table');const head=node('tr');for(const label of ['会话','请求','输入','输出','合计'])head.append(node('th',label));convTable.append(head);for(const row of (usage.by_conversation||[]).slice(0,8)){const tr=node('tr');tr.append(node('td',row.conversation_title||row.conversation_key.slice(0,16)),node('td',String(row.calls)),node('td',row.known===false?'未知':String(row.prompt)),node('td',row.known===false?'未知':String(row.completion)),node('td',row.known===false?'未知':String(row.total)));convTable.append(tr);}usageCard.append(convTable);const callDetail=node('details');callDetail.append(node('summary','最近单次调用'));const callTable=node('table');const ch=node('tr');for(const label of ['时间','会话','类型','输入','输出','合计'])ch.append(node('th',label));callTable.append(ch);for(const row of (usage.calls||[]).slice(0,12)){const tr=node('tr');tr.append(node('td',new Date(row.created_at*1000).toLocaleTimeString()),node('td',(row.conversation_title||'').slice(0,18)),node('td',row.task||row.kind),node('td',row.known===false?'未知':String(row.prompt)),node('td',row.known===false?'未知':String(row.completion)),node('td',row.known===false?'未知':String(row.total)));callTable.append(tr);}callDetail.append(callTable);usageCard.append(callDetail);grid.append(usageCard);host.append(grid);},
- async chat(host){state.conversations=await api('/conversations');state.personas=await api('/personas');if(!state.conversations.length){await api('/conversations','POST',{});state.conversations=await api('/conversations');}if(!state.conversations.some(c=>c.key===state.conversation))state.conversation=state.conversations[0].key;const layout=node('div',undefined,'chat-layout');const sessions=card('会话');sessions.classList.add('sessions');sessions.append(button('＋ 新会话',async()=>{const c=await api('/conversations','POST',{title:'会话 '+(state.conversations.length+1)});state.conversation=c.key;state.draft='';await render();}));for(const c of state.conversations){const row=node('div',undefined,'session-row');const pick=button(c.title,async()=>{state.draft=$('#message')?.value||'';state.conversation=c.key;state.draft='';await render();},'session'+(c.key===state.conversation?' selected':''));pick.title=c.title;pick.dataset.channel=c.channel||'web';const acts=node('div',undefined,'session-actions');acts.append(button('✎',async()=>{const title=prompt('重命名会话',c.title);if(title===null)return;const next=title.trim();if(!next)return;await api('/conversations/'+encodeURIComponent(c.key),'PUT',{title:next});state.conversations=await api('/conversations');await render();notice('会话已重命名。');},'session-action'));acts.append(button('✕',async()=>{if(!confirm('删除会话「'+c.title+'」？消息、回合和会话级记忆会被删除。'))return;await api('/conversations/'+encodeURIComponent(c.key),'DELETE');state.optimistic=state.optimistic.filter(x=>x.conversation!==c.key);state.active.delete(c.key);state.conversations=await api('/conversations');if(state.conversation===c.key)state.conversation=state.conversations[0]?.key||null;await render();notice('会话已删除。');},'session-action danger'));row.append(pick,acts);sessions.append(row);}const main=card();main.classList.add('chat-main');const toolbar=node('div',undefined,'chat-toolbar');const currentConversation=state.conversations.find(c=>c.key===state.conversation);const external=currentConversation?.can_send===false;toolbar.append(node('strong',external?'外部通道记录 · '+currentConversation.channel:'本地聊天室'));const select=node('select');select.setAttribute('aria-label','会话人格');select.disabled=external;const reset=node('option','跟随默认人格');reset.value='';select.append(reset);for(const p of state.personas){const o=node('option',p.name);o.value=p.id;select.append(o);}select.value=state.conversations.find(c=>c.key===state.conversation)?.persona||'';select.addEventListener('change',async()=>{try{await api('/personas/binding','PUT',{conversation_key:state.conversation,persona:select.value});notice('人格绑定已更新，下一轮生效。');}catch(e){notice(e.message);}});toolbar.append(select);if(currentConversation){const id=node('small','会话 ID：'+(currentConversation.policy_id||JSON.parse(currentConversation.key)[1]+':'+JSON.parse(currentConversation.key)[3]),'muted');id.title='主动回复白名单使用此 ID；会话改名不会改变 ID';toolbar.append(id);}const messages=node('div',undefined,'messages');messages.id='messages';const composer=node('div',undefined,'composer');const text=node('textarea');text.id='message';text.disabled=external;text.placeholder=external?'此会话来自外部通道，请在原通道发送消息。':'发送消息，开始对话…';text.setAttribute('aria-label','消息');text.value=state.draft;text.addEventListener('input',()=>state.draft=text.value);const controls=node('div',undefined,'row');const status=node('span','Enter 发送 · Shift+Enter 换行','hint');status.id='chat-status';const actions=node('div',undefined,'row');const stop=button('停止',async()=>{const tid=state.active.get(state.conversation);if(tid&&tid!=='submitting')await api('/turns/'+tid+'/cancel','POST');},'danger');stop.id='stop';const send=button('发送 ↑',sendMessage,'primary');send.id='send';send.dataset.managed='1';text.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send.click();}});actions.append(stop,send);controls.append(status,actions);const files=node('input');files.type='file';files.multiple=true;files.accept='image/*,audio/*';
+ async chat(host){state.conversations=await api('/conversations');state.personas=await api('/personas');if(!state.conversations.length){await api('/conversations','POST',{});state.conversations=await api('/conversations');}if(!state.conversations.some(c=>c.key===state.conversation))state.conversation=state.conversations[0].key;const layout=node('div',undefined,'chat-layout');const sessions=card('会话');sessions.classList.add('sessions');sessions.append(button('＋ 新会话',async()=>{const c=await api('/conversations','POST',{title:'会话 '+(state.conversations.length+1)});state.conversation=c.key;state.draft='';await render();}));for(const c of state.conversations){const row=node('div',undefined,'session-row');const pick=button(c.title,async()=>{state.draft=$('#message')?.value||'';state.conversation=c.key;state.draft='';await render();},'session'+(c.key===state.conversation?' selected':''));pick.title=c.title;pick.dataset.channel=c.channel||'web';const acts=node('div',undefined,'session-actions');acts.append(button('✎',async()=>{const title=prompt('重命名会话',c.title);if(title===null)return;const next=title.trim();if(!next)return;await api('/conversations/'+encodeURIComponent(c.key),'PUT',{title:next});state.conversations=await api('/conversations');await render();notice('会话已重命名。');},'session-action'));acts.append(button('✕',async()=>{if(!confirm('删除会话「'+c.title+'」？消息、回合和会话级记忆会被删除。'))return;await api('/conversations/'+encodeURIComponent(c.key),'DELETE');state.optimistic=state.optimistic.filter(x=>x.conversation!==c.key);state.active.delete(c.key);state.conversations=await api('/conversations');if(state.conversation===c.key)state.conversation=state.conversations[0]?.key||null;await render();notice('会话已删除。');},'session-action danger'));row.append(pick,acts);sessions.append(row);}const main=card();main.classList.add('chat-main');const toolbar=node('div',undefined,'chat-toolbar');const currentConversation=state.conversations.find(c=>c.key===state.conversation);const external=currentConversation?.can_send===false;toolbar.append(node('strong',external?'外部通道记录 · '+currentConversation.channel:'本地聊天室'));const select=node('select');select.setAttribute('aria-label','会话人设');select.disabled=external;const reset=node('option','跟随默认人设');reset.value='';select.append(reset);for(const p of state.personas){const o=node('option',p.name);o.value=p.id;select.append(o);}select.value=state.conversations.find(c=>c.key===state.conversation)?.persona||'';select.addEventListener('change',async()=>{try{await api('/personas/binding','PUT',{conversation_key:state.conversation,persona:select.value});notice('人设绑定已更新，下一轮生效。');}catch(e){notice(e.message);}});toolbar.append(select);if(currentConversation){const id=node('small','会话 ID：'+(currentConversation.policy_id||JSON.parse(currentConversation.key)[1]+':'+JSON.parse(currentConversation.key)[3]),'muted');id.title='主动回复白名单使用此 ID；会话改名不会改变 ID';toolbar.append(id);}const messages=node('div',undefined,'messages');messages.id='messages';const composer=node('div',undefined,'composer');const text=node('textarea');text.id='message';text.disabled=external;text.placeholder=external?'此会话来自外部通道，请在原通道发送消息。':'发送消息，开始对话…';text.setAttribute('aria-label','消息');text.value=state.draft;text.addEventListener('input',()=>state.draft=text.value);const controls=node('div',undefined,'row');const status=node('span','Enter 发送 · Shift+Enter 换行','hint');status.id='chat-status';const actions=node('div',undefined,'row');const stop=button('停止',async()=>{const tid=state.active.get(state.conversation);if(tid&&tid!=='submitting')await api('/turns/'+tid+'/cancel','POST');},'danger');stop.id='stop';const send=button('发送 ↑',sendMessage,'primary');send.id='send';send.dataset.managed='1';text.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send.click();}});actions.append(stop,send);controls.append(status,actions);const files=node('input');files.type='file';files.multiple=true;files.accept='image/*,audio/*';
 files.addEventListener('change',async()=>{try{for(const file of files.files){const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(file);});const saved=await api('/media','POST',{mime:file.type,data});pendingMedia.push({type:file.type.startsWith('image/')?'image':'audio',id:saved.id,mime:file.type});}notice('附件已保存：'+pendingMedia.length);}catch(e){notice(e.message);}});
 composer.append(text,files,controls);main.append(toolbar,messages,composer);layout.append(sessions,main);host.append(layout);await loadMessages();updateChatControls();},
  async config(host){
@@ -270,6 +279,29 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
   const values=response.values;
   state.config=values;
   const stack=node('div',undefined,'stack');
+  const access=card('管理员与命令','每行填写一项。管理员使用稳定用户 ID，例如 napcatqq:123456 或绑定后的 person_id。命令限制同时适用于所有别名，插件自带限制始终生效。');
+  function lines(title,items,example){
+    const label=node('label',title),area=node('textarea');
+    area.rows=4;area.placeholder=example;area.value=items.join('\n');label.append(area);access.append(label);
+    return ()=>[...new Set(area.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean))];
+  }
+  const adminIds=lines('管理员 ID',values.admins,'napcatqq:123456');
+  const restricted=lines('仅管理员可使用的命令',values.admin_commands||[],'/persona');
+  const commands=node('div');access.append(node('h3','当前 / 命令（核心重启或插件重载后更新）'),commands);
+  async function refreshCommands(revision){
+    if(commandCache?.revision!==revision){
+      commandCache={revision,items:api('/commands')};
+    }
+    const current=commandCache;
+    try{
+      const items=await current.items;
+      if(current!==commandCache)return;
+      const selected=new Set(values.admin_commands.map(name=>name.replace(/^\//,'')));
+      const locked=new Set(items.filter(item=>item.required||selected.has(item.name)).map(item=>item.canonical));
+      commands.replaceChildren(...items.map(item=>node('p','/'+item.name+(locked.has(item.canonical)?' 【仅管理员】':'')+' · '+item.description)));
+    }catch(e){if(current!==commandCache)return;commandCache=null;commands.replaceChildren(node('p','命令列表加载失败：'+e.message));}
+
+  }
   const models=card('模型提供商','支持 OpenAI 兼容 API；本地 Ollama 可用 Base URL `http://localhost:11434/v1`，API Key 留空。开启主回复或辅助用途，按列表顺序调用。超时后临时拉黑并选择下一个。');
   models.append(node('p','模型提供商列表与密钥为所有核心共享；当前模型选择仅当前核心使用。','muted'));
   const core={value:''};
@@ -330,13 +362,13 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
   const fields=node('div',undefined,'fields');const refs={};
   const chatTimezone=field(fields,'对话时区（IANA，如 Asia/Shanghai）',values.timezone||'Asia/Shanghai');
   settings.append(node('p','模型收到的当前时间使用对话时区，默认 Asia/Shanghai（北京时间）；任务时区及主动回复时区仍在对应页面单独设置。','muted'));
-  for(const[key,label]of [['total','总 token 预算'],['persona','人格预算（固定值，超出时提示）'],['history','历史预算'],['history_rounds','历史轮数'],['minimum_rounds','保底轮数']])refs[key]=field(fields,label,values.budget[key],'number');
+  for(const[key,label]of [['total','总 token 预算'],['persona','人设预算（固定值，超出时提示）'],['history','历史预算'],['history_rounds','历史轮数'],['minimum_rounds','保底轮数']])refs[key]=field(fields,label,values.budget[key],'number');
   const skipSelfImages=switchField(fields,'不解析自己的图片（仍计入上下文轮数）',values.media.skip_self_images);
   const imageCount=field(fields,'图片上下文数量（仅用户图片计数）',values.media.image_count,'number');
   const prefixes=field(fields,'触发前缀（逗号分隔）',values.trigger.prefixes.join(','));
   const timeout=field(fields,'模型超时（秒）',values.llm.timeout,'number');
   const blacklist=field(fields,'超时拉黑秒数',values.llm.blacklist_seconds,'number');
-  const attempts=field(fields,'最多调用次数',values.llm.attempts,'number');settings.append(fields);settings.append(node('p','人格预算为固定提示值，不会自动扩容，也不会截断人格。长人格仍需足够的总预算，并为历史、动态上下文、工具及输出保留空间；预算采用区分中英文的 token 估计。','muted'));
+  const attempts=field(fields,'最多调用次数',values.llm.attempts,'number');settings.append(fields);settings.append(node('p','人设预算为固定提示值，不会自动扩容，也不会截断人设。长人设仍需足够的总预算，并为历史、动态上下文、工具及输出保留空间；预算采用区分中英文的 token 估计。','muted'));
   const advanced=card('高级配置','完整 JSON 中不返回已保存的密钥；省略或留空 api_key 保留原值，clear_api_key: true 可清除。');
   const details=node('details');details.append(node('summary','编辑完整配置'));
   const editor=node('textarea');editor.className='config-json';editor.value=JSON.stringify(values,null,2);let advancedChanged=false;
@@ -345,6 +377,8 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
     let next;
     if(advancedChanged){next=JSON.parse(editor.value);}else{
       next=structuredClone(values);
+      next.admins=adminIds();
+      next.admin_commands=[...new Set(restricted().map(s=>s.replace(/^\//,'')))];
       next.timezone=chatTimezone.value.trim();
       next.llm.providers=[...list.children].map(readProvider);
       next.media.image_count=Number(imageCount.value);
@@ -362,32 +396,37 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
     }
     await api('/config','PUT',next);state.dirty=false;await render();notice('配置已保存，新回合生效。');
   },'primary');
-  stack.addEventListener('input',()=>state.dirty=true);stack.append(models,settings,advanced,save);host.append(stack);
+  stack.addEventListener('input',()=>state.dirty=true);stack.append(models,settings,access,advanced,save);host.append(stack);commandPanel=refreshCommands;refreshCommands(response.plugin_revision);
  },
  async personas(host){
   host.className='stack';personaCreateForm(host);
   const ps=await api('/personas');let def='';try{def=(await api('/personas/default')).default;}catch(e){def='';}
-  const top=card('默认人格');const fs=node('div',undefined,'fields');
-  const pick=selectField(fs,'默认人格',ps.map(p=>({value:p.id,label:p.name+' · '+p.id})),def);
-  top.append(fs,button('保存默认人格',async()=>{const value=await api('/personas/default','PUT',{persona:pick.value});
-  await render();notice('默认人格已更新为 '+value.default+'。');},'primary'));
+  const top=card('默认人设');const fs=node('div',undefined,'fields');
+  const pick=selectField(fs,'默认人设',ps.map(p=>({value:p.id,label:p.name+' · '+p.id})),def);
+  top.append(fs,button('保存默认人设',async()=>{const value=await api('/personas/default','PUT',{persona:pick.value});
+  await render();notice('默认人设已更新为 '+value.default+'。');},'primary'));
   host.append(top);
   const config=(await api('/config')).values;
-  const reading=card('单元读取方式','适用于所有单元化人格；不影响 A/soul 模式。抽取部分单元时，身份、性格、说话方式、价值观与边界常驻，长期设定、状态和事件根据当前输入匹配。');
+  const reading=card('单元读取方式','适用于所有单元化人设。抽取部分单元时，身份、性格、说话方式、价值观与边界常驻，长期设定、状态和事件根据当前输入匹配。');
   const readMode=selectField(reading,'选择读取方式',[{value:'all',label:'读取全部单元'},{value:'on_demand',label:'抽取部分单元（保留常驻单元）'}],config.persona.read_mode);
   readMode.dataset.unitReadMode='true';
   const threshold=field(reading,'匹配阈值（0～1，越高选取越少；不影响常驻单元）',config.persona.match_threshold,'number');threshold.min=0;threshold.max=1;threshold.step=.01;
   reading.append(button('保存单元读取设置',async()=>{const next=(await api('/config')).values;next.persona.read_mode=readMode.value;next.persona.match_threshold=Number(threshold.value);await api('/config','PUT',next);await render();notice('读取方式已保存，新回合生效。');},'primary'));
-  // Mode is a per-persona, always-visible switch; the same control also exists in
-  // the expanded editor, but the collapsed list must not hide this decision.
-  const modeCard=card('人设模式','每个人格独立选择「旧版 A+soul」或「单元化」。切换保存后从下一回合生效；切换为单元化前需要至少一个 baseline 单元。');
+  const modeCard=card('人设模式','每个人设独立选择「A/soul」或「单元化」。切换保存后从下一回合生效；切换为单元化前需要至少一个 baseline 单元。');
   const modeList=node('div',undefined,'stack');
   for(const p of ps){
     const row=node('div',undefined,'row between');
-    const info=node('div');info.append(node('strong',p.name),node('span',' · '+p.id+' · '+(p.persona_mode==='unitized'?'单元化':'旧版 A+soul'),'muted'));
+    const info=node('div');info.append(node('strong',p.name),node('span',' · '+p.id+' · '+(p.persona_mode==='unitized'?'单元化':'A/soul'),'muted'));
     const setMode=async mode=>{await api('/personas/'+encodeURIComponent(p.id),'PUT',{persona_mode:mode});
-      notice('已切换为 '+(mode==='unitized'?'单元化':'旧版 A+soul')+'，下一回合生效。');await render();};
-    row.append(info,button('旧版 A+soul',()=>setMode('legacy'),p.persona_mode==='legacy'?'primary':''),button('单元化',()=>setMode('unitized'),p.persona_mode==='unitized'?'primary':''));
+      notice('已切换为 '+(mode==='unitized'?'单元化':'A/soul')+'，下一回合生效。');await render();};
+    row.append(info,button('A/soul',()=>setMode('legacy'),p.persona_mode==='legacy'?'primary':''),button('单元化',()=>setMode('unitized'),p.persona_mode==='unitized'?'primary':''));
+    p.updateMode=value=>{
+      p.persona_mode=value;
+      info.lastElementChild.textContent=' · '+p.id+' · '+(value==='unitized'?'单元化':'A/soul');
+      row.children[1].classList.toggle('primary',value==='legacy');
+      row.children[2].classList.toggle('primary',value==='unitized');
+      p.modeLabel.textContent=value==='legacy'?'A/soul':'单元化';
+    };
     modeList.append(row);
   }
   modeCard.append(modeList,reading);host.append(modeCard);
@@ -397,7 +436,7 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
     const summary=document.createElement('summary');
     summary.append(node('strong',p.name),node('span',' · '+p.id+' · v'+p.version,'muted'));
     if(p.id===def)summary.append(node('span','默认','pill'));
-    summary.append(node('span',' · 人设 '+p.persona_chars+' 字 · '+(p.persona_mode==='unitized'?'单元化 '+p.unit_count+' 个单元':'旧式 A+soul'),'muted'));
+    p.modeLabel=node('span',p.persona_mode==='legacy'?'A/soul':'单元化','pill persona-mode');summary.append(p.modeLabel);
     if(p.over_recommended)summary.append(node('span','超出建议字数（可正常保存）','pill demo'));
     d.append(summary);const body=node('div',undefined,'persona-body');d.append(body);
     d.addEventListener('toggle',async()=>{if(!d.open||d.dataset.loaded)return;d.dataset.loaded='1';
@@ -452,9 +491,9 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
       const input=selectField(parent,label,options,value||'');readers.push({path,read:()=>input.value});return;
     }
     if(definition['x-options-source']==='personas'){
-      const options=[{value:'默认人格',label:'默认人格（跟随核心默认设置）'},...pluginPersonas.map(p=>({value:p.id,label:p.name+' · '+p.id}))];
-      if(value&&value!=='默认人格'&&!pluginPersonas.some(p=>p.id===value))options.push({value,label:value+'（已不可用，请重新选择）'});
-      const input=selectField(parent,label,options,value||'默认人格');readers.push({path,read:()=>input.value});return;
+      const options=[{value:'默认人设',label:'默认人设（跟随核心默认设置）'},...pluginPersonas.map(p=>({value:p.id,label:p.name+' · '+p.id}))];
+      if(value&&value!=='默认人设'&&!pluginPersonas.some(p=>p.id===value))options.push({value,label:value+'（已不可用，请重新选择）'});
+      const input=selectField(parent,label,options,value||'默认人设');readers.push({path,read:()=>input.value});return;
     }
     if(definition['x-line-separated']){
       const l=node('label',label);const input=node('textarea');input.rows=5;input.value=Array.isArray(value)?value.join('\n'):(value??'');if(definition.maxLength)input.maxLength=definition.maxLength;l.append(input);parent.append(l);readers.push({path,read:()=>type==='array'?input.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean):input.value});return;
@@ -533,14 +572,31 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
  async flow(host){
   host.className='stack';
   const box=node('div');
-  let openPromptNodes=new Set();
+  const diagram=node('div'),promptHost=node('div'),plugins=node('div'),liveHost=node('div');
+  box.append(diagram,promptHost,plugins,liveHost);
+  let prompt='',generation='',lastActive='';
   async function draw(){
-    if(box.querySelector('[data-prompt-key]'))openPromptNodes=new Set([...box.querySelectorAll('details[data-prompt-key][open]')].map(n=>n.dataset.promptKey));
-    const data=await api('/flow');
-    box.replaceChildren();
-    const active=new Set((data.active||[]).map(x=>x.stage));
+    const data=await api('/flow?latest=1&prompt='+prompt+'&plugins='+generation);
+    if(!box.isConnected)return;
+    const active=new Set(data.active.map(x=>x.stage));
+    if(generation!==data.plugin_revision){
+      diagram.replaceChildren();plugins.replaceChildren();
+      drawDiagram(data,active);drawPlugins(data);
+      generation=data.plugin_revision;
+    }
+    if(prompt!==data.prompt_revision){
+      drawPrompt(data);
+      prompt=data.prompt_revision;
+    }
+    const key=JSON.stringify(data.active);
+    if(key!==lastActive){
+      for(const item of diagram.querySelectorAll('.flow-stage'))item.classList.toggle('active',active.has(item.querySelector('small').textContent));
+      liveHost.replaceChildren();drawActive(data);lastActive=key;
+    }
+  }
+  function drawDiagram(data,active){
     const intro=card('当前运行流程');
-    box.append(intro);
+    diagram.append(intro);
     const layout=node('div',undefined,'flow-layout');
     const input=card('输入');input.classList.add('flow-side');
     for(const name of data.inputs)input.append(node('div','⇢ '+name,'flow-channel'));
@@ -552,7 +608,10 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
     const output=card('输出');output.classList.add('flow-side');
     for(const name of data.outputs)output.append(node('div','⇢ '+name,'flow-channel'));
     for(const p of data.plugins.filter(p=>p.state==='enabled'&&p.attach.some(a=>a.stage==='send')))output.append(node('div','插件：'+p.name,'flow-plugin'));
-    layout.append(output);box.append(layout);
+    layout.append(output);diagram.append(layout);
+  }
+  function drawPrompt(data){
+    const openPromptNodes=new Set([...promptHost.querySelectorAll('details[data-prompt-key][open]')].map(n=>n.dataset.promptKey));
     const promptCard=card('主回复 Prompt 拼接结构','这是交给主回复模型的消息顺序与内容布局。无任务运行时也可查看；planner、识图和其他辅助任务不会替换此视图。');
     const assembly=node('ol');
     for(const block of data.reply_prompt_assembly||[]){const li=node('li');li.append(node('strong',block.label));const children=node('ul');for(const label of block.children)children.append(node('li',label));li.append(children);assembly.append(li);}promptCard.append(assembly);
@@ -571,15 +630,23 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
       const tools=detail('tools','tools · '+packet.tools.length+' 个工具定义');tools.append(node('pre',JSON.stringify(packet.tools,null,2)));promptCard.append(tools);
       const raw=detail('wire','完整 messages、tools 与生成参数');raw.append(node('pre',JSON.stringify({messages:packet.messages,tools:packet.tools,...packet.params},null,2)));promptCard.append(raw);
     }
-    box.append(promptCard);
-    const pluginList=card('已启用插件的挂载点');for(const p of data.plugins.filter(p=>p.state==='enabled')){const row=node('div',undefined,'flow-plugin-row');row.append(node('strong',p.name));row.append(node('span',p.attach.length?p.attach.map(a=>a.stage+'/'+a.op+'/'+a.phase).join(' · '):'能力插件（channel/tool/memory）','muted'));pluginList.append(row);}if(!data.plugins.some(p=>p.state==='enabled'))pluginList.append(node('p','当前没有启用的插件。','muted'));box.append(pluginList);
+    promptHost.replaceChildren(promptCard);
+  }
+  function drawPlugins(data){
+    const pluginList=card('已启用插件的挂载点');for(const p of data.plugins.filter(p=>p.state==='enabled')){const row=node('div',undefined,'flow-plugin-row');row.append(node('strong',p.name));row.append(node('span',p.attach.length?p.attach.map(a=>a.stage+'/'+a.op+'/'+a.phase).join(' · '):'能力插件（channel/tool/memory）','muted'));pluginList.append(row);}if(!data.plugins.some(p=>p.state==='enabled'))pluginList.append(node('p','当前没有启用的插件。','muted'));plugins.append(pluginList);
     const links=card('插件连接关系');
     const stageIndex={ingress:0,normalize:1,session:2,trigger:3,context:4,'prompt.compile':5,'llm.invoke':6,validate:7,delivery:8,send:9,commit:10};
     let linkCount=0;for(const p of data.plugins.filter(p=>p.state==='enabled'))for(const a of p.attach){const index=stageIndex[a.stage];const from=index===0?'输入':'S'+(index-1);const to=index===10?'S10':index===9?'输出':'S'+index;links.append(node('div',p.name+'：'+from+' → '+to+'（'+a.op+' / '+a.phase+'）','flow-link'));linkCount++;}
-    if(!linkCount)links.append(node('p','当前没有启用插件挂载。','muted'));box.append(links);
-    if(data.active&&data.active.length){const live=card('实时');for(const a of data.active)live.append(node('p','回合 '+a.turn_id.slice(0,10)+' 正在执行 '+a.stage,'muted'));box.append(live);}
+    if(!linkCount)links.append(node('p','当前没有启用插件挂载。','muted'));plugins.append(links);
   }
-  host.append(box);await draw();state.flowTimer=setInterval(()=>{if(state.page==='flow')draw().catch(()=>{});},2000);
+  function drawActive(data){
+    if(data.active&&data.active.length){const live=card('实时');for(const a of data.active)live.append(node('p','回合 '+a.turn_id.slice(0,10)+' 正在执行 '+a.stage,'muted'));liveHost.append(live);}
+  }
+  async function tick(){
+    try{await draw();}catch(e){if(box.isConnected)notice(e.message);}
+    if(box.isConnected)state.flowTimer=setTimeout(tick,2000);
+  }
+  host.append(box);await tick();
  },
  async trace(host){
   host.className='stack';
@@ -659,7 +726,6 @@ async function pollTurn(cid,tid){
 }
 $('#menu').addEventListener('click',()=>document.body.classList.toggle('menu-open'));
 window.addEventListener('hashchange',render);window.addEventListener('beforeunload',e=>{if(state.dirty){e.preventDefault();e.returnValue='';}});window.addEventListener('DOMContentLoaded',async()=>{if(window.__coreReady)await window.__coreReady;await render();});
-
 renderNavigation();
 const m2State={conversation:null,actor:'local'};
 function checkField(parent,label,value){const l=node('label');const input=node('input');input.type='checkbox';input.className='key-clear';input.checked=!!value;l.append(input,document.createTextNode(label));parent.append(l);return input;}
@@ -683,16 +749,11 @@ async function settingsEditor(host,section,title){
   c.append(button('保存'+title,async()=>{const next=(await api('/config')).values;next[section]=JSON.parse(editor.value);await api('/config','PUT',next);notice('配置已保存。');},'primary'));host.append(c);
 }
 function downloadJSON(value,name){const a=node('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
-function migrationPanel(host,title,getPreview){
-  const c=card(title,'先查看影响范围与内容，再执行；配置变更或预览超过 10 分钟后需重新预览。');
-  const output=node('div');const execute=button('执行已预览的变更',async()=>{if(!c.preview)throw Error('请先预览');const result=await api('/migrations-execute','POST',{token:c.preview.token,hash:c.preview.hash});output.replaceChildren(jsonBox(result));c.preview=null;execute.disabled=true;},'primary');execute.disabled=true;
-  c.append(button('预览',async()=>{const value=await getPreview();c.preview=value;output.replaceChildren(jsonBox(value));execute.disabled=false;}),execute,output);host.append(c);return c;
-}
 // Four-layer memory management is defined in memory.js.
 views.identity=async host=>{
   host.className='stack';const context=await m2Context(host,render);const current=await api('/identity?'+contextQuery());
   const c=card('身份解析','同一平台账号跨会话使用相同用户身份、档案和用户记忆。会话历史及会话记忆保持独立；跨平台通过下方账号绑定关联。');c.append(jsonBox(current));host.append(c);
-  const links=card('账号绑定','由本机管理员确认两个平台账号属于同一个人；绑定不会自动迁移旧记忆。');
+  const links=card('账号绑定','由本机管理员确认两个平台账号属于同一个人。');
   const tenant=field(links,'租户','default');const channel=field(links,'通道','web');const user=field(links,'平台用户 ID','local');const person=field(links,'共享 person_id','');const verified=checkField(links,'我已核实账号归属',false);
   links.append(button('确认绑定',async()=>{if(!verified.checked)throw Error('请先确认已核实账号归属');await api('/account-links','POST',{tenant_id:tenant.value,channel:channel.value,user_id:user.value,person_id:person.value,confirmed:true});await render();}),jsonBox(await api('/account-links')));host.append(links);await settingsEditor(host,'identity','身份默认与覆盖配置');
 };
@@ -737,13 +798,11 @@ views.proactive=async host=>{
   function showTab(key){state.proactiveTab=key;for(const [name,panel] of Object.entries(panels)){panel.hidden=name!==key;tabButtons[name].classList.toggle('primary',name===key);tabButtons[name].setAttribute('aria-selected',String(name===key));}}
   host.append(nav,...Object.values(panels));showTab(selected);
   const general=panels.general;
-
   const ids=card('会话 ID 格式','统一填写“通道:类型:编号”，每行一个；黑名单优先。QQ 私聊填对方 QQ 号，QQ群填群号；Web 填实际会话编号。');
   ids.append(node('pre','QQ 私聊：napcatqq:private:123456789\nQQ 群聊：napcatqq:group:987654321\nWeb 会话：web:private:实际会话编号'));
   const conversations=await api('/conversations');
   for(const conv of conversations){const row=node('div',undefined,'row');const id=conv.policy_id||JSON.parse(conv.key)[1]+':'+JSON.parse(conv.key)[3];row.append(node('span',conv.title),node('code',id),button('复制 ID',async()=>{await navigator.clipboard.writeText(id);notice('已复制会话 ID。');}));ids.append(row);}general.append(ids);
-
-  const c=card('核心主动回复','由原主动回复插件移入核心，替换旧主动开口。冷场、观察和会话接话各自设置名单；空白名单默认不放行。planner 默认使用辅助模型池，可改用主回复并要求多模态。');
+  const c=card('核心主动回复','冷场、观察和会话接话各自设置名单；空白名单默认不放行。planner 默认使用辅助模型池，可改用主回复并要求多模态。');
   c.append(button('打开规则开口设置',()=>showTab('rules')),button('打开 LLM planner 设置',()=>showTab('planner')));
   function fields(parent,schema,settings,path=[],outputs=readers){
     for(const [key,definition] of Object.entries(schema.properties||{})){
@@ -772,7 +831,6 @@ views.proactive=async host=>{
   const plannerReaders=[];const plannerFields=node('div',undefined,'fields');
   fields(plannerFields,{properties:Object.fromEntries(Object.entries(response.schema.properties.proactive.properties).filter(([key])=>key.startsWith('planner_')))},values.proactive,[],plannerReaders);
   planner.append(plannerFields,button('保存 planner 设置',async()=>{const next=(await api('/config')).values;for(const reader of plannerReaders)next.proactive[reader.path[0]]=reader.read();await api('/config','PUT',next);notice('planner 设置已保存，新判断生效。');},'primary'));panels.planner.append(planner);
-
 };
 views.summaries=async host=>{
   host.className='stack';const context=await m2Context(host,render);const value=await api('/summaries?'+contextQuery());const c=card('当前摘要','摘要带来源回合区间；压缩不删除原始聊天。');c.append(jsonBox(value.summary),button('加入后台重建任务',async()=>{notice('已加入任务：'+(await api('/summaries','POST',context)).job_id);}));host.append(c);

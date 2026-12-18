@@ -49,7 +49,7 @@ class CommandService:
             if not key.startswith('command:'): continue
             spec, handler = factory()
             spec = plain(spec)
-            spec = {**spec, '_plugin_id': key.split(':')[1]}
+            spec = {**spec, '_plugin_id': key.split(':')[1], '_canonical': key.split(':', 1)[1]}
             canonical = key.split(':', 1)[1]
             if not inspect.iscoroutinefunction(handler): raise ValueError('Command handler must be async')
             for name in [canonical, *spec.get('aliases', [])]:
@@ -57,6 +57,15 @@ class CommandService:
                     raise ValueError('Command name or alias conflict: ' + name)
                 names.add(name); result[name] = (spec, handler)
         return result
+
+    def catalog(self):
+        restricted = {s.lstrip('/') for s in self.runtime.config.values['admin_commands']}
+        descriptions = {'help': '指令帮助', 'persona': '[list|reset|人设ID] — 人设',
+                        'task': '<自然语言描述> — 强制创建任务\n/task list | show <ID> | pause/resume/cancel <ID>\n/task update <ID> <自然语言修改要求>\n/task discard — 放弃当前待补充请求'}
+        entries = {name: ({'description': desc}, None) for name, desc in descriptions.items()}
+        entries.update(self.validate(self.runtime.plugins.capabilities))
+        locked = {spec.get('_canonical', name) for name, (spec, _) in entries.items() if name in restricted or spec.get('admin')}
+        return {name: ({**spec, '_required': bool(spec.get('admin')), 'admin': spec.get('_canonical', name) in locked}, fn) for name, (spec, fn) in entries.items()}
 
     def pending(self, ctx, payload):
         ctx.state.setdefault('command_pending_ops', []).append(dict(
@@ -77,7 +86,7 @@ class CommandService:
         names.update(bot_ids)
         tokens.update('@'+n for n in bot_ids if n)
         def separator(char):
-            return char.isspace() or (unicodedata.category(char).startswith('P') and char not in '/`\"\'“”‘’「」『』>')
+            return char.isspace() or char in "～~" or (unicodedata.category(char).startswith('P') and char not in '/`\"\'“”‘’「」『』>')
         for found in re.finditer(r'/[A-Za-z0-9_:-]+(?=\s|$)',masked):
             offset=found.start()
             if offset==0:return text
@@ -174,6 +183,8 @@ class CommandService:
         existing = self.runtime.store.db.execute('SELECT payload FROM command_pending WHERE owner=? AND conversation=?',
                                                 (who['id'], ctx.conversation.key)).fetchone()
         if not allow_command or not text.startswith('/'):
+            if existing and not who['admin'] and self.catalog()['task'][0]['admin']:
+                return '此命令仅限管理员'
             if existing:
                 pending = json.loads(existing[0])
                 pending['description'] += '\n补充说明：' + text
@@ -186,28 +197,25 @@ class CommandService:
         old_intents = list(ctx.state.get('task_intents', []))
         old_pending = list(ctx.state.get('command_pending_ops', []))
         try:
+            commands = self.catalog()
+            entry = commands.get(name)
+            if entry and entry[0]['admin'] and not who['admin']:
+                raise PublicError('此命令仅限管理员')
             if name == 'help':
-                commands = self.validate(self.runtime.plugins.capabilities)
-                extra = ['/' + n + ' — ' + str(spec.get('description', '')) for n, (spec, _) in commands.items()
-                         if not spec.get('admin') or who['admin']]
-                return ('/help — 指令帮助\n/persona [list|reset|人格ID] — 人格\n'
-                        '/task <自然语言描述> — 强制创建任务\n'
-                        '/task list | show <ID> | pause/resume/cancel <ID>\n'
-                        '/task update <ID> <自然语言修改要求>\n/task discard — 放弃当前待补充请求\n' + '\n'.join(extra))
+                return '\n'.join('/' + n + ' — ' + str(spec.get('description', ''))
+                                 for n, (spec, _) in commands.items() if who['admin'] or not spec['admin'])
             if name == 'persona':
                 if not argument or argument == 'list':
                     return '\n'.join(p['id'] + ' · ' + p['name'] for p in self.runtime.personas.listing())
-                if argument in ('reset', '跟随默认人格', '跟随默认人设'):
+                if argument in ('reset', '跟随默认人设', '跟随默认人设'):
                     ctx.state['persona_binding'] = 'reset'
-                    return '已切换为默认人格，下一轮生效。'
+                    return '已切换为默认人设，下一轮生效。'
                 persona = self.runtime.personas.resolve(argument)
                 ctx.state['persona_binding'] = persona
                 return '已切换为' + persona.name + '，下一轮生效。'
             if name == 'task': return await self.task(argument, ctx)
-            entry = self.validate(self.runtime.plugins.capabilities).get(name)
             if entry:
                 spec, fn = entry
-                if spec.get('admin') and not who['admin']: raise PublicError('此命令仅限管理员')
                 import asyncio
                 async with asyncio.timeout(min(60, max(.1, float(spec.get('timeout_s', 30))))):
                     result = await fn({'argument': argument, 'turn_id': ctx.turn_id,

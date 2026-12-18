@@ -59,7 +59,7 @@ async def run(args):
             return result.outcome in ('ok', 'wait', 'silent')
         if args.message is not None:
             return await turn(args.message)
-        print('Bandoribot · 输入 /quit 退出；/persona list 查看人格。')
+        print('Bandoribot · 输入 /quit 退出；/persona list 查看人设。')
         while True:
             text = await asyncio.to_thread(input, '> ')
             if text == '/quit':

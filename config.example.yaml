@@ -205,8 +205,9 @@ cores:
         image_count: 1
         skip_self_images: false
       timezone: Asia/Shanghai
+      admins: []
+      admin_commands: []
       tasks:
-        admins: []
         timezone: Asia/Shanghai
         poll_s: 0.5
         random_min_s: 1

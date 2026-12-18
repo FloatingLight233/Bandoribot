@@ -35,61 +35,61 @@ def _atomic_write(path, data):
 def normalize_unit(raw, index=0):
     """Validate and normalize one unit; raises a readable error for bad data."""
     if not isinstance(raw, dict):
-        raise ValueError('人格单元必须是对象')
+        raise ValueError('人设单元必须是对象')
     allowed = {'id', 'type', 'text', 'label', 'scope', 'known_by', 'status', 'priority', 'source',
                'evidence', 'valid_from', 'valid_to', 'supersedes', 'version', 'schema_version'}
     extra = set(raw) - allowed
     if extra:
-        raise ValueError('人格单元包含未知字段: ' + ', '.join(sorted(map(str, extra))))
+        raise ValueError('人设单元包含未知字段: ' + ', '.join(sorted(map(str, extra))))
     unit_id = raw.get('id') or 'unit-' + str(index + 1)
     if not isinstance(unit_id, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}', unit_id):
-        raise ValueError('人格单元 ID 格式无效')
+        raise ValueError('人设单元 ID 格式无效')
     unit_type = raw.get('type')
     if unit_type not in UNIT_TYPES:
-        raise ValueError('人格单元类型无效: ' + str(unit_type))
+        raise ValueError('人设单元类型无效: ' + str(unit_type))
     text = raw.get('text')
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_UNIT_TEXT:
-        raise ValueError('人格单元正文无效或过长')
+        raise ValueError('人设单元正文无效或过长')
     label = raw.get('label', '')
     if not isinstance(label, str) or len(label) > 80 or any(ord(ch) < 32 for ch in label):
-        raise ValueError('人格单元标签无效（最多 80 字符，不含控制字符）')
+        raise ValueError('人设单元标签无效（最多 80 字符，不含控制字符）')
     scope = raw.get('scope', 'global')
     if not isinstance(scope, str) or not scope or len(scope) > MAX_UNIT_SCOPE:
-        raise ValueError('人格单元范围无效')
+        raise ValueError('人设单元范围无效')
     if scope not in ('global', 'default') and not (scope.startswith('scene:') and len(scope) > len('scene:')):
-        raise ValueError('人格单元范围应为 global 或 scene:<场景名>')
+        raise ValueError('人设单元范围应为 global 或 scene:<场景名>')
     known_by = raw.get('known_by', ['model'])
     if (not isinstance(known_by, (list, tuple)) or not known_by
             or any(not isinstance(item, str) or item not in KNOWN_BY for item in known_by)):
-        raise ValueError('人格单元知悉边界无效')
+        raise ValueError('人设单元知悉边界无效')
     if unit_type == 'baseline' and (scope not in ('global', 'default') or 'model' not in known_by):
         raise ValueError('baseline 单元必须全局可见且对 model 可知')
     status = raw.get('status', 'active')
     if status not in UNIT_STATUSES:
-        raise ValueError('人格单元状态无效')
+        raise ValueError('人设单元状态无效')
     priority = raw.get('priority', 0)
     if not isinstance(priority, int) or not -1000 <= priority <= 1000:
-        raise ValueError('人格单元优先级无效')
+        raise ValueError('人设单元优先级无效')
     source = raw.get('source', '')
     if not isinstance(source, str) or len(source) > 512:
-        raise ValueError('人格单元来源无效')
+        raise ValueError('人设单元来源无效')
     evidence = raw.get('evidence', [])
     if not isinstance(evidence, (list, tuple)) or any(not isinstance(item, str) or len(item) > 512 for item in evidence):
-        raise ValueError('人格单元证据无效')
+        raise ValueError('人设单元证据无效')
     times = []
     for name in ('valid_from', 'valid_to'):
         value = raw.get(name, 0) or 0
         if not isinstance(value, (int, float)) or value < 0 or value > 4102444800:
-            raise ValueError('人格单元时效无效')
+            raise ValueError('人设单元时效无效')
         times.append(float(value))
     if unit_type == 'baseline' and (status != 'active' or times[0] or times[1]):
         raise ValueError('baseline 单元必须有效且不能设置时效')
     supersedes = raw.get('supersedes', '') or ''
     if not isinstance(supersedes, str) or (supersedes and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}', supersedes)):
-        raise ValueError('人格单元替代关系无效')
+        raise ValueError('人设单元替代关系无效')
     version = raw.get('version', 1)
     if not isinstance(version, int) or not 1 <= version <= 1000000:
-        raise ValueError('人格单元版本无效')
+        raise ValueError('人设单元版本无效')
     return PersonaUnit(id=unit_id, type=unit_type, text=text, label=label, scope=scope,
                        known_by=tuple(dict.fromkeys(known_by)), status=status,
                        priority=priority, source=source, evidence=tuple(evidence),
@@ -99,18 +99,18 @@ def normalize_unit(raw, index=0):
 
 def normalize_units(raw_units):
     if not isinstance(raw_units, list) or len(raw_units) > MAX_UNITS:
-        raise ValueError('人格单元列表无效')
+        raise ValueError('人设单元列表无效')
     units = [normalize_unit(raw, index) for index, raw in enumerate(raw_units)]
     ids = [unit.id for unit in units]
     if len(ids) != len(set(ids)):
-        raise ValueError('人格单元 ID 重复')
+        raise ValueError('人设单元 ID 重复')
     if not any(unit.type == 'baseline' for unit in units):
-        raise ValueError('单元化人格至少需要一个 baseline 单元')
+        raise ValueError('单元化人设至少需要一个 baseline 单元')
     for unit in units:
         if unit.supersedes and unit.supersedes not in ids:
-            raise ValueError('人格单元替代目标不存在: ' + unit.supersedes)
+            raise ValueError('人设单元替代目标不存在: ' + unit.supersedes)
         if unit.supersedes == unit.id:
-            raise ValueError('人格单元不能替代自身: ' + unit.id)
+            raise ValueError('人设单元不能替代自身: ' + unit.id)
         target = next((item for item in units if item.id == unit.supersedes), None)
         if target is not None and target.type == 'baseline':
             raise ValueError('baseline 单元不可被替代: ' + unit.supersedes)
@@ -120,7 +120,7 @@ def normalize_units(raw_units):
         seen, current = set(), start
         while current in graph:
             if current in seen:
-                raise ValueError('人格单元替代关系存在循环')
+                raise ValueError('人设单元替代关系存在循环')
             seen.add(current)
             current = graph[current]
     return tuple(units)
@@ -181,7 +181,7 @@ def render_units(units, scene='', audience='model', now=None, budget=None):
     kept = selected
     truncated = ()
     if not any(unit.type == 'baseline' for unit in kept):
-        raise ValueError('人格缺少可渲染的 baseline 单元（检查 scope/状态/时效/替代关系）')
+        raise ValueError('人设缺少可渲染的 baseline 单元（检查 scope/状态/时效/替代关系）')
     text = '\n\n'.join('[' + unit.type + ']\n' + unit.text for unit in kept)
     render_hash = digest([[(unit.id, unit.version, unit.text) for unit in kept], text])
     return text, tuple(unit.id for unit in kept), tuple(filtered), truncated, render_hash
@@ -204,7 +204,7 @@ class PersonaRegistry:
         elif callable(resolver):
             self.channel_resolvers[channel] = resolver
         else:
-            raise ValueError('通道人格解析器无效')
+            raise ValueError('通道人设解析器无效')
 
     def reload(self):
         personas, aliases, folders, metas = {}, {}, {}, {}
@@ -212,27 +212,27 @@ class PersonaRegistry:
             meta = yaml.safe_load(path.read_text('utf-8'))
             if (not isinstance(meta, dict) or not isinstance(meta.get('id'), str) or not meta['id']
                     or not isinstance(meta.get('name'), str) or not meta['name'] or meta.get('version') is None):
-                raise ValueError('人格元数据格式无效')
+                raise ValueError('人设元数据格式无效')
             folder = path.parent
 
             def read(name):
                 target = (folder / name).resolve()
                 if not target.is_relative_to(folder.resolve()):
-                    raise ValueError('人格路径越界')
+                    raise ValueError('人设路径越界')
                 # read_bytes preserves CRLF and trailing whitespace exactly.
                 return target.read_bytes().decode('utf-8')
 
             raw_aliases = meta.get('aliases') or []
             if not isinstance(raw_aliases, list) or any(not isinstance(item, str) for item in raw_aliases):
-                raise ValueError('人格别名格式无效')
+                raise ValueError('人设别名格式无效')
             mode = meta.get('persona_mode', 'legacy')
             if mode not in ('legacy', 'unitized'):
-                raise ValueError('人格模式无效')
+                raise ValueError('人设模式无效')
             files = sorted(folder.glob('A_*.md'))
             units = ()
             if mode == 'legacy':
                 if not files:
-                    raise ValueError('人格缺少 A_*.md')
+                    raise ValueError('人设缺少 A_*.md')
                 text = ''.join(read(p.name) for p in files) + read('soul.md')
                 # Units may be drafted while the persona is still legacy. They are
                 # stored and shown in the editor but never rendered until the mode
@@ -245,11 +245,11 @@ class PersonaRegistry:
             else:
                 unit_path = folder / 'persona_units.json'
                 if not unit_path.exists():
-                    raise ValueError('单元化人格缺少 persona_units.json')
+                    raise ValueError('单元化人设缺少 persona_units.json')
                 try:
                     raw_units = json.loads(read('persona_units.json'))
                 except ValueError:
-                    raise ValueError('人格单元 JSON 无法解析') from None
+                    raise ValueError('人设单元 JSON 无法解析') from None
                 units = normalize_units(raw_units)
                 text, _, _, _, _ = render_units(units, scene='', audience='model',
                                                 now=time.time(), budget=None)
@@ -257,27 +257,27 @@ class PersonaRegistry:
             if raw_trigger is None:
                 raw_trigger = [meta['name'], *raw_aliases]
             if not isinstance(raw_trigger, list) or any(not isinstance(item, str) for item in raw_trigger):
-                raise ValueError('人格触发名字格式无效')
+                raise ValueError('人设触发名字格式无效')
             trigger = tuple(dict.fromkeys(item.strip() for item in raw_trigger if item.strip()))
             if not trigger:
                 trigger = tuple(dict.fromkeys([meta['name'], *raw_aliases]))
             persona = PersonaText(meta['id'], meta['name'], str(meta['version']), text,
                                   tuple(raw_aliases), trigger, mode, units)
             if persona.id in personas:
-                raise ValueError('人格 id 冲突')
+                raise ValueError('人设 id 冲突')
             personas[persona.id] = persona
             folders[persona.id] = folder
             metas[persona.id] = meta
             for alias in {folder.name, meta['id'], meta['name'], *raw_aliases}:
                 if alias in aliases and aliases[alias] != persona.id:
-                    raise ValueError('人格别名冲突')
+                    raise ValueError('人设别名冲突')
                 aliases[alias] = persona.id
         self.personas, self.aliases = personas, aliases
         self.folders, self.metas = folders, metas
 
     def resolve(self, alias):
         if alias not in self.aliases:
-            raise ValueError('未知人格')
+            raise ValueError('未知人设')
         return self.personas[self.aliases[alias]]
 
     def unit_budget(self, pid, default=None):
@@ -313,7 +313,7 @@ class PersonaRegistry:
     def render(self, persona, scene='', audience='model', now=None, budget=None, query='', read_mode='all', match_threshold=.15):
         """Render one persona snapshot. Legacy personas ignore scene/time."""
         if read_mode not in ('all', 'on_demand'):
-            raise ValueError('人格读取方式必须为 all 或 on_demand')
+            raise ValueError('人设读取方式必须为 all 或 on_demand')
         if persona.persona_mode == 'legacy':
             return PersonaRender(persona.id, persona.name, persona.version, 'legacy', persona.text,
                                  scene=scene,
@@ -358,29 +358,33 @@ class PersonaRegistry:
                 'recommended_persona_chars': RECOMMENDED_PERSONA_CHARS,
                 'over_recommended': len(persona.text) > RECOMMENDED_PERSONA_CHARS}
 
-    def create(self, name, files, trigger_names=None, pid=None):
+    def create(self, name, files, trigger_names=None, pid=None, *, units=None):
         if not isinstance(name,str) or not name.strip() or len(name)>64 or any(ord(c)<32 for c in name):
-            raise ValueError('人格名称应为 1–64 个字符')
+            raise ValueError('人设名称应为 1–64 个字符')
         name=name.strip()
         pid=pid or 'persona_'+uuid.uuid4().hex[:12]
-        if not isinstance(pid,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',pid):raise ValueError('人格 ID 格式无效')
+        if not isinstance(pid,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',pid):raise ValueError('人设 ID 格式无效')
         self.reload()
-        if pid in self.aliases or name in self.aliases or (self.root/pid).exists():raise ValueError('人格名称或 ID 已存在')
-        if not isinstance(files,dict) or not files:raise ValueError('请导入 .md 或填写人格内容')
-        imported={}
-        for filename,text in files.items():
-            if not isinstance(filename,str) or not filename.lower().endswith('.md') or any(c in filename for c in '/\\:<>"|?*') or any(ord(c)<32 for c in filename) or filename in ('.','..'):
-                raise ValueError('只允许导入当前目录的 .md 文件')
-            if not isinstance(text,str) or '\x00' in text:raise ValueError('人格文件内容无效')
-            filename=filename[:-3]+'.md'
-            if filename == 'user.md':
-                raise ValueError('user.md 属于聊天对象，请在聊天对象档案中编辑')
-            target=filename if filename == 'soul.md' or filename.startswith('A_') else 'A_'+filename
-            if target.casefold() in {f.casefold() for f in imported}:raise ValueError('导入文件名称冲突')
-            imported[target]=text
-        if not any(v.strip() for v in imported.values()):raise ValueError('人格内容不能为空')
-        if not any(f.startswith('A_') for f in imported):imported['A_persona.md']=''
-        imported.setdefault('soul.md','')
+        if pid in self.aliases or name in self.aliases or (self.root/pid).exists():raise ValueError('人设名称或 ID 已存在')
+        if units is not None:
+            normalize_units(units)
+            imported = {}
+        else:
+            if not isinstance(files,dict) or not files:raise ValueError('请导入 .md 或填写人设内容')
+            imported={}
+            for filename,text in files.items():
+                if not isinstance(filename,str) or not filename.lower().endswith('.md') or any(c in filename for c in '/\\:<>"|?*') or any(ord(c)<32 for c in filename) or filename in ('.','..'):
+                    raise ValueError('只允许导入当前目录的 .md 文件')
+                if not isinstance(text,str) or '\x00' in text:raise ValueError('人设文件内容无效')
+                filename=filename[:-3]+'.md'
+                if filename == 'user.md':
+                    raise ValueError('user.md 属于聊天对象，请在聊天对象档案中编辑')
+                target=filename if filename == 'soul.md' or filename.startswith('A_') else 'A_'+filename
+                if target.casefold() in {f.casefold() for f in imported}:raise ValueError('导入文件名称冲突')
+                imported[target]=text
+            if not any(v.strip() for v in imported.values()):raise ValueError('人设内容不能为空')
+            if not any(f.startswith('A_') for f in imported):imported['A_persona.md']=''
+            imported.setdefault('soul.md','')
         triggers=trigger_names if trigger_names is not None else [name]
         if not isinstance(triggers,list) or len(triggers)>MAX_TRIGGER_NAMES or any(not isinstance(t,str) or not t.strip() or len(t.strip())>MAX_TRIGGER_NAME_CHARS or any(ord(c)<32 for c in t) for t in triggers):
             raise ValueError('触发名字格式无效')
@@ -390,6 +394,9 @@ class PersonaRegistry:
         try:
             for filename,text in imported.items():(staging/filename).write_bytes(text.encode('utf-8'))
             meta={'id':pid,'name':name,'version':'1.0.0','aliases':[],'trigger_names':triggers,'files':sorted(imported)}
+            if units is not None:
+                meta['persona_mode'] = 'unitized'
+                (staging/'persona_units.json').write_text(json.dumps(units, ensure_ascii=False), 'utf-8')
             (staging/'persona.yaml').write_text(yaml.safe_dump(meta,allow_unicode=True,sort_keys=False),'utf-8')
             staging.rename(self.root/pid)
         finally:
@@ -401,9 +408,9 @@ class PersonaRegistry:
 
     def details(self, pid, unit_budget=None, persona_cap=None, read_mode='all', match_threshold=.15):
         if pid not in self.personas:
-            raise ValueError('未知人格')
+            raise ValueError('未知人设')
         folder = self.folders[pid]
-        names = [p.name for p in sorted(folder.glob('A_*.md'))] + ['soul.md']
+        names = ([p.name for p in sorted(folder.glob('A_*.md'))] or ['A_persona.md']) + ['soul.md']
         files = []
         for name in names:
             path = folder / name
@@ -445,16 +452,16 @@ class PersonaRegistry:
     def save(self, pid, files=None, trigger_names=None, persona_mode=None, units=None,
              unit_budget=None):
         if pid not in self.personas:
-            raise ValueError('未知人格')
+            raise ValueError('未知人设')
         files = {} if files is None else files
         if not isinstance(files, dict):
-            raise ValueError('人格文件格式无效')
+            raise ValueError('人设文件格式无效')
         folder = self.folders[pid]
-        allowed = {p.name for p in sorted(folder.glob('A_*.md'))} | {'soul.md'}
+        allowed = ({p.name for p in folder.glob('A_*.md')} or {'A_persona.md'}) | {'soul.md'}
         if any(name not in allowed for name in files):
-            raise ValueError('不支持的人格文件')
+            raise ValueError('不支持的人设文件')
         if persona_mode is not None and persona_mode not in ('legacy', 'unitized'):
-            raise ValueError('人格模式无效')
+            raise ValueError('人设模式无效')
         normalized = normalize_units(units) if units is not None else None
         clear_budget = unit_budget == ''
         if unit_budget is not None and not clear_budget and (
@@ -465,7 +472,7 @@ class PersonaRegistry:
             raise ValueError('没有可保存的修改')
         for name, text in files.items():
             if not isinstance(text, str) or '\x00' in text:
-                raise ValueError('人格文件内容无效')
+                raise ValueError('人设文件内容无效')
         # Validate every input before touching disk so a rejected save never leaves
         # a half-written persona that the next turn would use.
         clean_trigger = None
@@ -485,7 +492,7 @@ class PersonaRegistry:
                 raise ValueError('触发名字过多')
         meta = dict(self.metas[pid])
         if persona_mode == 'unitized' and normalized is None and not (folder / 'persona_units.json').exists():
-            raise ValueError('切换到单元化模式前需提供人格单元')
+            raise ValueError('切换到单元化模式前需提供人设单元')
         if persona_mode is not None:
             # Saving units never changes the mode implicitly; only an explicit mode
             # choice switches legacy/unitized.
@@ -508,6 +515,10 @@ class PersonaRegistry:
             if text == old or text.replace('\r\n', '\n') == old.replace('\r\n', '\n'):
                 continue
             plan[folder / name] = text.encode('utf-8')
+        if persona_mode == 'legacy' and not any(folder.glob('A_*.md')):
+            if not any(text.strip() for text in files.values()):
+                raise ValueError('请填写 A/soul 人设内容')
+            plan.setdefault(folder / 'A_persona.md', b'')
         if normalized is not None:
             plan[folder / 'persona_units.json'] = json.dumps(
                 [{k: v for k, v in plain(unit).items() if k != 'schema_version'} for unit in normalized],

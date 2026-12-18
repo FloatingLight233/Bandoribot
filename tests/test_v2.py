@@ -191,3 +191,25 @@ async def test_microphone_speech_is_heard_in_current_and_history_prompt(app):
     await app.kernel.handle(RawInput('web','followup','private','hearing','alice','你刚才听到什么'))
     prompt=list(app.kernel.live_prompts.values())[-1]
     assert any('[你听到的用户语音]\n'+spoken in str(m['content']) for m in prompt['messages'][1:-1])
+
+
+async def test_flow_revisions(app):
+    async with TestClient(TestServer(create_app(app))) as client:
+        async def read(**params):
+            response = await client.get('/api/v1/flow', params={'latest': '1', **params})
+            assert response.status == 200
+            return await response.json()
+
+        initial = await read()
+        params = dict(prompt=initial['prompt_revision'], plugins=initial['plugin_revision'])
+        assert 'main_prompt' not in await read(**params)
+        await app.kernel.handle(RawInput('web', 'flow1', 'private', 'room', 'alice', 'hello'))
+        changed = await read(**params)
+        assert changed['main_prompt']['messages'][-1]['content'].startswith('hello')
+        params['prompt'] = changed['prompt_revision']
+        assert 'main_prompt' not in await read(**params)
+        assert (await client.post('/api/v1/plugins/reload', json={})).status == 200
+        reloaded = await read(**params)
+        assert reloaded['plugin_revision'] != params['plugins']
+        assert reloaded['prompt_revision'] == params['prompt']
+        assert not reloaded.get('main_prompt')

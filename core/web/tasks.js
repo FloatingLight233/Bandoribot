@@ -5,14 +5,13 @@ views.tasks=async function(host){
   const [items,settings,conversations]=await Promise.all([api('/tasks'),api('/task-settings'),api('/conversations')]);
   const header=card('任务管理','展示所有工具登记的计划任务。仅在程序运行期间执行，错过的执行不补发。此页面以本地管理员身份管理。');
   header.append(button('刷新',()=>views.tasksReload(host)));host.append(header);
-  const options=node('details',undefined,'card');options.append(node('summary','调度与管理员设置'));
-  const admins=field(options,'管理员稳定用户 ID（逗号分隔，如 napcatqq:123456）',settings.admins.join(','));
+  const options=node('details',undefined,'card');options.append(node('summary','调度设置'));
   const timezone=field(options,'任务时区',settings.timezone);
   const min=field(options,'允许的最小间隔（秒）',settings.random_min_s,'number');
   const max=field(options,'允许的最大间隔（秒）',settings.random_max_s,'number');
   const poll=field(options,'调度检查间隔（秒）',settings.poll_s,'number');
   const active=field(options,'最大并行执行数',settings.max_active,'number');
-  options.append(button('保存设置',async()=>{await api('/task-settings','PUT',{admins:admins.value.split(/[,，\n]/).map(s=>s.trim()).filter(Boolean),timezone:timezone.value,random_min_s:Number(min.value),random_max_s:Number(max.value),poll_s:Number(poll.value),max_active:Number(active.value)});notice('已保存');}));host.append(options);
+  options.append(button('保存设置',async()=>{await api('/task-settings','PUT',{timezone:timezone.value,random_min_s:Number(min.value),random_max_s:Number(max.value),poll_s:Number(poll.value),max_active:Number(active.value)});notice('已保存');}));host.append(options);
   const create=node('details',undefined,'card');create.append(node('summary','创建任务'));
   const target=selectField(create,'创建所在会话',conversations.map(c=>({value:c.key,label:c.title})),conversations[0]?.key||'');
   const description=node('textarea');description.rows=3;description.placeholder='例如：明天早上八点提醒我起床';description.setAttribute('aria-label','任务描述');create.append(description);

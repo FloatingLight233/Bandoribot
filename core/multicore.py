@@ -54,6 +54,7 @@ class CoreManager:
         item = self.config.cores[cid]
         slot = self.slots[cid]
         return {'id': cid, 'name': item['name'], 'state': slot.state, 'error': slot.error,
+                'plugin_revision': slot.runtime.plugin_revision if slot.runtime else None,
                 'launcher': self.launchers.filename(item['name']), 'revision': self.config.revision(cid)}
 
     def create(self, name, copy_from=None):

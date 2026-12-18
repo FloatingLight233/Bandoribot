@@ -1,5 +1,6 @@
 from pathlib import Path
 import time
+import uuid
 from core.config import ConfigManager
 from core.contracts import Receipt
 from core.kernel import Kernel
@@ -73,6 +74,8 @@ class Application:
         self.kernel.media = self.media
         self.kernel.trace_root = self.root / 'data' / 'trace'
         self.kernel.trace_root.mkdir(parents=True, exist_ok=True)
+        self.plugin_revision = uuid.uuid4().hex
+        self.prompt_revision = uuid.uuid4().hex
         self.kernel.live_prompts = {}
         def publish_prompt(turn_id, packet, request, *, role, purpose):
             if purpose != 'reply' or role != 'main':
@@ -83,6 +86,7 @@ class Application:
             self.kernel.live_prompts[turn_id] = {**plain(packet), 'messages': plain(request.messages),
                 'tools': plain(request.tools), 'params': plain(request.params), 'is_demo': request.model == 'fake',
                 'structure': structure(request.messages, packet.sections, request.tools)}
+            self.prompt_revision = uuid.uuid4().hex
             while len(self.kernel.live_prompts) > 100:
                 self.kernel.live_prompts.pop(next(iter(self.kernel.live_prompts)))
         router.publish = publish_prompt
@@ -132,6 +136,7 @@ class Application:
     def install_plugins(self, candidate):
         candidate.generation = self.plugins.generation + 1
         self.plugins = candidate
+        self.plugin_revision = uuid.uuid4().hex
         self.kernel.plugins = candidate
         self.plugin_settings = self.config.values['plugins']
 

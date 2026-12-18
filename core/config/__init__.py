@@ -105,9 +105,12 @@ DEFAULTS['timezone'] = 'Asia/Shanghai'
 SCHEMA['properties']['timezone'] = {'type':'string','minLength':1,'maxLength':100}
 SCHEMA['required'].append('timezone')
 
-DEFAULTS['tasks'] = {'admins': [], 'timezone': 'Asia/Shanghai', 'poll_s': 0.5,
+DEFAULTS.update(admins=[], admin_commands=[])
+SCHEMA['properties'].update(admins=STRINGS, admin_commands={'type': 'array', 'items': {'type': 'string', 'pattern': '^/?[A-Za-z0-9_:-]{1,100}$'}})
+SCHEMA['required'].extend(['admins', 'admin_commands'])
+DEFAULTS['tasks'] = {'timezone': 'Asia/Shanghai', 'poll_s': 0.5,
                      'random_min_s': 1, 'random_max_s': 86400, 'max_active': 32}
-SCHEMA['properties']['tasks'] = obj({'admins': STRINGS, 'timezone': STR,
+SCHEMA['properties']['tasks'] = obj({'timezone': STR,
     'poll_s': number(0.05, 60, False), 'random_min_s': number(0.1, 86400, False),
     'random_max_s': number(0.1, 31536000, False), 'max_active': number(1, 256)})
 SCHEMA['required'].append('tasks')
@@ -122,6 +125,9 @@ def merge(base, override):
 
 def normalize_legacy(values):
     values = copy.deepcopy(values)
+    tasks = values.get('tasks')
+    if isinstance(tasks, dict) and 'admins' in tasks:
+        values.setdefault('admins', tasks.pop('admins'))
     proactive = values.get('proactive')
     if isinstance(proactive, dict) and ('mode' in proactive or 'quiet_hours' in proactive):
         enabled = proactive.get('enabled', False)

@@ -49,7 +49,7 @@ views.memory=async host=>{
     const tab=button(label+'（'+summary.layers[layer]+'）',async()=>{memoryUI.layer=layer;await render();},memoryUI.layer===layer?'primary':'');tab.setAttribute('aria-pressed',String(memoryUI.layer===layer));tabs.append(tab);
   }host.append(tabs);
   const layer=memoryUI.layer;
-  const intro={world:'租户内共享，所有角色可见。',persona:'当前角色自身的跨聊天设定；不写入静态人格文件。',user:'角色对稳定用户的跨聊天记忆；同一账号不再按会话拆分。private 只在该用户私聊，shareable 可在该用户发言的群聊使用。',session:'只属于当前角色和完整会话。群内共享对群内发言者可见；仅发言人记忆不会用于其他用户。'};
+  const intro={world:'租户内共享，所有角色可见。',persona:'当前角色自身的跨聊天设定；不写入静态人设文件。',user:'角色对稳定用户的跨聊天记忆；同一账号不再按会话拆分。private 只在该用户私聊，shareable 可在该用户发言的群聊使用。',session:'只属于当前角色和完整会话。群内共享对群内发言者可见；仅发言人记忆不会用于其他用户。'};
   const controls=card(memoryLayers[layer],intro[layer]);const fs=node('div',undefined,'fields');
   if(layer!=='world'){const persona=selectField(fs,'角色',personas.map(p=>({value:p.id,label:p.name})),memoryUI.persona);persona.onchange=()=>{memoryUI.persona=persona.value;render();};}
   if(layer==='user'){const person=field(fs,'稳定用户 person_id（如 web:alice）',memoryUI.person);person.onchange=()=>{memoryUI.person=person.value.trim();};}
@@ -91,11 +91,7 @@ views.memory=async host=>{
   if(layer==='session')create.append(button('后台抽取当前发言人最近对话',async()=>{const result=await api('/memory-extract','POST',{conversation_key:memoryUI.conversation,actor_id:memoryUI.actor});notice('已加入后台任务：'+result.job_id);}));host.append(create);
   memoryImportPanel(host,layer,summary,refresh);
   const preview=card('真实可见性检索预览','选择会话与当前发言人；预览经过角色、用户、会话、证据、置信度和预算过滤后的当前层结果。');const pc=selectField(preview,'预览会话',conversations.map(c=>({value:c.key,label:c.title})),memoryUI.conversation);const pa=field(preview,'当前发言人',memoryUI.actor);const query=field(preview,'查询文本','');const result=node('div');preview.append(button('检索预览',async()=>{result.replaceChildren(jsonBox(await api('/memory/preview','POST',{conversation_key:pc.value,actor_id:pa.value,persona_id:memoryUI.persona,layer,text:query.value})));}),result);host.append(preview);
-  const legacyItems=await api('/memory/legacy');const legacy=card('旧数据待迁移（'+legacyItems.length+'）','旧记录不参与注入。逐条选择目标归属，预览后确认导入。原表保留；回滚请停止服务并恢复升级前备份。');
-  for(const old of legacyItems){const row=card(old.kind,old.scope+' · '+old.scope_key);row.append(node('p',old.content));const target=selectField(row,'目标层',Object.entries(memoryLayers).map(([value,label])=>({value,label})),old.suggested_layer);const owner=node('textarea');owner.className='config-json';owner.value=JSON.stringify({...memoryOwner(layer),audience:layer==='session'?memoryUI.audience:layer==='user'?'private':'shareable'},null,2);owner.setAttribute('aria-label','旧记录目标归属');const output=node('div');let plan=null;const execute=button('确认分配',async()=>{if(!plan)throw Error('请先预览');await api('/memory/import','POST',{token:plan.token,hash:plan.hash,on_conflict:'skip'});plan=null;execute.disabled=true;await refresh();notice('分配完成；旧记录保留，重复导入默认跳过');},'primary');execute.disabled=true;owner.oninput=()=>{plan=null;execute.disabled=true;};target.onchange=()=>{plan=null;execute.disabled=true;};row.append(owner,button('预览分配',async()=>{plan=await api('/memory/legacy/preview','POST',{assignments:[{legacy_id:old.id,...JSON.parse(owner.value),layer:target.value}]});output.replaceChildren(jsonBox(plan));execute.disabled=false;}),execute,output);legacy.append(row);}host.append(legacy);
-  const migration=card('关系数据迁移报告','关系 key 已加入 persona；旧 key 只有 tenant+person 摘要，无法安全还原到具体角色，因此隔离保存并保留审计，不做跨角色继承。');
-  migration.append(jsonBox(await api('/relationships/migration')));host.append(migration);
-  const backend=card('记忆后端','当前可用后端；切换前先导出，切换后使用三层文件预览导入。Provider 不静默迁移旧数据。');backend.append(jsonBox(await api('/memory-backends')));host.append(backend);
+  const backend=card('记忆后端');backend.append(jsonBox(await api('/memory-backends')));host.append(backend);
   const values=(await api('/config')).values;const aux=values.aux||{};
   const modelCard=card('记忆模型','记忆抽取与「自然语言生成草稿」可使用不同提供商；未选择时跟随核心配置中的核心模型。');
   const extract=selectField(modelCard,'记忆抽取模型',[{value:'auxiliary',label:'辅助模型池'}],'auxiliary');

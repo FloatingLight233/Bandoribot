@@ -53,3 +53,15 @@ async def test_read_mode_setting_and_preview_match_actual_greeting_prompt(app):
         assert result.outcome == 'ok'
         system = app.kernel.live_prompts[result.turn_id]['messages'][0]['content']
         assert 'Speak softly' in system and 'astronomy' not in system
+
+
+def test_persona_modes_keep_independent_content(app):
+    registry = app.personas
+    registry.create('Mode test', None, pid='mode-test', units=[{'type':'baseline','text':'Unit identity'}])
+    files = {'A_persona.md':'Markdown identity', 'soul.md':' + voice'}
+    registry.save('mode-test', files=files, persona_mode='legacy')
+    assert registry.resolve('mode-test').text == 'Markdown identity + voice'
+    registry.save('mode-test', persona_mode='unitized')
+    assert 'Unit identity' in registry.resolve('mode-test').text
+    registry.save('mode-test', persona_mode='legacy')
+    assert registry.resolve('mode-test').text == 'Markdown identity + voice'
