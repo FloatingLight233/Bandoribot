@@ -156,7 +156,7 @@ if not exist ".venv\Scripts\python.exe" (
     pause
     exit /b 1
 )
-".venv\Scripts\python.exe" -m core.launch --console --core-id {_validate_id(core_id)} %*
+".venv\Scripts\python.exe" -m core.launch --console --core-id {_validate_id(core_id)}{' --no-browser' if core_id == 'default' else ''} %*
 set "rc=%ERRORLEVEL%"
 if not "%rc%"=="0" (
     echo [BandoriBotV2] Launch failed, exit code %rc%.
@@ -194,7 +194,10 @@ class LauncherRegistry:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 2048:
             return False
         # Checkout may normalize CRLF to LF.
-        return path.read_bytes().replace(b'\r\n', b'\n') == _script(core_id).replace(b'\r\n', b'\n')
+        actual = path.read_bytes().replace(b'\r\n', b'\n')
+        expected = _script(core_id).replace(b'\r\n', b'\n')
+        # Recognize the previous generated launcher during upgrades.
+        return actual == expected or (core_id == 'default' and actual == expected.replace(b' --no-browser', b''))
 
     def preflight(self, core_id, name, old_name=None):
         _validate_id(core_id)

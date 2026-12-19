@@ -247,10 +247,16 @@
       "minimum": 1,
       "maximum": 100
     },
+    "pitch_check": {
+      "title": "检测音高并在过低时重试一次",
+      "type": "boolean",
+      "default": false
+    },
     "seed": {
-      "title": "随机种子",
-      "type": "integer",
-      "default": 42,
+      "title": "Seed（留空随机）",
+      "type": ["integer", "string"],
+      "maxLength": 0,
+      "default": "",
       "minimum": 0,
       "maximum": 2147483647
     },

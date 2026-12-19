@@ -18,6 +18,13 @@ SCHEMA = json.loads((HERE / 'config.schema.json').read_text('utf-8'))['propertie
 PROFILE = SCHEMA['profiles']['additionalProperties']['properties']
 TRANSLATE = '将回复全文翻译成自然的日语口语，每句含假名，可保留拉丁字母、昵称和缩写，不含标签、注释或原文。'
 STYLE = '用简短日语描述回复的说话语气、情绪、停顿及转折，不复述正文。'
+EXAMPLES = {'irodori_ja': 'こんにちは！', 'irodori_style': '明るく、親しみを込めて'}
+
+
+def valid_style(value):
+    return isinstance(value, str) and len(value) <= 500 and bool(re.search('[ぁ-ゖァ-ヺ]', value))
+
+
 TAGS = dict(happy='嬉しそうに', excited='興奮した声で', soft='優しく', concerned='心配そうに',
             sad='悲しそうに', hurt='傷ついた声で', annoyed='苛立った声で', angry='怒った声で',
             shy='照れながら', thoughtful='考え込むように', surprised='驚いた声で',
@@ -105,12 +112,18 @@ class Voice:
         while len(self.jobs) > 256:
             self.jobs.pop(next(k for k, v in self.jobs.items() if v.done()))
 
-    async def translate(self, meta):
+    async def translate(self, meta, *, recover_style=False):
         source, tokens = self.terms.protect(meta['text'])
         instruction = TRANSLATE
         if tokens:
             instruction += '将 __NAME数字__ 视为专名占位符，逐个原样保留，不得漏掉或重复。'
-        text = await self.host.ask('translate', instruction, dict(meta, text=source))
+        if recover_style:
+            instruction += '另在顶层 irodori_style 字符串字段中' + STYLE
+        text = await self.host.ask('translate', instruction, dict(meta, text=source, recover_style=recover_style))
+        if recover_style and isinstance(text, dict):
+            if valid_style(text.get('irodori_style')):
+                meta['recovered_style'] = text['irodori_style']
+            text = text.get('value')
         for key, target in tokens.items():
             if not isinstance(text, str) or text.count(key) != 1:
                 raise ValueError('日译专名占位符缺失或重复')
@@ -132,7 +145,8 @@ class Voice:
                 except ValueError as exc:
                     LOG.warning('Irodori 补译 turn=%s reason=%s', meta['turn_id'], exc)
                     meta['translation_fallback'] = True
-                    text = await self.translate(meta)
+                    text = await self.translate(meta, recover_style=(
+                        p['emotion'] == '主回复' and not valid_style(turn.result.get('irodori_style'))))
             text = japanese(text)
             mode = p['emotion']
             if mode == '后判断':
@@ -142,10 +156,8 @@ class Voice:
             elif mode == '自定义':
                 style = p['style']
             else:
-                style = turn.result.get('irodori_style')
-            if mode in ('主回复', '后判断') and (
-                not isinstance(style, str) or len(style) > 500 or not re.search('[ぁ-ゖァ-ヺ]', style)
-            ):
+                style = meta.get('recovered_style', turn.result.get('irodori_style'))
+            if mode in ('主回复', '后判断') and not valid_style(style):
                 style = TAGS.get(turn.tag, TAGS['calm'])
                 meta['style_fallback'] = True
             if not isinstance(style, str) or not style.strip() or len(style) > 500:
@@ -206,9 +218,11 @@ def register(ctx):
             pass
         if turn.protocol:
             for name, instruction in turn.fields.items():
-                turn.protocol.request_field(frame.turn_id, name, instruction)
+                turn.protocol.request_field(frame.turn_id, name, instruction, example=EXAMPLES[name])
             return packet
         instruction = '\n最终只输出 JSON 对象。reply 为原语言正常回复，保留 <split>，不发言填 NO_SPEAK。额外顶层字符串字段如下。' + json.dumps(turn.fields, ensure_ascii=False)
+        example = {'reply': '你好！', **{name: EXAMPLES[name] for name in turn.fields}}
+        instruction += '全部字段必填，禁止空白输出。格式示例（不要照抄）：' + json.dumps(example, ensure_ascii=False)
         system = packet.system + instruction
         messages = list(packet.messages)
         if messages and messages[0]['role'] == 'system':

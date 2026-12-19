@@ -17,7 +17,17 @@ export function mount(ctx) {
     const label=definition.title||key;
 
     let input,read;
-    if(definition['x-options-source']==='models'){
+    if(key==='seed'){
+      input=field(parent,label,value,'number');
+      input.min=definition.minimum;input.max=definition.maximum;input.step='1';input.placeholder='每次随机';
+      read=()=>{
+        if(input.validity?.badInput)throw Error('Seed 必须是整数');
+        if(String(input.value).trim()==='')return '';
+        const n=Number(input.value);
+        if(!Number.isInteger(n)||n<definition.minimum||n>definition.maximum)throw Error('Seed 范围为 0 至 2147483647');
+        return n;
+      };
+    }else if(definition['x-options-source']==='models'){
       input=selectField(parent,label,[{value:'main',label:'主回复'},{value:'auxiliary',label:'辅助'}],value);
       read=()=>input.value;
     }else if(definition.type==='boolean'){

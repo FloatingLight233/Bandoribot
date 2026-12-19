@@ -1,3 +1,4 @@
+import asyncio
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
@@ -118,6 +119,68 @@ async def test_uploaded_audio_reaches_core_prompt(runtime):
         assert len(app.recognitions) == 1
     finally:
         await host.stop()
+
+async def test_failed_audio_only_retries_on_next_turn(runtime):
+    app = runtime
+    host = load_host().create_host(app)
+    await host.start()
+    try:
+        attempts = []
+        async def transcribe(data, **kwargs):
+            attempts.append(data)
+            if len(attempts) == 1:
+                raise ValueError('temporary failure')
+            return {'text': '恢复成功'}
+        app._asr_service.transcribe = transcribe
+        audio = Attachment('audio', id=app.media.save(b'clip', 'audio/wav')['id'], mime='audio/wav')
+        for index, status in enumerate(('failed', 'success', 'success')):
+            await app.kernel.handle(RawInput('web', f'voice-{index}', 'private', 'room', 'alice',
+                                             '听听这段', attachments=(audio,)))
+            assert app.media.result(audio.id)['status'] == status
+        assert attempts == [b'clip', b'clip']
+    finally:
+        await host.stop()
+
+
+async def test_parallel_mixed_media_and_audio_cache(runtime):
+    app = runtime
+    app.config.values['plugins']['asr']['config']['audio_count'] = 2
+    host = load_host().create_host(app)
+    await host.start()
+    try:
+        image_ready, audio_ready = asyncio.Event(), asyncio.Event()
+        calls = []
+        async def generate(*args, **kwargs):
+            image_ready.set()
+            await audio_ready.wait()
+            return LLMResponse('图片')
+        async def transcribe(data, **kwargs):
+            calls.append(data)
+            audio_ready.set()
+            await image_ready.wait()
+            return {'text':'语音'}
+        app.media.base.router = SimpleNamespace(generate=generate)
+        app._asr_service.transcribe = transcribe
+        audio = Attachment('audio', id=app.media.save(b'clip', 'audio/wav')['id'])
+        image = Attachment('image', id=app.media.save(b'photo', 'image/png')['id'])
+        msg = Message('m', ConversationKey('default','web','private','x'),
+                      ActorKey('default','web','alice'), '', (audio, image, audio))
+        ctx = SimpleNamespace(config=app.config, turn_id='t', trace=[])
+        for hits in (0, 1):
+            ctx.trace.clear()
+            async with asyncio.timeout(3):
+                result = await app.media.image_context([msg], ctx, user_limit=1, round_limit=2)
+            assert [item['index'] for item in result['items']] == [1, 0, 2]
+            event = next(e for e in ctx.trace if e['event'] == 'media.audio_context')
+            assert event['user_audio'] == 2 and event['unique_audio'] == 1
+            assert event['cache_hits'] == hits and event['latency_ms'] >= 0
+            assert calls == [b'clip']
+        app.media.base._path(audio.id, '.parse.json').write_bytes(b'{')
+        await app.media.image_context([msg], ctx, user_limit=1, round_limit=2)
+        assert calls == [b'clip', b'clip']
+    finally:
+        await host.stop()
+
 
 async def test_audio_selection_count_and_rounds(runtime):
     app = runtime

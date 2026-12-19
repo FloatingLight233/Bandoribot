@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from core.contracts import PublicError, PersonaText, PersonaRender, SubjectSnapshot, plain
+from core.contracts import ConversationKey, PublicError, PersonaText, PersonaRender, SubjectSnapshot, plain
 from core.observability import safe_error
 
 
@@ -60,7 +60,7 @@ class CommandService:
 
     def catalog(self):
         restricted = {s.lstrip('/') for s in self.runtime.config.values['admin_commands']}
-        descriptions = {'help': '指令帮助', 'persona': '[list|reset|人设ID] — 人设',
+        descriptions = {'help': '指令帮助', 'persona': 'list 或 [会话ID] <人设名称、ID 或 reset>（指定会话仅限管理员）',
                         'task': '<自然语言描述> — 强制创建任务\n/task list | show <ID> | pause/resume/cancel <ID>\n/task update <ID> <自然语言修改要求>\n/task discard — 放弃当前待补充请求'}
         entries = {name: ({'description': desc}, None) for name, desc in descriptions.items()}
         entries.update(self.validate(self.runtime.plugins.capabilities))
@@ -158,11 +158,12 @@ class CommandService:
                     fallback={'create':'任务已安排。','update':'任务安排已更新。','pause':'任务已暂停。',
                               'resume':'任务已恢复。','cancel':'任务已取消。'}[intents[-1]['operation']]
                 binding=neutral.state.get('persona_binding')
+                target=neutral.state.get('persona_target', ctx.conversation.key)
                 if binding=='reset':
-                    self.runtime.store.db.execute("DELETE FROM persona_bindings WHERE scope='conversation' AND scope_key=?",(ctx.conversation.key,))
+                    self.runtime.store.db.execute("DELETE FROM persona_bindings WHERE scope='conversation' AND scope_key=?",(target,))
                 elif binding is not None:
                     self.runtime.store.db.execute('INSERT OR REPLACE INTO persona_bindings VALUES(?,?,?,?)',
-                        ('conversation',ctx.conversation.key,binding.id,binding.version))
+                        ('conversation',target,binding.id,binding.version))
                 self.runtime.store.audit('command.execute',{'turn_id':ctx.turn_id,'result':result,
                     'intents':neutral.state.get('task_intents',[]),'execution_persona':''})
                 self.runtime.store.db.execute('INSERT INTO command_executions(input_key,result,fallback) VALUES(?,?,?)',
@@ -207,12 +208,35 @@ class CommandService:
             if name == 'persona':
                 if not argument or argument == 'list':
                     return '\n'.join(p['id'] + ' · ' + p['name'] for p in self.runtime.personas.listing())
-                if argument in ('reset', '跟随默认人设', '跟随默认人设'):
+                prefix = ''
+                fields = argument.split(maxsplit=1)
+                if re.fullmatch(r'[^:]+:(group|private):.+', fields[0]):
+                    if not who['admin']:
+                        raise PublicError('指定会话仅限管理员')
+                    if len(fields) != 2:
+                        raise PublicError('用法：/persona 会话ID 人设名称或reset')
+                    policy_id, argument = fields
+                    matches = []
+                    for row in self.runtime.store.conversations():
+                        try:
+                            conv = ConversationKey(*json.loads(row['key']))
+                            if conv.tenant_id == ctx.conversation.tenant_id and conv.policy_id == policy_id:
+                                matches.append(row['key'])
+                        except (TypeError, ValueError, AttributeError):
+                            continue  # Legacy rows can have unstructured keys.
+                    if len(matches) != 1:
+                        raise PublicError('目标会话不存在或不唯一，请核对会话 ID')
+                    ctx.state['persona_target'] = matches[0]
+                    prefix = '会话 ' + policy_id + ' '
+                if argument in ('reset', '跟随默认人设'):
                     ctx.state['persona_binding'] = 'reset'
-                    return '已切换为默认人设，下一轮生效。'
-                persona = self.runtime.personas.resolve(argument)
+                    return prefix + '已切换为默认人设，下一轮生效。'
+                try:
+                    persona = self.runtime.personas.resolve(argument)
+                except ValueError:
+                    raise PublicError('未知人设，请使用 /persona list 查看可用人设')
                 ctx.state['persona_binding'] = persona
-                return '已切换为' + persona.name + '，下一轮生效。'
+                return prefix + '已切换为' + persona.name + '，下一轮生效。'
             if name == 'task': return await self.task(argument, ctx)
             if entry:
                 spec, fn = entry
@@ -272,7 +296,6 @@ class CommandService:
             self.pending(ctx, None)
             at = datetime.fromtimestamp(result['first_run_at'], ZoneInfo(self.runtime.tasks.settings['timezone'])).isoformat()
             target = self.runtime.tasks.target(parsed['plan'].get('target'), ctx)
-            from core.contracts import ConversationKey
             return (f"任务 {result['id']} 已安排（本轮提交后生效）。\n首次：{at}\n"
                     f"次数：{result['count']}；间隔：{result['interval_min_s']}–{result['interval_max_s']} 秒\n"
                     f"目标：{ConversationKey(**target).policy_id}")

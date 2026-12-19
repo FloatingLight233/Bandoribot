@@ -20,6 +20,11 @@ def test_packaged_launcher_matches_template(tmp_path):
     registry = LauncherRegistry(tmp_path)
     assert registry.ensure('default', '默认') == 'start-默认.bat'
     assert (tmp_path / 'start-默认.bat').read_text() == (source / 'start-默认.bat').read_text()
+    assert b'--no-browser' in launch._script('default')
+    assert b'--no-browser' not in launch._script('other')
+    legacy = tmp_path / 'start-默认.bat'
+    legacy.write_bytes(launch._script('default').replace(b' --no-browser', b''))
+    assert registry._ours(legacy, 'default')
     assert '-m core.launch --first-run' in (source / 'first_run.bat').read_text()
     assert not (source / 'start.bat').exists()
 

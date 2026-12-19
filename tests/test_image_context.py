@@ -1,3 +1,4 @@
+import asyncio
 import json
 from types import SimpleNamespace
 from dataclasses import replace
@@ -26,6 +27,32 @@ def parser(app):
         return {'status':'success','text':'new-description'}
     app.media.parse = parse
     return calls
+
+
+async def test_parallel_unique_images_preserve_order_and_cache(app):
+    rows = [message(app, name) for name in ('a', 'b', 'c')]
+    rows.append(message(app, 'again', media_id=rows[0].attachments[0].id))
+    active = peak = calls = 0
+    async def generate(*args, **kwargs):
+        nonlocal active, peak, calls
+        calls += 1
+        active += 1
+        peak = max(active, peak)
+        await asyncio.sleep(.01)
+        active -= 1
+        return LLMResponse('图像')
+    app.media.router = SimpleNamespace(generate=generate)
+    ctx = context(app)
+    for hits in (0, 3):
+        result = await app.media.image_context(rows, ctx, user_limit=4, round_limit=4)
+        assert [x['message_id'] for x in result['items']] == ['a', 'b', 'c', 'again']
+        assert all(x['text'].endswith('图像') for x in result['items'])
+        assert ctx.trace[-1]['cache_hits'] == hits
+        assert calls == 3 and peak == 2
+    key = rows[0].attachments[0].id
+    app.media._path(key, '.parse.json').write_text('{', encoding='utf-8')
+    assert (await app.media.parse(key, ctx))['text'] == '图像'
+    assert calls == 4
 
 
 async def test_cached_user_image_consumes_quota(app):

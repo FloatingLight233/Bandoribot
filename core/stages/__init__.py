@@ -174,9 +174,10 @@ class DefaultStages:
             for item in images['items']:
                 if item['text']:
                     by_message.setdefault(item['message_id'], []).append(item['text'])
-            for attachment in ctx.raw.attachments:
-                if attachment.type == 'audio' and attachment.id:
-                    await self.m2.media.parse(attachment.id, ctx)
+            # An audio-aware adapter already applied its quota and attempted each selected clip.
+            if 'user_audio' not in images:
+                for media_id in dict.fromkeys(a.id for a in ctx.raw.attachments if a.type == 'audio' and a.id):
+                    await self.m2.media.parse(media_id, ctx)
             ctx.state['media_text'] = self.m2.media.view(current.text, ctx.raw.attachments,
                                                         image_texts=by_message.get(current.id, []))
             history = [replace(m, text=self.m2.media.view(m.text, m.metadata.get('attachments', ()),

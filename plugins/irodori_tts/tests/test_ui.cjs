@@ -57,9 +57,15 @@ const schema=JSON.parse(fs.readFileSync(path.join(__dirname,'../config.schema.js
   assert.equal(saved.profiles['默认'].weights,'合并');
   assert(!('num_steps' in saved.profiles.P));
   assert.equal(saved.num_steps,24);
+  assert.equal(saved.seed,'');
+  assert.equal(saved.pitch_check,false);
+  field('seed').value='0';
+  field('pitch_check').checked=true;
   row.children.at(-1).click();
   await find('保存设置').click();
   assert.equal(saved.active,'默认');
+  assert.equal(saved.seed,0);
+  assert.equal(saved.pitch_check,true);
   assert.equal(Object.keys(saved.profiles).length,1);
   cleanups.reverse().forEach(fn=>fn());assert(!original.hidden);
   console.log('Irodori UI passed');

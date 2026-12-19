@@ -1,6 +1,6 @@
 import time
 import pytest
-from core.contracts import RawInput,plain
+from core.contracts import ConversationKey,RawInput,plain
 from test_v2 import app
 
 
@@ -10,6 +10,34 @@ def persona(app):
     else:
         app.personas.create('薇欧拉',{'A_persona.md':'你是薇欧拉，会抱怨命令。','soul.md':''},trigger_names=['薇欧拉','cbz'],pid='viola')
     values=plain(app.config.values);values['persona']['default']='viola';app.update_config(values)
+
+
+@pytest.mark.parametrize('channel,kind,dest,target_kind', [
+    ('web','private','napcatqq','group'),
+    ('web','private','napcatqq','private'),
+    ('napcatqq','group','web','private'),
+    ('napcatqq','private','web','private'),
+])
+async def test_remote_persona(app,channel,kind,dest,target_kind):
+    persona(app)
+    target = ConversationKey('default',dest,target_kind,target_kind+':123')
+    source = ConversationKey('default',channel,kind,kind+':456')
+    app.store.create_conversation(target)
+    async def run(mid, action):
+        text = f'/persona {target.policy_id} {action}'
+        result = await app.kernel.handle(RawInput(channel,mid,kind,'456','alice',text))
+        assert app.store.binding('conversation',source.key) is None
+        return next(e['result'] for e in app.store.trace(result.turn_id) if e['event']=='command.execute')
+
+    assert '仅限管理员' in await run('denied','薇欧拉')
+    assert app.store.binding('conversation',target.key) is None
+    app.config.values['admins'] = [channel+':alice']
+    assert target.policy_id in await run('set','薇欧拉')
+    assert app.store.binding('conversation',target.key) == 'viola'
+    assert '未知人设' in await run('bad','missing')
+    assert app.store.binding('conversation',target.key) == 'viola'
+    assert target.policy_id in await run('clear','reset')
+    assert app.store.binding('conversation',target.key) is None
 
 
 @pytest.mark.parametrize('text',[

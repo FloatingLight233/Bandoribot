@@ -1,5 +1,7 @@
 """Shared native process, synthesis queue and model-router access."""
 import asyncio
+from functools import lru_cache
+import secrets
 import io
 import json
 import logging
@@ -25,6 +27,11 @@ DATA = HERE.parents[1] / 'data/irodori_tts'
 LOG = logging.getLogger('bandoribot.plugin.irodori_tts')
 
 
+def synthesis_seed(cfg):
+    seed = cfg.get('seed', '')
+    return secrets.randbits(31) if seed == '' else seed
+
+
 def payload(cfg, profile, root, text, style):
     def path(value):
         if not value.strip():
@@ -32,7 +39,8 @@ def payload(cfg, profile, root, text, style):
         return str((root / value.strip()).resolve(strict=True))
 
     body = {k: cfg[k] for k in ('device', 'model_precision', 'codec_precision', 'fast_load',
-                                 'cuda_graph', 'num_steps', 'seed')}
+                                 'cuda_graph', 'num_steps')}
+    body['seed'] = synthesis_seed(cfg)
     lora = profile['weights'] == 'LoRA'
     body.update(text=text, style_caption=style, use_lora=lora, codec_path=path(cfg['codec_path']),
                 checkpoint=path(profile['base' if lora else 'merged']))
@@ -69,7 +77,7 @@ def rust_request(cfg, profile, text, style):
     for name in ('tokenizer.json', 'tokenizer_config.json'):
         if not (model / 'tokenizer' / name).is_file():
             raise ValueError(f'RSVK 缺少 tokenizer/{name}')
-    body = dict(text=text, style_caption=style, seed=cfg['seed'], num_steps=cfg['num_steps'],
+    body = dict(text=text, style_caption=style, seed=synthesis_seed(cfg), num_steps=cfg['num_steps'],
                 response_format='wav')
     if profile['voice'] == 'ref_voice':
         ref = (root / profile['reference'].strip()).resolve(strict=True)
@@ -79,6 +87,19 @@ def rust_request(cfg, profile, text, style):
     else:
         body['voice_caption'] = profile['caption']
     return (binary, model, codec), body
+
+
+@lru_cache(maxsize=64)
+def _cached_pitch(path, mtime_ns, size, inode):
+    return median_pitch(path)
+
+
+def reference_pitch(path):
+    try:
+        stat = Path(path).stat()
+    except OSError:
+        return None
+    return _cached_pitch(path, stat.st_mtime_ns, stat.st_size, stat.st_ino)
 
 
 def median_pitch(source):
@@ -259,7 +280,8 @@ class Host:
                               usage_turn_id=meta['turn_id'], conversation_key=meta['core_conversation_key'], trace=[])
         response = await asyncio.wait_for(self.app.services.invoke(
             packet, ctx, role=self.cfg[purpose + '_model'], plugin_id='irodori_tts', purpose=purpose), 120)
-        return json.loads(response.text)['value']
+        result = json.loads(response.text)
+        return result if meta.get('recover_style') else result['value']
 
     async def synthesize(self, profile, text, style):
         cfg = self.cfg
@@ -288,9 +310,9 @@ class Host:
 
                 audio = await request()
                 reference_path = body.get('reference_audio' if rust else 'reference_wav')
-                if not reference_path:
+                if not cfg.get('pitch_check', False) or not reference_path:
                     return audio
-                reference = await asyncio.to_thread(median_pitch, reference_path)
+                reference = await asyncio.to_thread(reference_pitch, reference_path)
                 if not reference:
                     return audio
                 pitch = await asyncio.to_thread(median_pitch, io.BytesIO(audio))

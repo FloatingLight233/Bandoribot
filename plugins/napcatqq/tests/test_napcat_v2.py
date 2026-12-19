@@ -300,6 +300,8 @@ async def test_additional_json_fields_and_nonqq_translation(app):
     broker.request_field('generic','emotion','情绪字符串')
     packet=PromptPacket('system',({'role':'system','content':'system'},{'role':'user','content':'hi'}),(),'hash')
     packet=broker.prepare(packet,frame)
+    assert packet.messages[-1]['content'].startswith('hi\n\n[最终回复格式]')
+    assert 'reply、emotion' in packet.messages[-1]['content']
     response=broker.extract(LLMResponse('{"reply":"hello","emotion":"happy"}',model='test'),frame)
     assert response.text=='hello' and broker.result('generic')['emotion']=='happy'
     assert packet.generation_params['response_format']=={'type':'json_object'}

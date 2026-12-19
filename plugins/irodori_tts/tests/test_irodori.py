@@ -331,6 +331,33 @@ def test_mixed_japanese(text):
     assert plugin.japanese(text) == text
 
 
+@pytest.mark.parametrize('qq', [False, True])
+async def test_voice_example_and_single_recovery(tmp_path, monkeypatch, qq):
+    monkeypatch.setattr(host, 'DATA', tmp_path)
+    h = setup({}, qq=qq)
+    requests = []
+    async def invoke(packet, ctx, **kwargs):
+        requests.append((kwargs['purpose'], 'irodori_style' in packet.system))
+        return LLMResponse('{"value":"こんにちは！","irodori_style":"明るく"}')
+    h.app.config = NS(snapshot=lambda: {})
+    h.app.services = NS(invoke=invoke)
+    async def synth(profile, text, style):
+        assert text == 'こんにちは！'
+        return b'audio'
+    h.synthesize = synth
+    await h.start()
+    try:
+        packet, _ = await deliver(h, 'plain', LLMResponse('你好！'))
+        assert '"irodori_ja": "こんにちは！"' in packet.system
+        assert '"irodori_style": "明るく、親しみを込めて"' in packet.system
+        assert (await h.voice.wait_audio('plain'))['style_caption'] == '明るく'
+        await deliver(h, 'partial', LLMResponse('{"reply":"你好！","irodori_style":"優しく"}'))
+        assert (await h.voice.wait_audio('partial'))['style_caption'] == '優しく'
+        assert requests == [('translate', True), ('translate', False)]
+    finally:
+        await h.stop()
+
+
 async def test_fallback_and_latin(tmp_path, monkeypatch):
     monkeypatch.setattr(host, 'DATA', tmp_path)
     h = setup({})
@@ -368,6 +395,45 @@ async def test_private_terms():
     assert await plugin.Voice.translate(voice, {'text':original}) == expected + 'です。'
 
 
+async def test_pitch_opt_in_cache_and_seed(tmp_path, monkeypatch):
+    ref = tmp_path / 'ref.wav'
+    ref.touch()
+    samples = io.BytesIO()
+    with wave.open(samples, 'wb') as audio:
+        audio.setparams((1, 2, 16000, 0, 'NONE', ''))
+        audio.writeframes(bytes(80))
+    seeds, analyzed = [], []
+    def respond(request):
+        seeds.append(json.loads(request.content)['seed'])
+        return host.httpx.Response(200, content=samples.getvalue())
+    original = host.httpx.AsyncClient
+    monkeypatch.setattr(host.httpx, 'AsyncClient', lambda **kw: original(
+        transport=host.httpx.MockTransport(respond), **kw))
+    async def ensure(*args):
+        pass
+    def pitch(source):
+        analyzed.append(source)
+        return 200 if isinstance(source, str) else (80 if len(seeds) == 2 else 180)
+    monkeypatch.setattr(host, 'median_pitch', pitch)
+    monkeypatch.setattr(host.secrets, 'randbits', lambda bits: 123)
+    cfg = {k:v['default'] for k,v in plugin.SCHEMA.items()}
+    cfg.update(root=str(tmp_path), engine='Python', codec_path='.')
+    h = NS(cfg=cfg, service=NS(lock=asyncio.Lock(), ensure=ensure))
+    profile = dict(weights='合并', merged='.', voice='ref_voice', reference='ref.wav')
+    async def run():
+        await host.Host.synthesize(h, profile, 'こんにちは', '優しく')
+    await run()
+    assert seeds == [123] and not analyzed
+    cfg.update(pitch_check=True, seed=0)
+    await run()
+    await run()
+    assert seeds == [123, 0, 1, 0]
+    assert analyzed.count(str(ref)) == 1
+    ref.write_bytes(b'changed')
+    await run()
+    assert analyzed.count(str(ref)) == 2
+
+
 async def test_rsvk_device_switch(tmp_path, monkeypatch):
     monkeypatch.setattr(host, 'DATA', tmp_path / 'data')
     for name in ('irodori.exe', 'model.safetensors', 'weights.pth', 'ref.wav',
@@ -379,6 +445,9 @@ async def test_rsvk_device_switch(tmp_path, monkeypatch):
                num_steps=24, seed=42, rust_device=0, rust_backend='vulkan', rust_precision='fp16', port=0)
     profile = dict(rust_weights='合并', merged='model.safetensors', voice='ref_voice', reference='ref.wav')
     resources, body = host.rust_request(cfg, profile, 'こんにちは', '優しく')
+    assert body['seed'] == 42
+    monkeypatch.setattr(host.secrets, 'randbits', lambda bits: 321)
+    assert host.rust_request(dict(cfg, seed=''), profile, 'こんにちは', '優しく')[1]['seed'] == 321
     assert body['reference_audio'] == str(tmp_path / 'ref.wav')
     assert not {'cuda_graph','fast_load','lora_path','voice_caption','checkpoint'} & body.keys()
     calls = []
