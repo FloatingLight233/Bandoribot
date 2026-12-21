@@ -31,7 +31,8 @@
     "persona_mode": {
       "enum": [
         "legacy",
-        "unitized"
+        "unitized",
+        "compact"
       ]
     },
     "units": {
@@ -54,7 +55,10 @@
               "value",
               "boundary",
               "state",
-              "event"
+              "event",
+              "relationship",
+              "world",
+              "example"
             ]
           },
           "text": {
@@ -102,6 +106,14 @@
           },
           "version": {
             "type": "integer"
+          },
+          "loading": {
+            "enum": [
+              "default",
+              "always",
+              "match",
+              "condition"
+            ]
           }
         },
         "required": [
@@ -119,7 +131,8 @@
           "valid_from",
           "valid_to",
           "supersedes",
-          "version"
+          "version",
+          "loading"
         ],
         "additionalProperties": false
       }

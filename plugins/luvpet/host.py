@@ -14,7 +14,8 @@ class EditorError(ValueError):
         super().__init__(message)
 
 class Host:
-    def __init__(self, application):
+    def __init__(self, application, plugin_id="luvpet"):
+        self.plugin_id = plugin_id
         self.application = application
         self.bridge = None
 
@@ -31,7 +32,7 @@ class Host:
         from core.services.llm import ProviderError
         snapshot = self.application.config.snapshot()
         values = snapshot.values
-        config = next((item['config'] for item in self.application.plugins.items if item['id'] == 'luvpet'), {})
+        config = next((item['config'] for item in self.application.plugins.items if item['id'] == self.plugin_id), {})
         provider_id = config.get('llm_provider_id', '')
         if provider_id:
             providers = [p for p in values['llm']['providers'] if p['id'] == provider_id and 'auxiliary' in p.get('roles', ())]
@@ -54,11 +55,11 @@ class Host:
         response = None
         try:
             response = await asyncio.wait_for(self.application.services.invoke(packet, ctx, role='auxiliary',
-                                              plugin_id='luvpet', purpose='live2d-selection' if context else 'live2d-compose'), 120)
+                                              plugin_id=self.plugin_id, purpose='live2d-selection' if context else 'live2d-compose'), 120)
         except (ProviderError, TimeoutError):
             raise EditorError('LLM 请求失败或超过 120 秒，请检查模型配置、服务连接及核心日志。') from None
         finally:
-            self.application.store.record_auxiliary(ctx.turn_id, 'plugin:luvpet', ctx.trace,
+            self.application.store.record_auxiliary(ctx.turn_id, 'plugin:' + self.plugin_id, ctx.trace,
                                                     error='' if response is not None else 'model_request_failed')
         text = response.text.strip().removeprefix('```json').removeprefix('```').removesuffix('```').strip()
         if len(text) > 100000:
@@ -106,7 +107,7 @@ def create_host(application):
     return Host(application)
 
 
-def create_editor(application):
+def create_editor(application, plugin_id="luvpet"):
     """Configuration-only instance: no host tasks or mirroring enablement."""
     import importlib.util
     from pathlib import Path
@@ -114,9 +115,11 @@ def create_editor(application):
     spec = importlib.util.spec_from_file_location('l2d_editor_plugin', Path(__file__).with_name('plugin.py'))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    config = next(item['config'] for item in application.plugins.items if item['id'] == 'luvpet')
+    config = next(item['config'] for item in application.plugins.items if item['id'] == plugin_id)
+    if plugin_id != "luvpet":
+        config = {}  # Mapping operations use the submitted model, independent of the active persona.
     bridge = module.Bridge(SimpleNamespace(get_plugin_config=lambda k, default=None: config.get(k, default)), load_model=False)
-    bridge.compose = Host(application).compose
+    bridge.compose = Host(application, plugin_id).compose
     bridge.asr_factory = lambda: application.plugins.capabilities.get('expression:asr')
     async def editor(operation, data):
         try:

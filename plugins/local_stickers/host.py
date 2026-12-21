@@ -1,5 +1,7 @@
 """Per-application adapters installed only for the lifetime of this host."""
+import asyncio
 import base64
+from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import replace
 import logging
@@ -42,10 +44,21 @@ def history_message(message):
 
 
 class Host:
-    def __init__(self, app):
+    def __init__(self, app, *, bindings=None):
         self.app = app
-        self.services = app.plugins.capabilities['expression:local_stickers']()
+        self.services, self.eligible, self.collect = bindings or app.plugins.capabilities['expression:local_stickers'](host=True)
         self.installed = []
+        self.jobs = set()
+        self.seen = OrderedDict()
+        self.slot = asyncio.Semaphore(1)
+
+    async def classify(self, key, description, config, turn_id):
+        try:
+            async with self.slot:
+                await asyncio.wait_for(self.collect(self.app.media, key, description, config, turn_id), 45)
+        except Exception:
+            self.seen.pop(key, None)
+            LOG.warning('表情包收藏失败', exc_info=True)
 
     def install(self, mapping, key, value):
         self.installed.append((mapping, key, mapping.get(key, MISSING), value))
@@ -121,6 +134,27 @@ class Host:
 
         self.install(vars(store), 'history', history)
         self.install(vars(media), 'view', view)
+        if self.collect:
+            original = media.image_context
+
+            async def image_context(messages, ctx, **kwargs):
+                result = await original(messages, ctx, **kwargs)
+                current = getattr(ctx, 'state', {}).get('message')
+                if current and ctx.raw.source == 'user' and self.eligible(ctx.raw):
+                    for item in result['items']:
+                        key = item['media_id']
+                        if (item['self'] or item['message_id'] != current.id or item['status'] != 'success'
+                                or key in self.seen or len(self.jobs) >= 32):
+                            continue
+                        self.seen[key] = True
+                        if len(self.seen) > 1024:
+                            self.seen.popitem(last=False)
+                        task = asyncio.create_task(self.classify(key, item['text'], ctx.config, ctx.turn_id))
+                        self.jobs.add(task)
+                        task.add_done_callback(self.jobs.discard)
+                return result
+
+            self.install(vars(media), 'image_context', image_context)
         self.services.update(save=media.save, supports=self.supports, prepare_sender=self.prepare_sender)
 
     async def stop(self):
@@ -132,6 +166,10 @@ class Host:
                 else:
                     mapping[key] = previous
         self.installed.clear()
+        for task in self.jobs:
+            task.cancel()
+        await asyncio.gather(*self.jobs, return_exceptions=True)
+        self.seen.clear()
 
 
 def create_host(application):

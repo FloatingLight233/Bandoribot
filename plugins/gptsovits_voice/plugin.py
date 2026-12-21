@@ -844,7 +844,7 @@ class GptsovitsVoicePlugin:
 
     def _reply_json_protocol(self):
         try:
-            return self.ctx.capability('expression:reply_json')()
+            return self.ctx.capability('core:reply')()
         except KeyError:
             return None
 
@@ -859,36 +859,7 @@ class GptsovitsVoicePlugin:
             meta['core_translation_requested'] = True
             meta['delegated_json'] = True
             return packet
-        instruction = (
-            "\n[语音输出协议] 本次最终回复必须是单个 JSON 对象，不加代码围栏或解释："
-            '{"reply":"原语言的正常回复","voice_translation":"对应译文"}。'
-            f"voice_translation 必须是 reply 完整对应的{self.settings.translate_language}译文。"
-            f"{self.settings.translation_terms}"
-            "reply 保持正常回复语言、人设、安全约束和 <split> 分段。"
-            "只返回中文原句、JSON字符串或缺少 voice_translation 的对象都不满足输出协议。"
-            '例如日语目标：{"reply":"你好","voice_translation":"こんにちは"}。' 
-            "如决定不发言，reply 为 NO_SPEAK，voice_translation 为空。工具调用照常进行，仅最终回复使用此格式。"
-        )
-        system = packet.system + instruction
-        messages = [dict(packet.messages[0], content=system), *packet.messages[1:]]
-        # Repeat the transport contract after volatile context/user preferences.
-        reminder = (f"\n\n[本次输出格式提醒] 返回 JSON 对象，必须同时含 reply 原文和 voice_translation "
-                    f"{self.settings.translate_language}译文。不要只返回带引号的原文。")
-        messages[-1] = dict(messages[-1], content=messages[-1]['content'] + reminder)
-        messages = tuple(messages)
-        self._log(f"核心翻译协议已拼接 turn={frame.turn_id} system_chars={len(system)} "
-                  f"protocol_offset={len(packet.system)} protocol_chars={len(instruction)} "
-                  f"messages={len(messages)} reminder_at_user_tail=True force_json={self.settings.force_json_output} target={self.settings.translate_language}")
-        meta['core_translation_requested'] = True
-        from core.contracts import PromptSection, digest
-        # A registered, non-locked plugin section keeps this output-format contract
-        # auditable and inside the core prompt budget; it can never replace persona,
-        # safety or subject-profile sections.
-        section = PromptSection('plugin:gptsovits_voice', instruction, locked=False,
-                                source='gptsovits_voice')
-        return replace(packet, system=system, messages=messages, sections=(*packet.sections, section),
-                       hash=digest(messages),
-                       generation_params={**packet.generation_params, **({"response_format": {"type": "json_object"}} if self.settings.force_json_output else {})})
+        return packet
 
     def extract_core_translation(self, response, frame):
         meta = self._turn_meta.get(as_text(frame.turn_id))
@@ -908,69 +879,7 @@ class GptsovitsVoicePlugin:
                     meta['core_voice_text'] = self.settings.terms.apply(voice.strip())
                     meta['core_reply_text'] = response.text
             return response
-        raw = response.text.strip()
-        if raw.startswith('```'):
-            raw = re.sub(r'^```(?:json)?\s*|\s*```$', '', raw, flags=re.I)
-        try:
-            try:
-                data = json.loads(raw, strict=False)
-            except ValueError:
-                # Recover a complete envelope surrounded by prose/code fences.
-                data = None
-                decoder = json.JSONDecoder(strict=False)
-                for start in re.finditer(r'[\{\[]', raw):
-                    try:
-                        candidate, _ = decoder.raw_decode(raw[start.start():])
-                    except ValueError:
-                        continue
-                    if isinstance(candidate, dict) and isinstance(candidate.get('reply'), str):
-                        data = candidate
-                        break
-                if data is None:
-                    raise ValueError('invalid translation envelope')
-            if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
-                data = data[0]
-            if isinstance(data, str):
-                # Some endpoints return a JSON string instead of the requested object.
-                self._log(f'核心翻译结构为JSON字符串 turn={frame.turn_id}，已解包原文；未收到译文', 'WARNING')
-                return replace(response, text=data)
-            if not isinstance(data, dict) or not isinstance(data.get('reply'), str) or not data['reply'].strip():
-                raise ValueError('missing reply')
-            text = data['reply']
-            voice = data.get('voice_translation', '')
-            if isinstance(voice, str) and voice.strip() and len(voice.strip()) <= self.settings.max_text_chars:
-                meta['core_voice_text'] = self.settings.terms.apply(voice.strip())
-                meta['core_reply_text'] = text
-                self._log(f'核心译文已提取 turn={frame.turn_id} reply_chars={len(text)} voice_chars={len(voice.strip())} target={self.settings.translate_language}')
-            else:
-                self._log(f'核心翻译对象缺少有效译文 turn={frame.turn_id}，回退原文', 'WARNING')
-        except (ValueError, TypeError):
-            # Plain replies remain usable when the model ignores the JSON protocol.
-            structured = raw.startswith(('{', '[', '```')) or bool(re.search(r'"(?:reply|voice_translation)"\s*:', raw))
-            if not structured:
-                self._log('核心未返回翻译结构，保留原回复并使用原文合成', 'WARNING')
-                return response
-            # A complete reply string is recoverable even if translation JSON is truncated.
-            match = re.search(r'"reply"\s*:\s*', raw)
-            text = ''
-            if match:
-                try:
-                    recovered, _ = json.JSONDecoder(strict=False).raw_decode(raw[match.end():])
-                    if isinstance(recovered, str):
-                        text = recovered.strip()
-                except ValueError:
-                    pass
-            if text:
-                self._log('核心翻译结构损坏，已提取原回复并回退原文合成', 'WARNING')
-            else:
-                self._log(f'核心翻译结构损坏且无法恢复原回复，停止本次发送 turn={frame.turn_id} '
-                          f'chars={len(raw)} finish_reason={response.finish_reason or "unknown"} '
-                          f'completion_tokens={response.usage.get("completion_tokens", 0)}', 'WARNING')
-                meta['skip_voice'] = True
-                # Empty output fails the kernel llm guard. Do not send an error
-                # placeholder or let malformed JSON reach the channel.
-                text = ''
-        return replace(response, text=text)
+        return response
 
     def on_delivery(self, plan, frame) -> None:
         if not self.settings.enabled:

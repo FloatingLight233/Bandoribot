@@ -16,5 +16,3 @@ config_schema: config.schema.json
 attach:
   - {stage: ingress, op: observe, phase: post, priority: 100}
   - {stage: trigger, op: transform, phase: post, priority: 100}
-  - {stage: prompt.compile, op: transform, phase: post, priority: 9500}
-  - {stage: llm.invoke, op: transform, phase: post, priority: 0}

@@ -966,7 +966,7 @@ finally:
 
 核心提供三份独立契约：`task:<插件ID>:<名称>` 登记其他工具的计划任务，`action:<插件ID>:<名称>` 供定时工具调用插件动作，`command:<插件ID>:<名称>` 注册命令。使用 `ctx.provide(name, factory)`，factory 返回 `(spec字典, async处理器)`；manifest 需要 `register:capability`，新增插件只修改自己的目录。
 
-可运行的完整示例位于 `plugins/task_example/`，默认停用。在插件页启用后，`/task_example:count 一段文字` 登记一个非定时任务，由插件宿主统计字符数并回报，结果会进入独立「任务管理」页。它同时演示动作及指令注册，不依赖真实模型和外部通道。
+可运行的完整示例位于 `plugins/task_example/`，默认停用。在插件页启用后，`朋花 /task_example:count 一段文字` 登记一个非定时任务，由插件宿主统计字符数并回报，结果会进入独立「任务管理」页。它同时演示动作及指令注册，不依赖真实模型和外部通道。
 
 ## 一、登记工具自己的计划任务
 
@@ -1094,7 +1094,7 @@ spec['retry'] = {'max_attempts': 3, 'delay_s': 2, 'errors': ['temporarily_reject
 
 `command:<插件ID>:<名称>` 默认对应 `/<插件ID>:<名称>`，spec 支持 `description`、`aliases`、`admin` 和 `timeout_s`。处理器为 `async handler(request, tasks)`，request 含 `argument`、`turn_id`、真实 `actor` 和 `conversation`，返回非空文本；`tasks` 是绑定当前回合和插件来源的任务登记端口。
 
-`/help` 自动收集可见指令。核心保留 `/help`、`/persona`、`/task`，注册时拒绝与核心或其他指令/别名冲突。`admin=true` 由核心按 `tasks.admins` 中的稳定用户 ID 校验，不能依赖消息声称的管理员身份。普通命令不得直接操作数据库或通过私有核心函数实现新分支。
+`/help` 自动收集可见指令。所有斜杠命令都要先写当前人设触发词或 @，例如 `朋花 /help`。核心保留 `/help`、`/persona`、`/task`、`/plugin`，注册时拒绝与核心或其他指令/别名冲突。`admin=true` 由核心按 `admins` 中的稳定用户 ID 校验，不能依赖消息声称的管理员身份。普通命令不得直接操作数据库或通过私有核心函数实现新分支。
 
 `/task` 支持描述直接创建，以及 `list/show/update/pause/resume/cancel`。定时任务的 update 接受自然语言；其他来源的 update 接受该来源 Schema 对应的 JSON payload。`/task discard` 放弃当前会话中该用户待补充的请求。需要补问时暂不创建任务，后续补充仍保留原有强制创建语义。
 
@@ -1111,3 +1111,28 @@ spec['retry'] = {'max_attempts': 3, 'delay_s': 2, 'errors': ['temporarily_reject
 核心按实际 delivered 回执记录 `last_bot_output`，包括纯图片或音频以及部分投递成功的回合，供冷场间隔与发言后观察使用；概率接话的历史评分同样读取这些机器人消息。计划执行不伪装成新的用户输入，也不消耗自主主动回复的每日次数。任务状态 completed 表示计划点已处理结束，是否成功需查看每次执行及动作回执。
 
 主回复动作可跳转原始回合 trace；插件动作的请求、参数、尝试、结果、依赖跳过和来源控制回执记录在任务执行详情及审计中。任务与普通回复允许同会话并行，任务回合不会伪装成新的用户输入；文本与媒体按实际回执记入历史。插件自己在核心投递结束后开启的后台工作，应通过自己的任务来源登记和回报，不能把文本发送回执当成后台媒体或其他动作的成功证明。
+
+## 核心统一回复协议
+
+旧能力 `expression:reply_json` 已移除。使用 `ctx.capability('core:reply')()`，无需声明 NapCatQQ 依赖。注册函数获取本代协议实例，按回合提交字段。示例中的两个 Hook 也要写入 manifest 的 attach。
+
+```python
+def register(ctx):
+    protocol = ctx.capability('core:reply')()
+
+    @ctx.hook('prompt.compile', 'transform', phase='post', priority=9000)
+    async def prepare(packet, frame):
+        protocol.request_field(frame.turn_id, 'mood', '情绪词，无则空串', example='')
+        return packet
+
+    @ctx.hook('llm.invoke', 'transform', phase='post', priority=10)
+    async def extract(response, frame):
+        result = protocol.result(frame.turn_id) or {}
+        mood = result.get('mood', '')
+        # 插件可按 turn_id 暂存 mood，正文校验及送达后再执行动作。
+        return response
+```
+
+字段名必须唯一，reply 为核心保留。example 的类型决定顶层字段校验，省略时为字符串。可用 default 指定缺失值的安全默认值，以 validator 提供同步校验（仅 True 通过）。未指定默认值时忽略缺失字段。嵌套对象和业务权限由插件继续校验。未注册或类型错误的字段不参与动作。核心在所有提示词后置 Hook 结束后统一生成协议，在输出后置 Hook 之前解析。工具轮次仍走工具协议。没有扩展字段时保留纯文本。移除插件自行包装、解析和重复格式提醒。
+
+命令通过 command 注册，/help 可列出授权目录。自然语言操作使用 tool，计划动作使用 action。tasks 的 catalog 操作按需查询会话和动作。发送适配器通过 ctx.state['reply_members'] 解析当前回合的 U 编号，不要从昵称或用户正文解析真实身份。

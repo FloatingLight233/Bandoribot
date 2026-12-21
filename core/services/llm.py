@@ -41,7 +41,7 @@ class ProviderError(Exception):
 class FakeProvider:
     async def generate(self, request, delay=0):
         await asyncio.sleep(delay)
-        text = request.messages[-1]['content'].split('\n\n[动态上下文]')[0]
+        text = request.messages[-1]['content']
         return LLMResponse('【演示模式】收到你的消息：' + text,
                            usage={},
                            model='fake', finish_reason='stop')
@@ -140,12 +140,23 @@ class ModelRouter:
         config = ctx.config.values['llm']
         endpoints = config['providers']
         purpose = getattr(ctx, 'request_purpose', 'image' if packet.template_id == 'image-description-v1' else 'reply')
+        if role=='main' and purpose=='reply' and 'budget' in ctx.config.values:
+            from core.services.prompt_budget import message_cost, definition_cost, PromptBudgetExceeded
+            budget = ctx.config.values['budget']
+            limit = budget['total']-budget['reserved_output']
+            cost = sum(definition_cost(t) for t in tools)
+            actual = message_cost(packet.messages)+cost
+            if actual>limit:
+                raise PromptBudgetExceeded('llm.invoke',actual,limit,cost)
         if role not in ('main', 'auxiliary'):
             raise ValueError('Unknown model role')
         if not endpoints and not requires_multimodal:
             request = LLMRequest('fake', packet.messages, tools=tools, params=packet.generation_params, request_id=ctx.turn_id)
             if self.publish:
                 self.publish(ctx.turn_id, packet, request, role=role, purpose=purpose)
+            if purpose=='reply' and getattr(ctx,'state',{}).get('message') is not None:
+                # Never echo a profile or recalled memory in the offline demo.
+                request = replace(request,messages=({'role':'user','content':ctx.state.get('command_reply_fallback',ctx.state['message'].text)},))
             return await self.fake.generate(request, config['fake_delay'])
         ordered = [e for e in endpoints if role in e.get('roles', ('main', 'auxiliary'))
                    and (not requires_multimodal or e.get('multimodal', False))]
@@ -156,19 +167,32 @@ class ModelRouter:
             request = LLMRequest(endpoint['model'], packet.messages, tools=tools,
                                  params={**plain(packet.generation_params), **thinking_params(endpoint)},
                                  request_id=ctx.turn_id)
+            shared_reply = (
+                role == 'main' and purpose == 'reply'
+                and request.params.get('response_format', {}).get('type') == 'json_object'
+                and any(section.id == 'core:reply' for section in packet.sections)
+            )
+            if shared_reply:
+                # Prepare once so a blank response retries with identical messages.
+                last = request.messages[-1]
+                if last.get('role') == 'user' and isinstance(last.get('content'), str):
+                    reminder = '\n\n[输出格式] 请从 {"reply": 开始，按系统示例补全所有字段并闭合 JSON 对象。'
+                    messages = (*request.messages[:-1], dict(last, content=last['content'] + reminder))
+                    if 'budget' not in ctx.config.values or message_cost(messages) + cost <= limit:
+                        request = replace(request, messages=messages)
             try:
                 try:
                     return await self._attempt(request, packet, ctx, endpoint, timeout, role, purpose, requires_multimodal)
                 except ProviderError as exc:
                     if exc.category != 'empty' or request.params.get('response_format', {}).get('type') != 'json_object':
                         raise
-                    # Keep all prompt instructions and tool schemas. Relax only the
-                    # transport flag for this attempt, never the saved configuration.
-                    params = plain(request.params)
-                    params.pop('response_format')
-                    request = replace(request, params=params)
-                    ctx.trace.append({'event':'llm.json_empty_fallback', 'provider':endpoint['id']})
-                    event('JSON 模式空白回复，兼容重试一次', level=logging.WARNING,
+                    if not shared_reply:
+                        params = plain(request.params)
+                        params.pop('response_format')
+                        request = replace(request, params=params)
+                    ctx.trace.append({'event':'llm.json_empty_fallback', 'provider':endpoint['id'],
+                                      'keep_json':shared_reply})
+                    event('JSON 模式空白回复，保留结构化格式重试一次' if shared_reply else 'JSON 模式空白回复，兼容重试一次', level=logging.WARNING,
                           turn=ctx.turn_id, provider=endpoint['id'])
                     return await self._attempt(request, packet, ctx, endpoint, timeout, role, purpose, requires_multimodal)
             except (ProviderError, TimeoutError) as exc:

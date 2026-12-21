@@ -1,5 +1,6 @@
 from __future__ import annotations
 import asyncio
+from random import uniform
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 import time
@@ -177,12 +178,17 @@ class Kernel:
                     return await self.call_hook(h, p, ctx, safe_next)
                 invoke = wrapper
             result = await invoke(payload)
+            protocol = ctx.state.get('capabilities',{}).get('core:reply')
+            if protocol and spec.name=='llm.invoke':
+                result = protocol().extract(result,ctx)
             if spec.name!='commit' and ctx.state.get('is_current') and not ctx.state['is_current']():raise asyncio.CancelledError()
             check_type(result, spec.output_type)
             for h in hooks:
                 if h.phase == 'post' and h.op in ('transform', 'observe'):
                     result = await self.call_hook(h, result, ctx)
                     check_type(result, spec.output_type)
+            if protocol and spec.name=='prompt.compile':
+                result = protocol().prepare(result,ctx)
             result = await self.guard(spec.name, result, ctx)
             check_type(result, spec.output_type)
             ctx.trace.append({'event': 'stage.output', 'stage': spec.name, 'output': plain(result)})
@@ -269,10 +275,20 @@ class Kernel:
                     scene = str(raw.raw_meta.get('scene') or conv.conversation_type)
                     unit_budget = self.personas.unit_budget(
                         persona.id, snapshot.values['persona'].get('unit_budget'))
-                    render = self.personas.render(persona, scene=scene, audience='model',
+                    cfg = snapshot.values['persona']
+                    recent = self.store.history(conv,2)
+                    quote = next((m.text for m in recent if raw.reply_to and raw.reply_to in (m.id,m.metadata.get('message_id'))), '')
+                    prior = '\n'.join([*(m.text for m in recent if m.source=='user'),quote]).strip()
+                    ctx.state['index_scope'] = digest(str(self.store.path))+':'+digest([conv.key,persona.id])
+                    ctx.state['retrieval_previous'] = prior
+                    profile = cfg['compact'] if persona.persona_mode == 'compact' else cfg
+                    render = await asyncio.to_thread(self.personas.render, persona,
+                                                  resident_tokens=profile.get('resident_tokens', 256),
+                                                  retrieval=profile['retrieval'], algorithm=profile['retrieval']['algorithm'], embedding=cfg['embedding'],
+                                                  scope=ctx.state['index_scope']+(':compact' if persona.persona_mode == 'compact' else ':persona'), previous=prior, scene=scene, audience='model',
                                                   now=time.time(), budget=unit_budget, query=raw.text,
                                                   read_mode=snapshot.values['persona'].get('read_mode', 'all'),
-                                                  match_threshold=snapshot.values['persona'].get('match_threshold', .15))
+                                                  match_threshold=profile['match_threshold'])
                     ctx.state['persona_render'] = render
                     subject = SubjectSnapshot()
                     if self.subjects and invocation.source == 'user':
@@ -333,13 +349,26 @@ class Kernel:
                     continue
                 if spec.name == 'trigger' and ctx.state['source'] == 'user' and hasattr(self, 'commands'):
                     reply = await self.commands.dispatch(payload, ctx)
+                    if ctx.state.get('unaddressed_command'):
+                        ctx.outcome = 'silent'
+                        break
                     if reply is not None: ctx.state['command'] = reply
                 payload = await self.run_stage(spec, payload, ctx)
                 if spec.name == 'ingress' and ctx.state.get('skip'):
                     return TurnResult(ctx.turn_id, 'skipped', trace_id=ctx.trace_id)
-                if spec.name == 'trigger' and payload.action != 'respond':
-                    ctx.outcome = payload.action
-                    break
+                if spec.name == 'trigger':
+                    if payload.action != 'respond':
+                        ctx.outcome = payload.action
+                        break
+                    limit = ctx.config.values['trigger']['reply_delay_s']
+                    if limit > 0:
+                        delay = uniform(0, limit)
+                        ctx.trace.append({'event': 'reply.delay', 'seconds': delay})
+                        self.active_stages[ctx.turn_id] = 'reply.delay'
+                        try:
+                            await asyncio.sleep(delay)
+                        finally:
+                            self.active_stages.pop(ctx.turn_id, None)
                 if spec.name == 'validate':
                     if payload.outcome in ('blocked', 'empty') and not ctx.state.get('command') and not ctx.state.get('no_speak'):
                         ctx.trace.append({'event': 'validation.retry'})

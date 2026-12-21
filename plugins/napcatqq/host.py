@@ -347,10 +347,11 @@ class NapCat:
                      ctx.turn_id, actions.get('poke', False), self.cfg('send_poke', False))
         parts = []
         source=getattr(ctx.raw,'source','user')
-        if index == 0 and self.cfg('quote_reply',True) and actions.get('quote', True) and not ctx.raw.raw_meta.get('poke') and (source not in ('proactive','scheduled') or part.quote):
+        quotable = not (ctx.raw.raw_meta.get('poke') or ctx.raw.raw_meta.get('group_increase'))
+        if index == 0 and quotable and self.cfg('quote_reply',True) and actions.get('quote', True) and (source not in ('proactive','scheduled') or part.quote):
             parts.append({'type': 'reply', 'data': {'id': self.platform_quote(part.quote, ctx)}})
-        if index == 0 and self.cfg('at_reply',False) and ctx.raw.conversation_type == 'group' and actions.get('at', True) and (source=='user' or (source=='scheduled' and actions.get('at',False))):
-            parts.append({'type': 'at', 'data': {'qq': ctx.raw.user_id}})
+        if index == 0 and self.cfg('at_reply',False) and ctx.raw.conversation_type == 'group' and actions.get('at', True) and (source=='user' or actions.get('at',False)):
+            parts.append({'type': 'at', 'data': {'qq': actions.get('at_user_id',ctx.raw.user_id)}})
         if part.text:
             parts.append({'type': 'text', 'data': {'text': part.text}})
         for attachment in getattr(part,'attachments',()):
@@ -460,7 +461,7 @@ class NapCat:
         disabled={'poke':False,'at':False,'quote':False}
         if not self.cfg('json_actions', True):
             return {}
-        protocol = ctx.state.get('capabilities', {}).get('expression:reply_json')
+        protocol = ctx.state.get('capabilities', {}).get('core:reply')
         if not protocol:
             return disabled
         result = protocol().result(ctx.turn_id) or {}
@@ -474,15 +475,19 @@ class NapCat:
             return disabled
         selected = {**disabled,**{k:v for k,v in actions.items() if k in ('quote','at','poke') and type(v) is bool}}
         if getattr(ctx,'state',{}).get('command_executed'):selected['poke']=False
-        if selected.get('poke'):
-            target = actions.get('poke_user_id')
-            if 'poke_user_id' not in actions and getattr(ctx.raw, 'source', 'user') != 'proactive':
+        members = ctx.state.get('reply_members',{})
+        for action in ('at','poke'):
+            if not selected.get(action):
+                continue
+            key = action+'_user_id'
+            ref = actions.get(key)
+            target = members.get(ref) if isinstance(ref,str) else None
+            if key not in actions and getattr(ctx.raw,'source','user')!='proactive':
                 target = ctx.raw.user_id
-            if type(target) not in (str, int) or not re.fullmatch(r'[1-9][0-9]{0,19}', str(target)):
-                selected['poke'] = False
-                LOG.warning('QQ poke suppressed turn=%s reason=invalid_or_missing_target',ctx.turn_id)
+            if not target or not re.fullmatch(r'[1-9][0-9]{0,19}',str(target)):
+                selected[action]=False
             else:
-                selected['poke_user_id'] = str(target)
+                selected[key]=str(target)
         return selected
 
     def decode(self, event):
@@ -506,6 +511,22 @@ class NapCat:
         name = profile['group_name'] if group else profile['display_name']
         title = f'QQ · {"群聊" if group else "私聊"} {name}（{cid}）'
         poke = event.get('post_type') == 'notice' and event.get('sub_type') == 'poke'
+        if group and event.get('post_type') == 'notice' and event.get('notice_type') == 'group_increase':
+            if self.cfg('welcome_mode') not in ('固定文案', '主回复'):
+                return None
+            stamp = event.get('time') or event.get('message_id') or uuid.uuid4().hex
+            mid = f'join:{cid}:{uid}:{stamp}'
+            key = (self_id, kind, cid, mid)
+            if key in self.seen:
+                return None
+            self.seen[key] = None
+            if len(self.seen) > 4096:
+                self.seen.popitem(last=False)
+            return RawInput('napcatqq', mid, kind, cid, uid, '【入群通知】当前用户刚刚加入群聊，请欢迎这位新成员。',
+                received_at=time.time(), raw_meta={'napcat_wake':True, 'group_increase':True,
+                    'self_id':self_id, 'conversation_title':title,
+                    'message_context':{'speaker_id':uid, 'speaker_name':profile['nickname'] or profile['card'] or uid,
+                                       'types':['group_increase']}})
         if poke:
             if str(event.get('target_id')) != self_id:
                 return None
@@ -625,11 +646,35 @@ class NapCat:
                 attachments.append(replace(attachment,summary='原始媒体暂不可下载'))
         return replace(raw,attachments=tuple(attachments))
 
+    async def welcome(self, event, raw):
+        cid, uid = raw.conversation_id, raw.user_id
+        name = raw.raw_meta['message_context']['speaker_name']
+        if not (event.get('sender') or {}).get('nickname'):
+            try:
+                member = await self.call('get_group_member_info', {'group_id':int(cid), 'user_id':int(uid)})
+                profile = self.identity({**event, 'sender':member})
+                name = profile['nickname'] or profile['card'] or name
+            except (ConnectionError, TimeoutError, ValueError, aiohttp.ClientError):
+                LOG.warning('NapCatQQ 入群昵称查询失败，使用已有资料或 QQ 号')
+        if not self.allowed('group', cid):
+            return None
+        mode = self.cfg('welcome_mode')
+        if mode == '固定文案':
+            text = self.cfg('welcome_text', '[nickname]，欢迎入群！').replace('[nickname]', name)
+            if text.strip():
+                await self.send_segments('group', cid, [{'type':'text','data':{'text':text}}])
+        elif mode == '主回复':
+            context = {**raw.raw_meta['message_context'], 'speaker_name':name}
+            return replace(raw, raw_meta={**raw.raw_meta, 'message_context':context})
+        return None
+
     async def consume(self):
         while True:
             event=await self.queue.get()
             try:
                 raw=self.decode(event)
+                if raw and raw.raw_meta.get('group_increase'):
+                    raw=await self.welcome(event, raw)
                 if raw:
                     raw=await self.materialize(raw)
                     # Recheck after IO so removing a whitelist entry stops ingestion.

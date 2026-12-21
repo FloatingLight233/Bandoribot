@@ -62,7 +62,7 @@ function personaCreateForm(host){
   const panel=node('details',undefined,'card');panel.append(node('summary','＋ 新增人设'));
   const name=field(panel,'人设名称','');const id=field(panel,'人设 ID（可选，留空自动生成）','');
   const triggers=field(panel,'触发词（逗号分隔，留空使用人设名称）','');
-  const mode=selectField(panel,'人设模式',[{value:'legacy',label:'A/soul'},{value:'unitized',label:'单元化'}],'legacy');
+  const mode=selectField(panel,'人设模式',[{value:'legacy',label:'A/soul'},{value:'unitized',label:'单元化'},{value:'compact',label:'精简单元化'}],'legacy');
   const markdown=node('div');panel.append(markdown);
   const baseline=node('textarea');baseline.className='persona-text';
   const unitLabel=node('label','核心身份（baseline）');unitLabel.append(baseline);panel.append(unitLabel);
@@ -83,11 +83,11 @@ function personaCreateForm(host){
   panel.append(button('创建人设',async()=>{
     const files=Object.fromEntries(entries.map(e=>[e.filename,e.area.value===e.initial?e.original:e.area.value]));
     const words=triggers.value.split(/[,，\n]/).map(t=>t.trim()).filter(Boolean);
-    await api('/personas','POST',{name:name.value.trim(),...(id.value.trim()?{id:id.value.trim()}:{}),...(mode.value==='legacy'?{files}:{units:[{type:'baseline',text:baseline.value}]}),...(words.length?{trigger_names:words}:{})});
+    await api('/personas','POST',{name:name.value.trim(),...(id.value.trim()?{id:id.value.trim()}:{}),...(mode.value==='legacy'?{files}:{persona_mode:mode.value,units:[{type:'baseline',text:baseline.value}]}),...(words.length?{trigger_names:words}:{})});
     state.dirty=false;await render();notice('人设已创建');
-  },'primary'));panel.addEventListener('input',()=>state.dirty=true);host.append(panel);
+  },'primary'));panel.addEventListener('input',()=>{panel.dataset.edited='true';state.dirty=true;});host.append(panel);
 }
-const unitTypes=['baseline','resident','trait','speech','value','boundary','state','event'];
+const unitTypes=['baseline','resident','trait','speech','value','boundary','state','event','relationship','world','example'];
 const unitStatuses=['active','revoked','superseded'];
 function epochToIso(value){if(!value)return '';const d=new Date(value*1000);const off=d.getTimezoneOffset()*60000;return new Date(d.getTime()-off).toISOString().slice(0,16);}
 function isoToEpoch(value){if(!value)return 0;const ms=Date.parse(value);if(!Number.isFinite(ms))throw Error('日期时间格式无效');return ms/1000;}
@@ -95,7 +95,7 @@ function unitSummary(unit){
   return [unit.label?('标签：'+unit.label):'（无标签）',unit.type,unit.scope,
     (unit.known_by||[]).join('/'),unit.status,'优先级 '+(unit.priority??0),(unit.text||'').length+' 字'].join(' · ');
 }
-function fillUnitFields(target,unit,onChange){
+function fillUnitFields(target,unit,compact,onChange){
   const fs=node('div',undefined,'fields');
   const type=selectField(fs,'类型',unitTypes.map(value=>({value,label:value})),unit.type||'trait');
   const id=field(fs,'单元 ID（字母/数字开头，可含 . _ : -，如 5-age、18.weight；留空自动生成）',unit.id||'');
@@ -103,6 +103,8 @@ function fillUnitFields(target,unit,onChange){
   const scope=field(fs,'范围（global 或 scene:group / scene:private / scene:<自定义 raw_meta.scene>）',unit.scope||'global');
   const known=field(fs,'知悉边界（逗号分隔：model,user,owner,others）',(unit.known_by||['model']).join(','));
   const status=selectField(fs,'状态',unitStatuses.map(value=>({value,label:value})),unit.status||'active');
+  const loading=selectField(fs,'精简模式加载方式',[{value:'default',label:'按类型'},{value:'always',label:'常驻'},{value:'match',label:'按需匹配'},{value:'condition',label:'满足范围与时间即加载'}],unit.loading||'default');
+  loading.parentElement.hidden=!compact;
   const priority=field(fs,'优先级（-1000 到 1000，越大越靠前）',unit.priority??0,'number');
   const validFrom=field(fs,'生效时间（可选，留空立即有效）',epochToIso(unit.valid_from||0),'datetime-local');
   const validTo=field(fs,'失效时间（可选，留空长期有效）',epochToIso(unit.valid_to||0),'datetime-local');
@@ -110,19 +112,19 @@ function fillUnitFields(target,unit,onChange){
   const evidence=field(fs,'证据（逗号分隔）',(unit.evidence||[]).join(','));
   const supersedes=field(fs,'替代的单元 ID（可选）',unit.supersedes||'');
   const text=node('textarea');text.className='persona-text';text.value=unit.text||'';text.setAttribute('aria-label','单元正文');
-  const sync=()=>{unit.type=type.value;unit.id=id.value.trim();unit.label=label.value.trim();unit.scope=scope.value.trim()||'global';unit.known_by=known.value.split(/[,，\n]/).map(x=>x.trim()).filter(Boolean);unit.status=status.value;unit.priority=Number(priority.value||0);unit.source=source.value.trim();unit.evidence=evidence.value.split(/[,，\n]/).map(x=>x.trim()).filter(Boolean);unit.supersedes=supersedes.value.trim();unit.text=text.value;unit.valid_from=isoToEpoch(validFrom.value);unit.valid_to=isoToEpoch(validTo.value);unit.version=unit.version||1;onChange&&onChange();};
-  for(const input of [type,id,label,scope,known,status,priority,validFrom,validTo,source,evidence,supersedes])input.addEventListener('input',sync);
+  const sync=()=>{unit.loading=loading.value;unit.type=type.value;unit.id=id.value.trim();unit.label=label.value.trim();unit.scope=scope.value.trim()||'global';unit.known_by=known.value.split(/[,，\n]/).map(x=>x.trim()).filter(Boolean);unit.status=status.value;unit.priority=Number(priority.value||0);unit.source=source.value.trim();unit.evidence=evidence.value.split(/[,，\n]/).map(x=>x.trim()).filter(Boolean);unit.supersedes=supersedes.value.trim();unit.text=text.value;unit.valid_from=isoToEpoch(validFrom.value);unit.valid_to=isoToEpoch(validTo.value);unit.version=unit.version||1;onChange&&onChange();};
+  for(const input of [loading,type,id,label,scope,known,status,priority,validFrom,validTo,source,evidence,supersedes])input.addEventListener('input',sync);
   text.addEventListener('input',sync);
   target.append(fs,node('label','正文'),text);
 }
-function unitEditor(parent,savedUnits,onChange){
+function unitEditor(parent,savedUnits,compact,onChange){
   const state={saved:(savedUnits||[]).map(u=>({...u})),drafts:[]};
   const savedCard=card('已保存单元','按摘要收起；点击展开编辑。ID 支持字母/数字开头及 . _ : -，例如 5-age、18.weight。');
   const savedMeta=node('p','','muted');const savedList=node('div',undefined,'stack');
   savedCard.append(savedMeta,savedList);
   const draftCard=card('新增单元','新单元默认展开，随下方「保存人设」一起保存。');
   const draftList=node('div',undefined,'stack');draftCard.append(draftList);
-  function blank(){return {id:'',label:'',type:'trait',text:'',scope:'global',known_by:['model'],status:'active',priority:0,source:'',evidence:[],valid_from:0,valid_to:0,supersedes:'',version:1};}
+  function blank(){return {id:'',label:'',type:state.saved.length||state.drafts.length?'trait':'baseline',text:'',scope:'global',known_by:['model'],status:'active',priority:0,source:'',evidence:[],valid_from:0,valid_to:0,supersedes:'',version:1};}
   function drawSaved(){
     savedMeta.textContent='共 '+state.saved.length+' 个单元';
     savedList.replaceChildren();
@@ -133,7 +135,7 @@ function unitEditor(parent,savedUnits,onChange){
       const info=node('span',unitSummary(unit),'muted');
       summary.append(node('strong',unit.id||('（'+(index+1)+' 自动 ID）')),info);
       const body=node('div');
-      fillUnitFields(body,unit,()=>{info.textContent=unitSummary(unit);onChange&&onChange();});
+      fillUnitFields(body,unit,compact,()=>{info.textContent=unitSummary(unit);onChange&&onChange();});
       body.append(button('删除',()=>{state.saved.splice(index,1);drawSaved();onChange&&onChange();},'danger'));
       row.append(summary,body);savedList.append(row);
     });
@@ -145,91 +147,257 @@ function unitEditor(parent,savedUnits,onChange){
       const row=node('div',undefined,'unit-row');
       const info=node('span',unitSummary(unit),'muted');
       row.append(node('strong',unit.id||('新增 #'+(index+1))),info);
-      fillUnitFields(row,unit,()=>{info.textContent=unitSummary(unit);onChange&&onChange();});
+      fillUnitFields(row,unit,compact,()=>{info.textContent=unitSummary(unit);onChange&&onChange();});
       row.append(button('删除',()=>{state.drafts.splice(index,1);drawDrafts();onChange&&onChange();},'danger'));
       draftList.append(row);
     });
   }
   draftCard.append(button('添加单元',()=>{state.drafts.push(blank());drawDrafts();onChange&&onChange();}));
   drawSaved();drawDrafts();parent.append(savedCard,draftCard);
-  return {addDrafts(units){state.drafts.push(...units);drawDrafts();onChange&&onChange();},get value(){return [...state.saved,...state.drafts].filter(u=>u.text&&u.text.trim());}};
+  return {addDrafts(units){state.drafts.push(...units);drawDrafts();onChange&&onChange();},get value(){return [...state.saved,...state.drafts];}};
 }
-function personaEditorBody(body,persona,info){
-  body.append(node('p','建议 A+soul ≤ '+info.recommended_persona_chars+' 字。模式内容超上限只提示、不裁切；总预算不足时回合会明确报错，不会静默截断人设。user.md 属于聊天对象，不在这里编辑。','muted'));
-  if(info.ignored_files&&info.ignored_files.length)body.append(node('p','已忽略非人设文件：'+info.ignored_files.join('、')+'。user.md 属于聊天对象档案；角色行为约束请移回 A_/soul.md。','muted'));
-  const trig=field(body,'触发名字（逗号分隔）',(info.trigger_names||[]).join(','));
-  const mode=selectField(body,'人设模式',[{value:'legacy',label:'A/soul'},{value:'unitized',label:'单元化'}],info.persona_mode||'legacy');
-  const previewReadMode=selectField(body,'单元读取方式（选择后自动保存，所有单元化人设共用）',[{value:'all',label:'读取全部单元'},{value:'on_demand',label:'抽取部分单元（保留常驻单元）'}],info.read_mode||'all');
-  previewReadMode.dataset.unitReadMode='true';
-  previewReadMode.addEventListener('change',async()=>{
-    previewReadMode.disabled=true;
-    try{const next=(await api('/config')).values;next.persona.read_mode=previewReadMode.value;await api('/config','PUT',next);info.read_mode=previewReadMode.value;document.querySelectorAll('[data-unit-read-mode]').forEach(n=>n.value=previewReadMode.value);notice('单元读取方式已保存，下一回合生效。');}
-    catch(e){previewReadMode.value=info.read_mode||'all';notice(e.message);}
-    finally{previewReadMode.disabled=false;}
-  });
-  const budget=field(body,'单元字数提示上限（留空跟随全局；超限只提示，不裁切）',info.unit_budget_override??'','number');
-  const editors={};for(const f of info.files){const label=node('label',f.name);
-    const ta=node('textarea');ta.className='persona-text';ta.value=f.text;ta.setAttribute('aria-label',f.name);label.append(ta);
-    if(f.name==='soul.md')label.append(node('small','如需设置回复字数限制，请注明“仅限制原文”，以免影响附加输出。','muted'));
-    body.append(label);editors[f.name]=ta;}
+function modelDownload(group,local){
+  const box=node('div',undefined,'model-download');
+  const message=node('span','','muted'),bar=node('progress');
+  message.setAttribute('role','status');
+  bar.setAttribute('aria-label','模型下载进度');
+  let generation=0,timer;
+  const download=button('下载模型',()=>refresh(true));
+  box.append(download,bar,message);group.append(box);
+  function refresh(start=false){
+    clearTimeout(timer);
+    const id=++generation,model=local.value;
+    async function poll(post){
+      if(id!==generation||!box.isConnected||box.hidden)return;
+      try{
+        const result=await api('/embedding/models/'+encodeURIComponent(model),post?'POST':'GET');
+        if(id!==generation||!box.isConnected)return;
+        const {state,downloaded,total,file,error}=result;
+        const busy=state==='downloading'||state==='checking';
+        const size=n=>(n/1048576).toFixed(1)+' MiB';
+        const label={idle:'未下载',checking:'正在校验',downloading:'正在下载',ready:'已下载并校验',error:'下载失败'}[state];
+        download.disabled=busy||state==='ready';
+        download.textContent=state==='error'?'重试下载':state==='ready'?'已下载':busy?'处理中…':'下载模型';
+        bar.max=total;bar.value=downloaded;bar.hidden=state==='idle';
+        message.textContent=label+' '+file+' · '+Math.floor(downloaded*100/total)+'% · '+size(downloaded)+' / '+size(total)+(error?' · '+error:'');
+        if(busy||state==='idle')timer=setTimeout(()=>poll(false),busy?800:4000);
+      }catch(e){
+        if(id!==generation)return;
+        message.textContent='读取下载状态失败 · '+e.message;
+        download.disabled=false;download.textContent='重试';
+      }
+    }
+    download.disabled=true;bar.hidden=true;
+    message.textContent=start?'正在启动下载…':'正在读取模型状态…';
+    timer=setTimeout(()=>poll(start),0);
+  }
+  return visible=>{box.hidden=!visible;refresh();};
+}
+function embeddingPanel(values){
+  const panel=card('Embedding 向量模型','向量或混合检索时使用。本地推理需安装 embedding 依赖，选择内置模型后可提前下载，保存配置才会切换模型。下载期间自动回退 BM25。远程 API 会收到查询和候选资料。');
+  panel.classList.add('embedding-panel');
+  function profile(title,config){
+    const group=node('details');group.append(node('summary',title));panel.append(group);
+    const fs=node('div',undefined,'fields');group.append(fs);
+    const provider=selectField(fs,'推理位置',[{value:'local',label:'本地 ONNX'},{value:'remote',label:'远程 API'}],config.provider);
+    const builtins=['multilingual-e5-small','bge-small-zh-v1.5'];
+    const local=selectField(fs,'本地模型',[...builtins,{value:'custom',label:'自定义 ONNX'}],builtins.includes(config.model)?config.model:'custom');
+    const showDownload=modelDownload(group,local);
+    const controls={};
+    for(const [key,label] of Object.entries({model:'模型名',directory:'自定义模型目录',threads:'CPU 线程',max_length:'序列长度上限',endpoint:'远程 API 基址（含 /v1）',key_env:'密钥环境变量名',query_prefix:'查询前缀',document_prefix:'资料前缀'}))
+      controls[key]=field(fs,label,config[key],typeof config[key]==='number'?'number':'text');
+    controls.pooling=selectField(fs,'池化方式',['mean','cls'],config.pooling);
+    const normalize=checkField(fs,'向量归一化',config.normalize);
+    function update(){
+      const remote=provider.value==='remote',custom=!remote&&local.value==='custom';
+      local.parentElement.hidden=remote;
+      showDownload(!remote&&!custom&&!group.hidden);
+      for(const key of ['endpoint','key_env'])controls[key].parentElement.hidden=!remote;
+      for(const key of ['threads','max_length'])controls[key].parentElement.hidden=remote;
+      for(const key of ['directory','pooling'])controls[key].parentElement.hidden=!custom;
+      for(const key of ['model','query_prefix','document_prefix'])controls[key].parentElement.hidden=!remote&&!custom;
+    }
+    for(const input of [provider,local])input.addEventListener('change',update);
+    update();
+    return {group,update,read(){
+      const result={...config,provider:provider.value,normalize:normalize.checked};
+      for(const [key,input] of Object.entries(controls))result[key]=typeof config[key]==='number'?Number(input.value):input.value;
+      if(provider.value==='local'&&local.value!=='custom')result.model=local.value;
+      else if(provider.value==='local'&&builtins.includes(result.model))throw Error('自定义模型需使用独立模型名');
+      return result;
+    }};
+  }
+  const persona=profile('人设向量模型',values.persona.embedding);
+  persona.group.open=true;
+  const shared=checkField(panel,'记忆沿用人设向量模型和 API 参数',!values.memory.embedding);
+  const memory=profile('记忆向量模型',values.memory.embedding||values.persona.embedding);
+  function update(){memory.group.hidden=shared.checked;memory.group.open=!shared.checked;memory.update();}
+  shared.addEventListener('change',update);update();
+  return {panel,read(next){
+    next.persona.embedding=persona.read();
+    next.memory.embedding=shared.checked?null:memory.read();
+  }};
+}
+function retrievalPanel(group,response){
+  const compact=group==='compact',isPersona=group!=='memory';
+  const profile=values=>compact?values.persona.compact:values[group];
+  const cfg=profile(response.values),r=cfg.retrieval;
+  const title=compact?'精简单元化检索与转写':isPersona?'普通单元化检索':'记忆检索';
+  const panel=node('details',undefined,'card retrieval-panel');
+  const summary=node('summary',title+' · '+r.algorithm);
+  panel.append(summary,node('p',compact?'常驻目标优先保留身份、硬边界、有效状态和指定常驻项，这些内容可超出目标。其他默认人格条目超出后转为按需。转写正文总量取原文比例与总上限中较小值，短文至少允许单条额度（仍受总上限约束）。超限自动重试一次。':isPersona?'仅影响普通单元化。按需时优先选相关性高的条目，同分再比较优先级。':'先按匹配阈值筛选，再结合重要性、时间和分层上限排序。','muted'));
+  const status=response.retrieval_status?.[group];
+  if(status)panel.append(node('p','最近检索 '+status.mode+' · 候选 '+status.count+(status.fallback?' · 回退 BM25，原因 '+status.fallback:''),'muted'));
+  const fs=node('div',undefined,'fields');panel.append(fs);
+  const read=isPersona&&!compact&&selectField(fs,'普通单元读取方式',[{value:'all',label:'全部读取'},{value:'on_demand',label:'按需读取'}],cfg.read_mode);
+  const algorithm=selectField(fs,'检索算法',[{value:'bm25',label:'BM25'},{value:'bigram',label:'二元组'},{value:'embedding',label:'向量'},{value:'hybrid',label:'混合'}],r.algorithm);
+  function numeric(name,value,min,max,step=1){
+    const input=field(fs,name,value,'number');
+    Object.assign(input,{min,max,step,required:true});return input;
+  }
+  const limits=compact?{
+    resident_tokens:numeric('常驻目标（token）',cfg.resident_tokens,0,100000),
+    unit_tokens:numeric('转写单条正文上限（token）',cfg.unit_tokens,1,30000),
+    total_tokens:numeric('转写正文总上限（token）',cfg.total_tokens,1,100000),
+    compression_percent:numeric('转写保留原文比例（%）',cfg.compression_percent,1,100)
+  }:{};
+  const threshold=numeric('匹配阈值（0–1）',cfg.match_threshold,0,1,'any');
+  const limit=isPersona?numeric('按需单元上限',r.max_matches,1,200):numeric('记忆总条数上限',cfg.total_top_k,1,100);
+  const params={k1:numeric('BM25 词频饱和度 k1',r.k1,.01,10,'any'),b:numeric('BM25 长度归一化 b',r.b,0,1,'any'),
+    vector_limit:numeric('向量候选上限',r.vector_limit,1,200),vector_weight:numeric('混合检索向量权重',r.vector_weight,0,1,'any')};
+  function show(){
+    const a=algorithm.value;
+    params.k1.parentElement.hidden=params.b.parentElement.hidden=!['bm25','hybrid'].includes(a);
+    params.vector_limit.parentElement.hidden=!['embedding','hybrid'].includes(a);
+    params.vector_weight.parentElement.hidden=a!=='hybrid';
+  }
+  algorithm.addEventListener('change',show);show();
+  panel.append(button('保存'+title+'设置',async()=>{
+    const next=(await api('/config')).values,target=profile(next);
+    const number=input=>{if(!input.reportValidity())throw Error('请检查检索参数');return Number(input.value);};
+    target.retrieval.algorithm=algorithm.value;
+    for(const [key,input] of Object.entries(params))if(!input.parentElement.hidden)target.retrieval[key]=number(input);
+    target.match_threshold=number(threshold);
+    for(const [key,input] of Object.entries(limits))target[key]=number(input);
+    if(read)target.read_mode=read.value;
+    if(isPersona)target.retrieval.max_matches=number(limit);
+    else target.total_top_k=number(limit);
+    await api('/config','PUT',next);summary.textContent=title+' · '+algorithm.value;notice(title+'设置已保存。');
+  },'primary'));
+  return panel;
+}
+const personaModes={legacy:'A/soul',unitized:'单元化',compact:'精简单元化'};
+function unitSection(body,persona,info,kind,budget,changed){
   const help=node('details');help.append(node('summary','人设单元怎么用（必读）'));
   help.append(node('p','baseline：核心身份，至少一个，必须全局可见、无时效、不可被替代，也不会被预算裁掉；resident：长期设定；trait：性格/行为倾向；value：价值观与关系立场；speech：说话风格；boundary：硬边界；state：只在某场景或时间段有效的状态；event：剧情事件（正文用过去时写，避免被当成当前事实）。','muted'));
-  help.append(node('p','范围：global 或 scene:group / scene:private / scene:<raw_meta.scene 的自定义值>。知悉边界：只有包含 model 的单元才会进入 Prompt。优先级只影响同类型排序；证据/来源只用于审计，不会渲染，所以原话要写进正文。日常稳定设定留空生效/失效时间；临时状态才填时间。','muted'));
-  help.append(node('p','读取：全部模式拼接所有有效且可见的单元；按需模式必读 baseline、trait、speech、value、boundary，其余 resident/state/event 按当前输入匹配。先检查范围、知悉边界、状态、时效和替代关系，再决定读取。当前使用文字二元组匹配，不是 LLM 或向量语义检索。预算只统计字数并在超限时提示。A/soul 与单元化会分别统计；两者都超限会单独提示。总 Prompt 预算不足时回合会明确报错，而不是偷偷丢设定。','muted'));
+  help.append(node('p','范围：global 或 scene:group / scene:private / scene:<raw_meta.scene 的自定义值>。知悉边界：只有包含 model 的单元才会进入 Prompt。按需选取先看相关性，同分再看优先级；证据/来源只用于审计，不会渲染，所以原话要写进正文。日常稳定设定留空生效/失效时间；临时状态才填时间。','muted'));
+  help.append(node('p','普通单元可全读或按需。精简单元始终分层，默认保留身份和硬边界，状态按条件，性格、语言、价值观超过常驻目标后按需，关系、事件和示例按需。','muted'));
   body.append(help);
-  const capWarn=node('div');
-  if(info.over_legacy_cap)capWarn.append(node('p','A/soul 超限：'+info.legacy_chars+' 字 > '+info.persona_cap+' 字（仅提示，不裁切）','pill demo'));
-  if(info.over_unit_cap)capWarn.append(node('p','单元化单元超限：'+info.unit_chars+' 字 > '+info.unit_budget+' 字（仅提示，不裁切）','pill demo'));
-  if(info.over_all_caps)capWarn.append(node('p','A/soul 与单元化同时超限：请检查是否两套设定都过长。','pill demo'));
-  if(capWarn.childNodes.length)body.append(capWarn);
-  body.append(node('h3','人设单元'),node('p','按 scope（global 或 scene:…）、知悉边界、状态与时效过滤后全部拼接；不再按单元预算裁切。','muted'));
-  const holder=node('div');body.append(holder);
-  const editor=unitEditor(holder,info.units||[]);
-  const importer=card('LLM 转写导入单元','粘贴自然语言，或上传 UTF-8 文本。生成后在下方审核、编辑或删除，点击「保存人设」后才保存；模式需自行选择。使用核心模型。');
+  const holder=node('div',undefined,'stack');
+  const editor=unitEditor(holder,info.unit_sets[kind],kind==='compact',changed);
+  const importer=card('LLM 转写导入单元','辅助模型将所选资料转写为'+personaModes[kind]+'草稿。在下方审核后点击「保存人设」，生效模式由你选择。');
   const source=node('textarea');source.className='persona-text';source.setAttribute('aria-label','待转写的人设文本');
   const upload=node('input');upload.type='file';upload.multiple=true;upload.accept='.md,.txt,text/plain,text/markdown';upload.setAttribute('aria-label','导入人设文本文件');
   upload.addEventListener('change',async()=>{try{const parts=[];for(const f of upload.files)parts.push(new TextDecoder('utf-8',{fatal:true}).decode(await f.arrayBuffer()));source.value=parts.join('\n\n');}catch(e){notice('文件读取失败，请使用 UTF-8 文本。');}});
+  const origin=selectField(importer,'转写来源',[{value:'text',label:'粘贴或上传'},{value:'legacy',label:'已保存 A/soul'},{value:'unitized',label:'已保存普通单元'}],'legacy');
   importer.append(upload,source);
+  function showSource(){source.hidden=upload.hidden=origin.value!=='text';}
+  origin.addEventListener('change',showSource);showSource();
   const count=field(importer,'生成单元条数（留空由模型判断，1–200）','','number');count.min='1';count.max='200';count.step='1';
   count.setAttribute('data-persona-import-count','');
   importer.append(button('由 LLM 转写并导入待审核单元',async()=>{
-    if(!source.value.trim())throw Error('请填写待转写的人设文本');
+    if(origin.value==="text"&&!source.value.trim())throw Error('请填写待转写的人设文本');
     const n=count.value.trim()===''?null:Number(count.value);
     if(n!==null&&(!Number.isInteger(n)||n<1||n>200))throw Error('单元条数须为 1 到 200 的整数，或留空');
-    const result=await api('/personas/'+encodeURIComponent(persona.id)+'/transcribe','POST',{text:source.value,count:n});
+    const result=await api('/personas/'+encodeURIComponent(persona.id)+'/transcribe','POST',{text:source.value,count:n,source:origin.value,target:kind,source_version:info.source_version});
     if(editor.value.length+result.units.length>200)throw Error('合并后超过 200 个单元，请先删减现有单元或减少生成条数');
     editor.addDrafts(result.units);state.dirty=true;notice('已添加 '+result.units.length+' 个待审核单元，请在新增单元中编辑，审核后保存人设。');
   }));
-  holder.before(importer);
+  body.append(importer,holder);
   const query=field(body,'按需预览匹配文本','');
   const previewOut=node('div');const scene=field(body,'预览场景（如 private/group）',info.preview?.scene||'private');
   const preview=button('预览渲染',async()=>{
-    const result=await api('/personas/'+encodeURIComponent(persona.id)+'/preview','POST',{units:editor.value,query:query.value,read_mode:previewReadMode.value,scene:scene.value.trim()||'private',...(budget.value?{unit_budget:Number(budget.value)}:{})});
+    const result=await api('/personas/'+encodeURIComponent(persona.id)+'/preview','POST',{units:editor.value,persona_mode:kind,query:query.value,scene:scene.value.trim()||'private',...(budget.value?{unit_budget:Number(budget.value)}:{})});
     const render=result.render;const warnings=[];
-    if(result.over_legacy_cap)warnings.push('A/soul 超限 '+result.legacy_chars+' > '+result.persona_cap);
-    if(result.over_unit_cap)warnings.push('单元化超限 '+result.unit_chars+' > '+result.budget);
+    if(result.over_legacy_cap)warnings.push('A/soul 超限 '+result.legacy_tokens+' > '+result.persona_cap);
+    if(result.over_unit_cap)warnings.push('单元化超限 '+result.tokens+' > '+result.budget);
     if(result.over_all_caps)warnings.push('A/soul 与单元化同时超限');
-    previewOut.replaceChildren(node('p','渲染 '+render.text.length+' 字 / 单元预算 '+(result.budget??'不限')+' · 选用 '+render.unit_ids.length+' 单元 · 过滤 '+render.filtered.length+' · 裁剪 '+render.truncated.length+(warnings.length?' · '+warnings.join('；'):''),'muted'),node('pre','' +render.text),jsonBox({selected:render.unit_ids,filtered:render.filtered,truncated:render.truncated,render_hash:render.render_hash}));
+    previewOut.replaceChildren(node('p','渲染 '+render.text.length+' 字 · '+result.tokens+' token / 单元预算 '+(result.budget??'不限')+' · 选用 '+render.unit_ids.length+' 单元 · 过滤 '+render.filtered.length+' · 裁剪 '+render.truncated.length+(warnings.length?' · '+warnings.join('；'):''),'muted'),node('pre','' +render.text),jsonBox({selected:render.unit_ids,filtered:render.filtered,truncated:render.truncated,render_hash:render.render_hash}));
   });
   body.append(preview,previewOut);
-  body.append(button('保存人设',async()=>{
+  return {editor,source,count,origin,showSource};
+}
+function personaEditorBody(body,persona,info){
+  const fields=node('div',undefined,'fields');
+  const budget=field(fields,'单元预算（token，留空沿用全局）',info.unit_budget_override??'','number');
+  const trig=field(fields,'触发名字（逗号分隔）',(info.trigger_names||[]).join(','));
+  const mode=selectField(fields,'保存后生效的模式',Object.entries(personaModes).map(([value,label])=>({value,label})),info.persona_mode);
+  const sections={},units={},dirty=new Set();
+  function markEdited(){body.dataset.edited='true';state.dirty=true;}
+  fields.addEventListener('input',markEdited);
+  function section(kind){
+    const panel=node('details',undefined,'persona-section');
+    const title=node('summary');
+    const meta=node('span','','muted');
+    title.append(node('strong',personaModes[kind]),meta);
+    if(info.persona_mode===kind)title.append(node('span','生效中','pill'));
+    const content=node('div',undefined,'stack persona-content');
+    panel.append(title,content);body.append(panel);sections[kind]=panel;
+    if(kind==='legacy'){
+      meta.textContent=info.files.length+' 个文件 · '+info.legacy_tokens+' token';
+      return content;
+    }
+    meta.textContent=info.unit_sets[kind].length+' 个单元 · LLM 转写';
+    units[kind]=unitSection(content,persona,info,kind,budget,()=>{
+      dirty.add(kind);markEdited();
+      meta.textContent=units[kind].editor.value.length+' 个单元 · 未保存';
+    });
+  }
+  const legacy=section('legacy');
+  legacy.addEventListener('input',markEdited);
+  legacy.append(node('p','建议 A+soul ≤ '+info.recommended_persona_chars+' 字。精简模式按预算保留可选单元，其他模式超限会提示。必需内容超出总预算时回合会明确报错。user.md 属于聊天对象，不在这里编辑。','muted'));
+  if(info.ignored_files&&info.ignored_files.length)legacy.append(node('p','已忽略非人设文件：'+info.ignored_files.join('、')+'。user.md 属于聊天对象档案；角色行为约束请移回 A_/soul.md。','muted'));
+  const editors={};for(const f of info.files){const label=node('label',f.name);
+    const ta=node('textarea');ta.className='persona-text';ta.value=f.text;ta.setAttribute('aria-label',f.name);label.append(ta);
+    if(f.name==='soul.md')label.append(node('small','如需设置回复字数限制，请注明“仅限制原文”，以免影响附加输出。','muted'));
+    legacy.append(label);editors[f.name]=ta;}
+  section('unitized');section('compact');
+  const capWarn=node('div');
+  if(info.over_legacy_cap)capWarn.append(node('p','A/soul 超限：'+info.legacy_tokens+' token > '+info.persona_cap+' token（仅提示，不裁切）','pill demo'));
+  if(info.over_unit_cap)capWarn.append(node('p','单元化单元超限：'+info.unit_tokens+' token > '+info.unit_budget+' token（仅提示，不裁切）','pill demo'));
+  if(info.over_all_caps)capWarn.append(node('p','A/soul 与单元化同时超限：请检查是否两套设定都过长。','pill demo'));
+  if(capWarn.childNodes.length)body.append(capWarn);
+  body.append(fields,button('保存人设',async()=>{
+    const unit_sets={};
+    for(const kind of dirty){
+      const rows=units[kind].editor.value;
+      if(!rows.length||rows.some(u=>!u.text.trim())){
+        sections[kind].open=true;
+        throw Error(personaModes[kind]+'需保留核心身份，并填写每个单元的正文');
+      }
+      unit_sets[kind]=rows;
+    }
     const files=Object.fromEntries(Object.entries(editors).map(([name,area])=>[name,area.value]));
-    const trigger_names=trig.value.split(',').map(x=>x.trim()).filter(Boolean);
-    const units=editor.value;
-    // One save button covers the whole persona. Units are saved even in legacy mode,
-    // but the mode is never switched implicitly; only the explicit mode control does.
-    const saved=await api('/personas/'+encodeURIComponent(persona.id),'PUT',{files,trigger_names,persona_mode:mode.value,unit_budget:budget.value.trim()===''?'':Number(budget.value),...(units.length?{units}:{})});
-    // Keep this expanded editor mounted instead of collapsing the entire page.
-    const importText=source.value,importCount=count.value;
+    const trigger_names=trig.value.split(/[,，]/).map(x=>x.trim()).filter(Boolean);
+    const saved=await api('/personas/'+encodeURIComponent(persona.id),'PUT',{
+      files,trigger_names,source_version:info.source_version,persona_mode:mode.value,
+      unit_budget:budget.value.trim()===''?'':Number(budget.value),unit_sets
+    });
     body.replaceChildren();
-    personaEditorBody(body,persona,saved);
-    persona.updateMode(saved.persona_mode);
-    body.querySelector('[aria-label="待转写的人设文本"]').value=importText;
-    body.querySelector('[data-persona-import-count]').value=importCount;
-    if(mode.value==='unitized')notice('人设与 '+units.length+' 个单元已保存（单元化），下一轮生效。');
-    else if(units.length)notice('人设与 '+units.length+' 个单元已保存；当前仍是 A/soul 模式，单元不会参与渲染，切换到单元化后生效。');
-    else notice('人设已保存，下一轮生效。');
+    const fresh=personaEditorBody(body,persona,saved);
+    for(const kind of Object.keys(sections)){
+      fresh.sections[kind].open=sections[kind].open;
+      if(units[kind]){
+        for(const name of ['source','count','origin'])fresh.units[kind][name].value=units[kind][name].value;
+        fresh.units[kind].showSource();
+      }
+    }
+    delete body.dataset.edited;
+    state.dirty=!!document.querySelector('[data-edited]');
+    persona.modeLabel.textContent=personaModes[saved.persona_mode];
+    notice('人设已保存，下一轮使用 '+personaModes[saved.persona_mode]+'。');
   },'primary'));
+  return {sections,units};
 }
 async function subjectsPanel(host){
   const section=card('聊天对象档案 user.md','资料按聊天对象绑定，不属于任何角色；群聊默认按群+发言者隔离，昵称变更不改变归属。');
@@ -358,6 +526,7 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
   values.llm.providers.forEach(provider);
   models.append(button('＋ 添加提供商',()=>{provider({id:'provider-'+(list.children.length+1),model:'',base_url:'https://api.openai.com/v1',key_env:''});state.dirty=true;}));
   models.append(node('p','直接填写的密钥保存在本机 config.yaml 中，请妥善保管配置文件。日志会自动脱敏密钥。','muted'));
+  const embeddings=embeddingPanel(values);
   const settings=card('核心参数','同一用户跨会话共享身份；记忆、judge、主动开口等设置见对应管理页。');
   const fields=node('div',undefined,'fields');const refs={};
   const chatTimezone=field(fields,'对话时区（IANA，如 Asia/Shanghai）',values.timezone||'Asia/Shanghai');
@@ -366,6 +535,9 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
   const skipSelfImages=switchField(fields,'不解析自己的图片（仍计入上下文轮数）',values.media.skip_self_images);
   const imageCount=field(fields,'图片上下文数量（仅用户图片计数）',values.media.image_count,'number');
   const prefixes=field(fields,'触发前缀（逗号分隔）',values.trigger.prefixes.join(','));
+  const replyDelay=field(fields,'模拟回复延迟上限（秒）',values.trigger.reply_delay_s,'number');
+  replyDelay.min='0';replyDelay.step='any';
+  settings.append(node('p','触发回复后，在 0 到设定秒数之间随机等待，再开始主回复及后续插件动作。填 0 立即开始。','muted'));
   const timeout=field(fields,'模型超时（秒）',values.llm.timeout,'number');
   const blacklist=field(fields,'超时拉黑秒数',values.llm.blacklist_seconds,'number');
   const attempts=field(fields,'最多调用次数',values.llm.attempts,'number');settings.append(fields);settings.append(node('p','人设预算为固定提示值，不会自动扩容，也不会截断人设。长人设仍需足够的总预算，并为历史、动态上下文、工具及输出保留空间；预算采用区分中英文的 token 估计。','muted'));
@@ -377,6 +549,7 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
     let next;
     if(advancedChanged){next=JSON.parse(editor.value);}else{
       next=structuredClone(values);
+      embeddings.read(next);
       next.admins=adminIds();
       next.admin_commands=[...new Set(restricted().map(s=>s.replace(/^\//,'')))];
       next.timezone=chatTimezone.value.trim();
@@ -386,6 +559,8 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
       next.llm.primary='';
       next.llm.blacklist_seconds=Number(blacklist.value);
       for(const[k,input]of Object.entries(refs))next.budget[k]=Number(input.value);
+      if(!Number.isFinite(replyDelay.valueAsNumber)||replyDelay.valueAsNumber<0)throw Error('模拟回复延迟请填写非负秒数');
+      next.trigger.reply_delay_s=replyDelay.valueAsNumber;
       next.trigger.prefixes=prefixes.value.split(',').map(x=>x.trim()).filter(Boolean);
       // Trigger names live with each persona.
       next.llm.timeout=Number(timeout.value);next.llm.attempts=Number(attempts.value);
@@ -396,54 +571,32 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
     }
     await api('/config','PUT',next);state.dirty=false;await render();notice('配置已保存，新回合生效。');
   },'primary');
-  stack.addEventListener('input',()=>state.dirty=true);stack.append(models,settings,access,advanced,save);host.append(stack);commandPanel=refreshCommands;refreshCommands(response.plugin_revision);
+  stack.addEventListener('input',()=>state.dirty=true);stack.append(models,embeddings.panel,settings,access,advanced,save);host.append(stack);commandPanel=refreshCommands;refreshCommands(response.plugin_revision);
  },
  async personas(host){
   host.className='stack';personaCreateForm(host);
   const ps=await api('/personas');let def='';try{def=(await api('/personas/default')).default;}catch(e){def='';}
-  const top=card('默认人设');const fs=node('div',undefined,'fields');
+  const top=node('div',undefined,'card row between');const fs=node('div',undefined,'fields');
   const pick=selectField(fs,'默认人设',ps.map(p=>({value:p.id,label:p.name+' · '+p.id})),def);
   top.append(fs,button('保存默认人设',async()=>{const value=await api('/personas/default','PUT',{persona:pick.value});
   await render();notice('默认人设已更新为 '+value.default+'。');},'primary'));
   host.append(top);
-  const config=(await api('/config')).values;
-  const reading=card('单元读取方式','适用于所有单元化人设。抽取部分单元时，身份、性格、说话方式、价值观与边界常驻，长期设定、状态和事件根据当前输入匹配。');
-  const readMode=selectField(reading,'选择读取方式',[{value:'all',label:'读取全部单元'},{value:'on_demand',label:'抽取部分单元（保留常驻单元）'}],config.persona.read_mode);
-  readMode.dataset.unitReadMode='true';
-  const threshold=field(reading,'匹配阈值（0～1，越高选取越少；不影响常驻单元）',config.persona.match_threshold,'number');threshold.min=0;threshold.max=1;threshold.step=.01;
-  reading.append(button('保存单元读取设置',async()=>{const next=(await api('/config')).values;next.persona.read_mode=readMode.value;next.persona.match_threshold=Number(threshold.value);await api('/config','PUT',next);await render();notice('读取方式已保存，新回合生效。');},'primary'));
-  const modeCard=card('人设模式','每个人设独立选择「A/soul」或「单元化」。切换保存后从下一回合生效；切换为单元化前需要至少一个 baseline 单元。');
-  const modeList=node('div',undefined,'stack');
-  for(const p of ps){
-    const row=node('div',undefined,'row between');
-    const info=node('div');info.append(node('strong',p.name),node('span',' · '+p.id+' · '+(p.persona_mode==='unitized'?'单元化':'A/soul'),'muted'));
-    const setMode=async mode=>{await api('/personas/'+encodeURIComponent(p.id),'PUT',{persona_mode:mode});
-      notice('已切换为 '+(mode==='unitized'?'单元化':'A/soul')+'，下一回合生效。');await render();};
-    row.append(info,button('A/soul',()=>setMode('legacy'),p.persona_mode==='legacy'?'primary':''),button('单元化',()=>setMode('unitized'),p.persona_mode==='unitized'?'primary':''));
-    p.updateMode=value=>{
-      p.persona_mode=value;
-      info.lastElementChild.textContent=' · '+p.id+' · '+(value==='unitized'?'单元化':'A/soul');
-      row.children[1].classList.toggle('primary',value==='legacy');
-      row.children[2].classList.toggle('primary',value==='unitized');
-      p.modeLabel.textContent=value==='legacy'?'A/soul':'单元化';
-    };
-    modeList.append(row);
-  }
-  modeCard.append(modeList,reading);host.append(modeCard);
-  const grid=node('div',undefined,'grid');
+  const config=await api('/config');
+  host.append(retrievalPanel('persona',config),retrievalPanel('compact',config));
+  const grid=node('div',undefined,'stack');
   for(const p of ps){const d=document.createElement('details');
     d.className='card persona-card';
     const summary=document.createElement('summary');
     summary.append(node('strong',p.name),node('span',' · '+p.id+' · v'+p.version,'muted'));
     if(p.id===def)summary.append(node('span','默认','pill'));
-    p.modeLabel=node('span',p.persona_mode==='legacy'?'A/soul':'单元化','pill persona-mode');summary.append(p.modeLabel);
+    p.modeLabel=node('span',personaModes[p.persona_mode],'pill persona-mode');summary.append(p.modeLabel);
     if(p.over_recommended)summary.append(node('span','超出建议字数（可正常保存）','pill demo'));
-    d.append(summary);const body=node('div',undefined,'persona-body');d.append(body);
+    d.append(summary);const body=node('div',undefined,'persona-body stack');d.append(body);
     d.addEventListener('toggle',async()=>{if(!d.open||d.dataset.loaded)return;d.dataset.loaded='1';
       body.append(node('p','加载中…','muted'));
       try{const info=await api('/personas/'+encodeURIComponent(p.id));
         body.replaceChildren();personaEditorBody(body,p,info);
-      }catch(e){body.replaceChildren(node('p',e.message,'muted'));}});grid.append(d);}
+      }catch(e){delete d.dataset.loaded;body.replaceChildren(node('p',e.message,'muted'));}});grid.append(d);}
   host.append(grid);await subjectsPanel(host);},
  async plugins(host){
   host.className='stack';
@@ -620,6 +773,7 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
     else {
       promptCard.append(node('h3',packet.is_demo?'最近一次主回复演示请求（未连接真实模型）':'最近一次主回复请求'),node('p','回合 '+packet.turn_id+' · 按 messages 数组顺序排列；工具定义与 messages 并列。','muted'));
       function detail(key,label){const d=node('details');d.dataset.promptKey=key;d.open=openPromptNodes.has(key);d.append(node('summary',label));return d;}
+      promptCard.append(node('p','估算输入 · 消息 '+packet.structure.message_tokens+' token · 工具 '+packet.structure.tool_tokens+' token','muted'));
       for(const message of packet.structure.messages){const d=detail('message-'+message.index,'messages['+message.index+'] · '+message.role+' · 约 '+(message.estimated_tokens??'未知')+' tokens');
         for(const part of message.parts){const block=node('div',undefined,'card');block.append(node('strong',part.label),node('p','内容区间 '+part.start+'–'+part.end+' · 约 '+part.estimated_tokens+' tokens','muted'),node('pre',part.text));d.append(block);}
         if(!message.parts.length)d.append(node('pre',JSON.stringify(message.message.content,null,2)));
@@ -744,9 +898,13 @@ async function m2Context(host,onChange){
 function contextQuery(){return new URLSearchParams({conversation_key:m2State.conversation,actor_id:m2State.actor}).toString();}
 async function settingsEditor(host,section,title){
   const values=(await api('/config')).values;
+  const managed=section==='memory'?['embedding','retrieval','match_threshold','total_top_k']:[];
+  for(const key of managed)delete values[section][key];
   const c=card(title,'编辑此模块配置；保存后新回合生效，后台任务使用执行时的配置。');
   const editor=node('textarea');editor.className='config-json';editor.value=JSON.stringify(values[section],null,2);c.append(editor);
-  c.append(button('保存'+title,async()=>{const next=(await api('/config')).values;next[section]=JSON.parse(editor.value);await api('/config','PUT',next);notice('配置已保存。');},'primary'));host.append(c);
+  c.append(button('保存'+title,async()=>{const next=(await api('/config')).values;const edited=JSON.parse(editor.value);
+    for(const key of managed)edited[key]=next[section][key];
+    next[section]=edited;await api('/config','PUT',next);notice('配置已保存。');},'primary'));host.append(c);
 }
 function downloadJSON(value,name){const a=node('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
 // Four-layer memory management is defined in memory.js.

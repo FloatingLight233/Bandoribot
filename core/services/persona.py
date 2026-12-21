@@ -7,7 +7,8 @@ import tempfile
 import time
 import uuid
 import yaml
-from core.contracts import PersonaRender, PersonaText, PersonaUnit, digest, plain
+from core.services.token_estimator import estimate
+from core.contracts import PERSONA_UNIT_TYPES, PersonaRender, PersonaText, PersonaUnit, digest, plain
 
 # A/soul are immutable prompt content, not a startup-size gate. The active turn's
 # configured prompt budget is enforced by S5; unused large personas must still load.
@@ -17,7 +18,7 @@ MAX_TRIGGER_NAME_CHARS = 64
 MAX_UNITS = 200
 MAX_UNIT_TEXT = 20000
 MAX_UNIT_SCOPE = 200
-UNIT_TYPES = ('baseline', 'resident', 'trait', 'speech', 'value', 'boundary', 'state', 'event')
+UNIT_TYPES = PERSONA_UNIT_TYPES
 ALWAYS_READ_TYPES = frozenset({'baseline', 'trait', 'speech', 'value', 'boundary'})
 UNIT_TYPE_ORDER = {name: index for index, name in enumerate(UNIT_TYPES)}
 UNIT_STATUSES = ('active', 'revoked', 'superseded')
@@ -37,7 +38,7 @@ def normalize_unit(raw, index=0):
     if not isinstance(raw, dict):
         raise ValueError('人设单元必须是对象')
     allowed = {'id', 'type', 'text', 'label', 'scope', 'known_by', 'status', 'priority', 'source',
-               'evidence', 'valid_from', 'valid_to', 'supersedes', 'version', 'schema_version'}
+               'evidence', 'valid_from', 'valid_to', 'supersedes', 'version', 'schema_version', 'loading'}
     extra = set(raw) - allowed
     if extra:
         raise ValueError('人设单元包含未知字段: ' + ', '.join(sorted(map(str, extra))))
@@ -90,7 +91,10 @@ def normalize_unit(raw, index=0):
     version = raw.get('version', 1)
     if not isinstance(version, int) or not 1 <= version <= 1000000:
         raise ValueError('人设单元版本无效')
-    return PersonaUnit(id=unit_id, type=unit_type, text=text, label=label, scope=scope,
+    loading = raw.get('loading', 'default')
+    if loading not in ('default','always','match','condition'):
+        raise ValueError('无效的加载方式')
+    return PersonaUnit(loading=loading, id=unit_id, type=unit_type, text=text, label=label, scope=scope,
                        known_by=tuple(dict.fromkeys(known_by)), status=status,
                        priority=priority, source=source, evidence=tuple(evidence),
                        valid_from=times[0], valid_to=times[1], supersedes=supersedes,
@@ -187,6 +191,10 @@ def render_units(units, scene='', audience='model', now=None, budget=None):
     return text, tuple(unit.id for unit in kept), tuple(filtered), truncated, render_hash
 
 
+def unit_file(mode):
+    return 'persona_compact.json' if mode == 'compact' else 'persona_units.json'
+
+
 class PersonaRegistry:
     def __init__(self, root):
         self.root = Path(root)
@@ -226,7 +234,7 @@ class PersonaRegistry:
             if not isinstance(raw_aliases, list) or any(not isinstance(item, str) for item in raw_aliases):
                 raise ValueError('人设别名格式无效')
             mode = meta.get('persona_mode', 'legacy')
-            if mode not in ('legacy', 'unitized'):
+            if mode not in ('legacy', 'unitized', 'compact'):
                 raise ValueError('人设模式无效')
             files = sorted(folder.glob('A_*.md'))
             units = ()
@@ -243,11 +251,11 @@ class PersonaRegistry:
                     except (ValueError, TypeError):
                         units = ()
             else:
-                unit_path = folder / 'persona_units.json'
+                unit_path = folder / unit_file(mode)
                 if not unit_path.exists():
                     raise ValueError('单元化人设缺少 persona_units.json')
                 try:
-                    raw_units = json.loads(read('persona_units.json'))
+                    raw_units = json.loads(read(unit_path.name))
                 except ValueError:
                     raise ValueError('人设单元 JSON 无法解析') from None
                 units = normalize_units(raw_units)
@@ -284,6 +292,12 @@ class PersonaRegistry:
         """Per-persona unit budget override, else the configured default."""
         return self.metas.get(pid, {}).get('unit_budget', default)
 
+    def legacy_tokens(self,pid):
+        folder = self.folders.get(pid)
+        if not folder:
+            return 0
+        return estimate(''.join(p.read_text('utf8') for p in [*sorted(folder.glob('A_*.md')),folder/'soul.md'] if p.exists()))
+
     def legacy_chars(self, pid):
         """Length of the legacy A_*.md + soul.md content, even in unitized mode."""
         folder = self.folders.get(pid)
@@ -310,7 +324,7 @@ class PersonaRegistry:
         alias = alias or store.binding('tenant', conv.tenant_id) or default
         return self.resolve(alias)
 
-    def render(self, persona, scene='', audience='model', now=None, budget=None, query='', read_mode='all', match_threshold=.15):
+    def render(self, persona, scene='', audience='model', now=None, budget=None, query='', read_mode='all', match_threshold=.15, algorithm='bigram', embedding=None, scope='', previous='', retrieval=None, resident_tokens=256):
         """Render one persona snapshot. Legacy personas ignore scene/time."""
         if read_mode not in ('all', 'on_demand'):
             raise ValueError('人设读取方式必须为 all 或 on_demand')
@@ -318,31 +332,57 @@ class PersonaRegistry:
             return PersonaRender(persona.id, persona.name, persona.version, 'legacy', persona.text,
                                  scene=scene,
                                  render_hash=digest(['legacy', persona.id, persona.version, persona.text]))
+        from core.services.retrieval import score
         units = persona.units
         initial_filtered = ()
-        if read_mode == 'on_demand':
-            _, effective_ids, initial_filtered, _, _ = render_units(units, scene=scene, audience=audience, now=now, budget=budget)
-            units = tuple(u for u in units if u.id in effective_ids)
         unselected = []
-        if read_mode == 'on_demand':
-            def grams(text):
-                text = re.sub(r'\s+', '', text.casefold())
-                return {text[i:i+2] for i in range(max(0, len(text)-1))}
-            # Scene already filters scope; it must not dilute short user queries.
-            query_terms = grams(query)
-            selected = []
-            for unit in units:
-                terms = grams(unit.text + unit.label)
-                score = len(query_terms & terms) / max(1, len(query_terms))
-                if unit.type in ALWAYS_READ_TYPES or score >= match_threshold:
-                    selected.append(unit)
+        clipped = []
+        compact = persona.persona_mode == 'compact'
+        if compact or read_mode == 'on_demand':
+            _, ids, initial_filtered, _, _ = render_units(units, scene, audience, now, budget)
+            eligible = [u for u in units if u.id in ids]
+            selected, optional, defaults = [], [], []
+            for u in eligible:
+                mode = u.loading if compact else 'default'
+                if u.type == 'baseline' or mode in ('always', 'condition'):
+                    selected.append(u)
+                elif mode == 'match' or (u.type not in ALWAYS_READ_TYPES and not (compact and u.type == 'state')):
+                    optional.append(u)
+                elif compact and u.type in ('trait', 'speech', 'value'):
+                    defaults.append(u)
                 else:
-                    unselected.append(unit.id)
+                    selected.append(u)
+
+            def unit_cost(unit):
+                return estimate(f'[{unit.type}]\n{unit.text}\n\n')
+
+            # Keep explicit pins and hard boundaries intact. Overflow can still match.
+            free = max(0, min(resident_tokens, budget or resident_tokens) - sum(map(unit_cost, selected)))
+            for u in sorted(defaults, key=lambda item: (-item.priority, item.id)):
+                cost = unit_cost(u)
+                if cost <= free:
+                    selected.append(u)
+                    free -= cost
+                else:
+                    optional.append(u)
+            scores = score(query, {u.id:u.label+' '+u.text for u in optional}, algorithm, embedding, scope, previous, retrieval)
+            remaining = (budget or 1000000) - sum(map(unit_cost, selected))
+            match_count = 0
+            for u in sorted(optional, key=lambda u:(-scores.get(u.id,0),-u.priority,u.id)):
+                cost = unit_cost(u)
+                if scores.get(u.id,0) < match_threshold:
+                    unselected.append(u.id)
+                elif (compact and cost > remaining) or match_count >= (retrieval or {}).get('max_matches', 4):
+                    clipped.append(u.id)
+                else:
+                    selected.append(u)
+                    match_count += 1
+                    remaining -= cost
             units = tuple(selected)
         text, unit_ids, filtered, truncated, render_hash = render_units(
             units, scene=scene, audience=audience, now=now, budget=budget)
-        return PersonaRender(persona.id, persona.name, persona.version, 'unitized', text,
-                             unit_ids=unit_ids, filtered=tuple(initial_filtered) + tuple(filtered) + tuple((uid, 'match.below_threshold') for uid in unselected), truncated=truncated,
+        return PersonaRender(persona.id, persona.name, persona.version, persona.persona_mode, text,
+                             unit_ids=unit_ids, filtered=tuple(initial_filtered) + tuple(filtered) + tuple((uid, 'match.below_threshold') for uid in unselected), truncated=tuple(clipped)+tuple(truncated),
                              scene=scene, render_hash=render_hash)
 
     def listing(self):
@@ -358,7 +398,7 @@ class PersonaRegistry:
                 'recommended_persona_chars': RECOMMENDED_PERSONA_CHARS,
                 'over_recommended': len(persona.text) > RECOMMENDED_PERSONA_CHARS}
 
-    def create(self, name, files, trigger_names=None, pid=None, *, units=None):
+    def create(self, name, files, trigger_names=None, pid=None, *, units=None, mode='unitized'):
         if not isinstance(name,str) or not name.strip() or len(name)>64 or any(ord(c)<32 for c in name):
             raise ValueError('人设名称应为 1–64 个字符')
         name=name.strip()
@@ -367,6 +407,8 @@ class PersonaRegistry:
         self.reload()
         if pid in self.aliases or name in self.aliases or (self.root/pid).exists():raise ValueError('人设名称或 ID 已存在')
         if units is not None:
+            if mode not in ('unitized','compact'):
+                raise ValueError('无效的单元模式')
             normalize_units(units)
             imported = {}
         else:
@@ -395,8 +437,8 @@ class PersonaRegistry:
             for filename,text in imported.items():(staging/filename).write_bytes(text.encode('utf-8'))
             meta={'id':pid,'name':name,'version':'1.0.0','aliases':[],'trigger_names':triggers,'files':sorted(imported)}
             if units is not None:
-                meta['persona_mode'] = 'unitized'
-                (staging/'persona_units.json').write_text(json.dumps(units, ensure_ascii=False), 'utf-8')
+                meta['persona_mode'] = mode
+                (staging/unit_file(mode)).write_text(json.dumps(units, ensure_ascii=False), 'utf-8')
             (staging/'persona.yaml').write_text(yaml.safe_dump(meta,allow_unicode=True,sort_keys=False),'utf-8')
             staging.rename(self.root/pid)
         finally:
@@ -406,7 +448,7 @@ class PersonaRegistry:
         self.reload()
         return self.details(pid)
 
-    def details(self, pid, unit_budget=None, persona_cap=None, read_mode='all', match_threshold=.15):
+    def details(self, pid, unit_budget=None, persona_cap=None, read_mode='all', match_threshold=.15, compact_config=None):
         if pid not in self.personas:
             raise ValueError('未知人设')
         folder = self.folders[pid]
@@ -421,19 +463,30 @@ class PersonaRegistry:
         now = time.time()
         override = self.metas[pid].get('unit_budget')
         effective = None
-        if persona.persona_mode == 'unitized':
+        if persona.persona_mode != 'legacy':
             effective = override if override is not None else unit_budget
-        preview = self.render(persona, scene='', audience='model', now=now, budget=effective,
+        profile = compact_config if compact_config and persona.persona_mode == 'compact' else {}
+        match_threshold = profile.get('match_threshold', match_threshold)
+        preview = self.render(persona, resident_tokens=profile.get('resident_tokens', 256),
+                              retrieval=profile.get('retrieval'), scene='', audience='model', now=now, budget=effective,
                               read_mode=read_mode, match_threshold=match_threshold)
         legacy_chars = self.legacy_chars(pid)
         unit_chars = sum(len(unit.text) for unit in persona.units) if persona.units else 0
-        over_legacy = bool(legacy_chars and persona_cap and legacy_chars > persona_cap)
-        over_unit = bool(persona.persona_mode == 'unitized' and unit_chars and effective
-                         and unit_chars > effective)
+        legacy_tokens = self.legacy_tokens(pid)
+        unit_tokens = estimate(preview.text) if persona.persona_mode!='legacy' else 0
+        over_legacy = bool(persona_cap and legacy_tokens > persona_cap)
+        over_unit = bool(effective and unit_tokens > effective)
         known = {path.name for path in folder.glob('A_*.md')} | {'soul.md', 'persona.yaml',
-                                                                 'persona_units.json'}
+                                                                 'persona_units.json','persona_compact.json'}
         ignored = sorted(path.name for path in folder.iterdir() if path.is_file() and path.name not in known)
-        return {'id': persona.id, 'name': persona.name, 'version': persona.version,
+        drafts = {}
+        for mode in ('compact', 'unitized'):
+            path = folder / unit_file(mode)
+            try:
+                drafts[mode] = plain(normalize_units(json.loads(path.read_text('utf8')))) if path.exists() else []
+            except ValueError:
+                drafts[mode] = []
+        return {'unit_sets': drafts, 'source_version': digest([drafts, sorted((p.name,p.read_text('utf8')) for p in folder.glob('*.md') if p.name.startswith('A_') or p.name=='soul.md')]), 'id': persona.id, 'name': persona.name, 'version': persona.version,
                 'persona_mode': persona.persona_mode,
                 'read_mode': read_mode, 'match_threshold': match_threshold,
                 'units': [plain(unit) for unit in persona.units],
@@ -441,7 +494,7 @@ class PersonaRegistry:
                 'files': files, 'max_persona_chars': MAX_PERSONA_CHARS,
                 'unit_budget': effective, 'unit_budget_override': override,
                 'persona_cap': persona_cap,
-                'legacy_chars': legacy_chars, 'unit_chars': unit_chars,
+                'legacy_chars': legacy_chars, 'unit_chars': unit_chars, 'unit_tokens':unit_tokens, 'legacy_tokens':legacy_tokens,
                 'over_legacy_cap': over_legacy, 'over_unit_cap': over_unit,
                 'over_all_caps': over_legacy and over_unit,
                 'ignored_files': ignored,
@@ -450,7 +503,7 @@ class PersonaRegistry:
                 **self.length_info(persona)}
 
     def save(self, pid, files=None, trigger_names=None, persona_mode=None, units=None,
-             unit_budget=None):
+             unit_budget=None, unit_sets=None):
         if pid not in self.personas:
             raise ValueError('未知人设')
         files = {} if files is None else files
@@ -460,15 +513,24 @@ class PersonaRegistry:
         allowed = ({p.name for p in folder.glob('A_*.md')} or {'A_persona.md'}) | {'soul.md'}
         if any(name not in allowed for name in files):
             raise ValueError('不支持的人设文件')
-        if persona_mode is not None and persona_mode not in ('legacy', 'unitized'):
+        if persona_mode is not None and persona_mode not in ('legacy', 'unitized', 'compact'):
             raise ValueError('人设模式无效')
-        normalized = normalize_units(units) if units is not None else None
+        if unit_sets is None:
+            unit_sets = {}
+        if not isinstance(unit_sets, dict) or set(unit_sets) - {'unitized', 'compact'}:
+            raise ValueError('无效的单元集')
+        if units is not None:
+            if unit_sets:
+                raise ValueError('请勿同时提交 units 和 unit_sets')
+            mode = persona_mode or self.metas[pid].get('persona_mode')
+            unit_sets = {'compact' if mode == 'compact' else 'unitized': units}
+        normalized_sets = {mode: normalize_units(rows) for mode, rows in unit_sets.items()}
         clear_budget = unit_budget == ''
         if unit_budget is not None and not clear_budget and (
                 isinstance(unit_budget, bool) or not isinstance(unit_budget, int)
                 or not 1 <= unit_budget <= 1000000):
             raise ValueError('单元预算无效')
-        if not files and trigger_names is None and persona_mode is None and normalized is None and unit_budget is None:
+        if not files and trigger_names is None and persona_mode is None and not normalized_sets and unit_budget is None:
             raise ValueError('没有可保存的修改')
         for name, text in files.items():
             if not isinstance(text, str) or '\x00' in text:
@@ -491,7 +553,7 @@ class PersonaRegistry:
             if len(clean_trigger) > MAX_TRIGGER_NAMES:
                 raise ValueError('触发名字过多')
         meta = dict(self.metas[pid])
-        if persona_mode == 'unitized' and normalized is None and not (folder / 'persona_units.json').exists():
+        if persona_mode in ('compact','unitized') and persona_mode not in normalized_sets and not (folder / unit_file(persona_mode)).exists():
             raise ValueError('切换到单元化模式前需提供人设单元')
         if persona_mode is not None:
             # Saving units never changes the mode implicitly; only an explicit mode
@@ -519,8 +581,8 @@ class PersonaRegistry:
             if not any(text.strip() for text in files.values()):
                 raise ValueError('请填写 A/soul 人设内容')
             plan.setdefault(folder / 'A_persona.md', b'')
-        if normalized is not None:
-            plan[folder / 'persona_units.json'] = json.dumps(
+        for mode, normalized in normalized_sets.items():
+            plan[folder / unit_file(mode)] = json.dumps(
                 [{k: v for k, v in plain(unit).items() if k != 'schema_version'} for unit in normalized],
                 ensure_ascii=False, indent=2).encode('utf-8')
         if meta != self.metas[pid]:

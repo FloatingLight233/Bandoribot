@@ -3,7 +3,8 @@ import inspect
 import json
 import re
 import unicodedata
-from copy import copy
+from copy import copy, deepcopy
+from jsonschema import Draft202012Validator, ValidationError
 from dataclasses import replace
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -33,17 +34,21 @@ class TaskPort:
         return self._service.listing(self._service.principal(self._ctx))
 
 
+PLUGIN_USAGE = 'list | show <插件ID> | enable/disable <插件ID> | reload | set <插件ID> <字段> <JSON值>'
+
+
 class CommandService:
     def __init__(self, runtime):
         self.runtime = runtime
-        self.validate(runtime.plugins.capabilities)
+        self._registry = dict(runtime.plugins.capabilities)
+        self._entries = self.validate(self._registry)
         runtime.store.db.execute('CREATE TABLE IF NOT EXISTS command_executions(input_key TEXT PRIMARY KEY,result TEXT NOT NULL)')
         if 'fallback' not in {r['name'] for r in runtime.store.db.execute('PRAGMA table_info(command_executions)')}:
             runtime.store.db.execute("ALTER TABLE command_executions ADD COLUMN fallback TEXT NOT NULL DEFAULT ''")
 
     @staticmethod
     def validate(capabilities):
-        names = {'help', 'persona', 'task'}
+        names = {'help', 'persona', 'task', 'plugin'}
         result = {}
         for key, factory in capabilities.items():
             if not key.startswith('command:'): continue
@@ -58,38 +63,42 @@ class CommandService:
                 names.add(name); result[name] = (spec, handler)
         return result
 
-    def catalog(self):
+    def catalog(self, requested=None):
         restricted = {s.lstrip('/') for s in self.runtime.config.values['admin_commands']}
-        descriptions = {'help': '指令帮助', 'persona': 'list 或 [会话ID] <人设名称、ID 或 reset>（指定会话仅限管理员）',
+        descriptions = {'plugin': PLUGIN_USAGE, 'help': '指令帮助', 'persona': 'list 或 [会话ID] <人设名称、ID 或 reset>（指定会话仅限管理员）',
                         'task': '<自然语言描述> — 强制创建任务\n/task list | show <ID> | pause/resume/cancel <ID>\n/task update <ID> <自然语言修改要求>\n/task discard — 放弃当前待补充请求'}
         entries = {name: ({'description': desc}, None) for name, desc in descriptions.items()}
-        entries.update(self.validate(self.runtime.plugins.capabilities))
+        entries['plugin'][0]['admin'] = True
+        registry = self.runtime.plugins.capabilities
+        if registry != self._registry:
+            self._entries = self.validate(registry)
+            self._registry = dict(registry)
+        entries.update(self._entries)
         locked = {spec.get('_canonical', name) for name, (spec, _) in entries.items() if name in restricted or spec.get('admin')}
-        return {name: ({**spec, '_required': bool(spec.get('admin')), 'admin': spec.get('_canonical', name) in locked}, fn) for name, (spec, fn) in entries.items()}
+        return {name: ({**spec, '_required': bool(spec.get('admin')), 'admin': spec.get('_canonical', name) in locked}, fn) for name, (spec, fn) in entries.items() if requested is None or name==requested}
 
     def pending(self, ctx, payload):
         ctx.state.setdefault('command_pending_ops', []).append(dict(
             owner=self.runtime.tasks.principal(ctx)['id'], conversation=ctx.conversation.key, payload=payload))
 
-    def command_text(self, message, ctx):
-        """Commands must start the text or immediately follow bot addressing."""
+    @staticmethod
+    def command_text(message, ctx, personas=()):
+        """Require an address even in private conversations."""
         text=message.text.strip()
         if message.modality=='audio_transcription':return text
         masked=re.sub(r'```[\s\S]*?(?:```|$)|`[^`\n]*`|“[^”]*”|「[^」]*」|‘[^’]*’|"[^"\n]*"|https?://\S+|(?m:^[ \t]*>[^\n]*)',
                       lambda match:' '*len(match.group()),text)
-        prefixes=set(ctx.config.values['trigger']['prefixes'])
-        triggers={*ctx.persona.trigger_names,*prefixes}
+        triggers=ctx.persona.trigger_names or ctx.persona.aliases or (ctx.persona.name,)
         names={ctx.persona.name,*ctx.persona.aliases,*ctx.persona.trigger_names}
         tokens={t for t in triggers if t}
         tokens.update('@'+n for n in names if n)
-        bot_ids={ctx.config.values['bot_user_id'],str(ctx.raw.raw_meta.get('self_id',''))}
+        bot_ids={str(ctx.raw.raw_meta.get('self_id') or '')} - {''}
         names.update(bot_ids)
         tokens.update('@'+n for n in bot_ids if n)
         def separator(char):
             return char.isspace() or char in "～~" or (unicodedata.category(char).startswith('P') and char not in '/`\"\'“”‘’「」『』>')
         for found in re.finditer(r'/[A-Za-z0-9_:-]+(?=\s|$)',masked):
             offset=found.start()
-            if offset==0:return text
             end=offset
             ends=[end]
             while end and separator(text[end-1]):
@@ -99,8 +108,7 @@ class CommandService:
                 for end in ends:
                     start=end-len(token)
                     if start>=0 and text[start:end].casefold()==token.casefold() and masked[start:end]==text[start:end]:
-                        if token in prefixes and token not in ctx.persona.trigger_names and text[:start].strip():continue
-                        if start and token[0].isascii() and token[0].isalnum() and (text[start-1].isascii() and (text[start-1].isalnum() or text[start-1]=='_')):continue
+                        if start and token[0].isalnum() and (text[start-1].isalnum() or text[start-1]=='_'):continue
                         return text[offset:]
             # Textual @ mentions may include a space after @; accept full-width @ too.
             for name in sorted(names,key=len,reverse=True):
@@ -122,10 +130,26 @@ class CommandService:
                     adjusted=position-(len(prefix)-len(prefix.lstrip()))
                     if adjusted<=offset and all(separator(c) for c in text[max(0,adjusted):offset]):
                         return text[offset:]
+            # Do not search an unaddressed command's arguments for another command.
+            if not text[:offset].strip() or text[:offset].strip() in ctx.config.values['trigger']['prefixes']:
+                ctx.state['unaddressed_command'] = True
+                return None
+            for other in personas:
+                if other.id == ctx.persona.id:
+                    continue
+                addresses = (other.name, *other.aliases, *other.trigger_names)
+                if any(masked[:end].casefold().endswith(n.casefold()) for n in addresses if n for end in ends):
+                    ctx.state['unaddressed_command'] = True
+                    return None
+            ctx.state['embedded_command'] = True
+            return None
         return None
 
     async def dispatch(self, message, ctx):
-        command_text=self.command_text(message,ctx)
+        command_text=self.command_text(message,ctx,self.runtime.personas.personas.values())
+        if command_text is None and (ctx.state.get('unaddressed_command') or ctx.state.get('embedded_command')):
+            # Never consume another core's command as a pending task clarification.
+            return None
         if command_text is not None and command_text!=message.text.strip():
             ctx.trace.append({'event':'command.extract','original':message.text,'command_text':command_text})
             message=replace(message,text=command_text)
@@ -184,7 +208,7 @@ class CommandService:
         existing = self.runtime.store.db.execute('SELECT payload FROM command_pending WHERE owner=? AND conversation=?',
                                                 (who['id'], ctx.conversation.key)).fetchone()
         if not allow_command or not text.startswith('/'):
-            if existing and not who['admin'] and self.catalog()['task'][0]['admin']:
+            if existing and not who['admin'] and self.catalog('task')['task'][0]['admin']:
                 return '此命令仅限管理员'
             if existing:
                 pending = json.loads(existing[0])
@@ -198,7 +222,7 @@ class CommandService:
         old_intents = list(ctx.state.get('task_intents', []))
         old_pending = list(ctx.state.get('command_pending_ops', []))
         try:
-            commands = self.catalog()
+            commands = self.catalog(None if name=='help' else name)
             entry = commands.get(name)
             if entry and entry[0]['admin'] and not who['admin']:
                 raise PublicError('此命令仅限管理员')
@@ -237,6 +261,7 @@ class CommandService:
                     raise PublicError('未知人设，请使用 /persona list 查看可用人设')
                 ctx.state['persona_binding'] = persona
                 return prefix + '已切换为' + persona.name + '，下一轮生效。'
+            if name == 'plugin': return self.plugin(argument)
             if name == 'task': return await self.task(argument, ctx)
             if entry:
                 spec, fn = entry
@@ -254,6 +279,60 @@ class CommandService:
             ctx.state['task_intents'],ctx.state['command_pending_ops']=old_intents,old_pending
             ctx.trace.append({'event': 'command.error', 'name': name, 'error': safe_error(exc)})
             return '指令执行失败，请检查参数或查看 trace。'
+
+    def plugin(self, argument):
+        runtime = self.runtime
+        items = {item['id']: item for item in runtime.plugins.items}
+        parts = argument.split(maxsplit=3)
+        def summary(item):
+            pid = item['id']
+            failed = runtime.kernel.failures[(runtime.plugins.generation, pid)] >= 3
+            state = '已熔断' if failed else ('已启用' if item['state'] == 'enabled' else '已停用')
+            return f"{pid} · {item['name']} {item['version']} · {state}"
+
+        if not parts or parts == ['list']:
+            return '\n'.join(map(summary, items.values())) or '未发现插件。'
+        if parts == ['reload']:
+            runtime.update_config(deepcopy(runtime.config.values), force_reload=True)
+            return f'已重载当前核心全部插件，版本 {runtime.plugins.generation}。'
+        if not (len(parts) == 2 and parts[0] in ('show', 'enable', 'disable')
+                or len(parts) == 4 and parts[0] == 'set'):
+            return '用法：/plugin ' + PLUGIN_USAGE
+        op, pid = parts[:2]
+        if pid not in items:
+            raise PublicError('未知插件，请用 /plugin list 查询插件 ID。')
+        item = items[pid]
+        schema = item.get('config_schema') or {}
+        fields = schema.get('properties', {})
+        if op == 'show':
+            return summary(item) + '\n' + item['description'] + '\n配置字段：' + ('、'.join(fields) or '无')
+
+        values = deepcopy(runtime.config.values)
+        setting = values['plugins'].setdefault(pid, {'enabled': False, 'config': {}})
+        path = ['config', parts[2]] if op == 'set' else ['enabled']
+        if op == 'set':
+            key = parts[2]
+            if key not in fields:
+                raise PublicError('未知配置字段，请用 /plugin show 查询。')
+            try:
+                value = json.loads(parts[3])
+                json.dumps(value, allow_nan=False)
+                Draft202012Validator(schema).validate({**item['config'], key: value})
+            except (ValueError, ValidationError):
+                raise PublicError('值必须是符合插件配置要求的 JSON。')
+            setting.setdefault('config', {})[key] = value
+            result = f'已更新 {pid} 的 {key}。'
+        else:
+            setting['enabled'] = op == 'enable'
+            result = ('已启用 ' if setting['enabled'] else '已停用 ') + pid
+        workspace = runtime.workspace
+        revision = workspace.config.shared_revision if workspace else None
+        runtime.update_config(values, plugin_id=pid)
+        shared = bool(workspace and workspace.config.shared_revision != revision)
+        if shared:
+            result += '\n共享配置已变更，已通知其他核心重载插件。'
+        runtime.store.audit('plugin.update', {'id': pid, 'operation': op, 'field': path[-1], 'shared': shared})
+        return result
 
     async def task(self, argument, ctx):
         service, who = self.runtime.tasks, self.runtime.tasks.principal(ctx)

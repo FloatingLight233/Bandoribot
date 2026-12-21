@@ -240,22 +240,20 @@ class M2Storage:
                 raise ValueError('Group-shared session memory cannot have actor_id')
 
     def memory_revision(self, item_id):
-        if self.core_id is None:
-            return 0
-        row = self.db.execute('SELECT revision FROM shared.memory_edits WHERE id=?', (item_id,)).fetchone()
+        table = self._table('memory_edits')
+        row = self.db.execute(f'SELECT revision FROM {table} WHERE id=?', (item_id,)).fetchone()
         return row[0] if row else 0
 
     def _memory_deleted(self, item_id):
-        if self.core_id is None:
-            return False
-        row = self.db.execute('SELECT deleted FROM shared.memory_edits WHERE id=?', (item_id,)).fetchone()
+        table = self._table('memory_edits')
+        row = self.db.execute(f'SELECT deleted FROM {table} WHERE id=?', (item_id,)).fetchone()
         return bool(row and row[0])
 
     def _bump_memory_revision(self, item_id, *, deleted=0):
-        if self.core_id is None:
-            return
-        self.db.execute('''INSERT INTO shared.memory_edits(id,revision,deleted) VALUES(?,1,?)
-            ON CONFLICT(id) DO UPDATE SET revision=revision+1, deleted=excluded.deleted''', (item_id, deleted))
+        table = self._table('memory_edits')
+        self.db.execute(f'INSERT INTO {table}(id,revision,deleted) VALUES(?,1,?) '
+                        'ON CONFLICT(id) DO UPDATE SET revision=revision+1, deleted=excluded.deleted',
+                        (item_id, deleted))
 
     def _delete_memory_row(self, item_id):
         self.db.execute(f'DELETE FROM {self._table("memories")} WHERE id=?', (item_id,))
@@ -272,6 +270,22 @@ class M2Storage:
         content_hash = memory_content_hash(item.content)
         table = self._table('memories')
         duplicate = self.db.execute(f'SELECT id FROM {table} WHERE owner_key=? AND content_hash=?', (owner, content_hash)).fetchone()
+        if not manual and not item.supersedes:
+            from core.services.memory_confirmation import confirmation
+            candidates = [MemoryItem(**json.loads(r[0])) for r in self.db.execute(
+                f'SELECT payload FROM {table} WHERE owner_key=? AND audience=? AND kind=?',
+                (owner,item.audience,item.kind))]
+            replaced = {m.supersedes for m in candidates}
+            for old in candidates:
+                if not old or old.id in replaced:
+                    continue
+                confirmed = confirmation(old,item)
+                if confirmed is not None:
+                    if confirmed == old:
+                        return old.id
+                    item = confirmed
+                    content_hash = memory_content_hash(item.content)
+                    break
         if duplicate and duplicate[0] != item.id:
             if item.supersedes == duplicate[0]:
                 # Serialize ownership-preserving replacement inside the caller transaction.
@@ -305,9 +319,6 @@ class M2Storage:
         return item.id
 
     def memory_delete(self, item_id):
-        if self.core_id is None:
-            self.db.execute(f'DELETE FROM {self._table("memories")} WHERE id=?', (item_id,))
-            return
         from contextlib import nullcontext
         with (nullcontext() if self.db.in_transaction else self.transaction()):
             self._delete_memory_row(item_id)

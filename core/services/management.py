@@ -86,7 +86,7 @@ class Management:
         memory = self.settings()
         half_life = float((memory.get('decay_half_life_by_kind') or {}).get(
             item.kind, memory.get('decay_half_life_days', 180))) * 86400.0
-        age = max(0.0, self.runtime.memory.now() - (item.created_at or self.runtime.memory.now()))
+        age = max(0.0, self.runtime.memory.now() - (item.last_confirmed_at or item.created_at or self.runtime.memory.now()))
         decay = 2 ** (-age / max(1.0, half_life))
         if item.pinned:
             decay = max(decay, float(memory.get('pinned_decay_floor', 1.0)))
@@ -214,6 +214,16 @@ class Management:
             item = replace(item, content=self._validate(item))
         else:
             item = self._build(body)
+            from core.services.memory_confirmation import confirmation
+            candidates = await self._items()
+            superseded = {m.supersedes for m in candidates}
+            for existing in candidates:
+                if existing.id in superseded:
+                    continue
+                confirmed = confirmation(existing,item)
+                if confirmed is not None:
+                    item = replace(confirmed,last_confirmed_at=max(confirmed.last_confirmed_at,item.created_at))
+                    break
         await self._check_supersedes(item)
         result = await self._write([item], manual=True)
         fresh = await self._get(item.id) or item

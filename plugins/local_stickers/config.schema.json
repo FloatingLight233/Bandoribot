@@ -3,10 +3,11 @@
   "title": "本地表情包",
   "additionalProperties": false,
   "properties": {
+    "collect": {"type":"boolean","title":"后台收藏白名单用户的有趣表情包","default":true},
     "channels": {"type":"string","title":"输出通道（逗号分隔，* 全部）","default":"*"},
     "whitelist_groups": {"type":"string","title":"群聊 ID 白名单（逗号分隔，* 全部，空为禁用）","default":""},
     "whitelist_users": {"type":"string","title":"私聊用户 ID 白名单（Web 为 local，* 全部，空为禁用）","default":"local"},
     "directory": {"type":"string","title":"素材目录（绝对路径或相对插件目录）","default":"stickers","minLength":1},
-    "willingness": {"type":"integer","title":"发送意愿（模型选中后的发送概率，0–100%）","minimum":0,"maximum":100,"default":50}
+    "willingness": {"type":"integer","title":"发送意愿（允许模型选择前的抽样概率，0–100%）","minimum":0,"maximum":100,"default":50}
   }
 }

@@ -38,6 +38,7 @@ class SQLiteStore(M2Storage):
         else:
             self.shared_path = None
         self.db.executescript('''
+        CREATE TABLE IF NOT EXISTS memory_edits(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS conversations(key TEXT PRIMARY KEY, title TEXT, created_at REAL);
         CREATE TABLE IF NOT EXISTS turns(turn_id TEXT PRIMARY KEY, conversation_key TEXT, input_key TEXT UNIQUE,
           outcome TEXT, result TEXT, trace TEXT, created_at REAL);
@@ -83,6 +84,7 @@ class SQLiteStore(M2Storage):
                     if not existing and not edits:
                         self.db.execute('''INSERT OR IGNORE INTO shared.memories
                             SELECT id,owner_key,tenant_id,layer,persona_id,person_id,conversation_key,actor_id,audience,kind,content_hash,payload FROM main.memories''')
+                        self.db.execute('INSERT OR IGNORE INTO shared.memory_edits SELECT * FROM main.memory_edits')
                         self.db.execute('INSERT OR IGNORE INTO shared.account_links SELECT * FROM main.account_links')
                         self.db.execute('INSERT OR IGNORE INTO shared.relationships SELECT * FROM main.relationships')
                     self.db.execute("INSERT OR REPLACE INTO shared.meta VALUES('legacy_imported','1')")
@@ -91,7 +93,7 @@ class SQLiteStore(M2Storage):
         self.db.close()
 
     def _table(self, name):
-        if self.core_id is not None and name in {'memories', 'account_links', 'relationships'}:
+        if self.core_id is not None and name in {'memories', 'account_links', 'relationships','memory_edits'}:
             return 'shared.' + name
         return name
 

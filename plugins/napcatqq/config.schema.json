@@ -35,6 +35,19 @@
       "type": "string",
       "pattern": "^\\s*(?:[0-9]+[ \\t]*(?:\\r?\\n\\s*[0-9]+[ \\t]*)*)?\\s*$"
     },
+    "welcome_mode": {
+      "type": "string",
+      "title": "入群欢迎（当前核心）",
+      "enum": ["关闭", "固定文案", "主回复"],
+      "default": "关闭",
+      "description": "仅对白名单群生效。主回复模式可触发已启用的语音、表情等插件动作。"
+    },
+    "welcome_text": {
+      "type": "string",
+      "title": "固定欢迎文案（[nickname] 代表新人昵称）",
+      "default": "[nickname]，欢迎入群！",
+      "maxLength": 2000
+    },
     "users": {
       "title": "允许的私聊 QQ 号（每行一个，留空允许全部私聊）",
       "default": "",

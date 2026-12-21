@@ -16,7 +16,8 @@
     "mode": {
       "enum": [
         "legacy",
-        "unitized"
+        "unitized",
+        "compact"
       ]
     },
     "text": {

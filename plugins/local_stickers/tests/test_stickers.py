@@ -14,10 +14,11 @@ from core.contracts import RawInput, LLMResponse
     ('napcatqq', '12', 100, '情绪/开心', False),
     ('web', 'blocked', 100, '情绪/开心', False),
     ('web', '', 0, '情绪/开心', False),
+    ('web', '', 50, '情绪/开心', True),
     ('web', '', 100, '../开心', False),
     ('web', '', 100, '', False),
 ])
-async def test_stickers(tmp_path, channel, groups, chance, requested, expected):
+async def test_stickers(tmp_path, channel, groups, chance, requested, expected, monkeypatch):
     root = Path(__file__).resolve().parents[3]
     for folder in ['plugins/local_stickers', 'personas'] + (['plugins/napcatqq'] if channel == 'napcatqq' else []):
         shutil.copytree(root/folder, tmp_path/folder, ignore=shutil.ignore_patterns('tests','__pycache__','stickers'))
@@ -32,6 +33,11 @@ async def test_stickers(tmp_path, channel, groups, chance, requested, expected):
     app.plugins.reload(cfg)
     calls = []
     prompts = []
+    if chance==50:
+        import random
+        draws=iter((49,50))
+        monkeypatch.setattr(random,'randrange',lambda n:next(draws))
+
 
     class Router:
         async def generate(self, packet, ctx, **kwargs):
@@ -65,7 +71,9 @@ async def test_stickers(tmp_path, channel, groups, chance, requested, expected):
                            raw_meta={'napcat_wake':True})
             result = await app.kernel.handle(raw)
             assert result.outcome == 'ok', result
-            assert len(result.committed.receipts) == 1 + expected
+            assert len(result.committed.receipts) == 1 + (expected and not (chance==50 and i==1))
+            if chance==50:
+                assert ('sticker' in prompts[i].system)==(i==0)
         assert ('情绪/开心' in prompts[0].system) == bool(chance and groups not in ('12', 'blocked'))
         assert ('你看到的自己先前发送的图片]\n表情包：情绪/开心' in '\n'.join(m['content'] for m in prompts[-1].messages)) == expected
         if groups and expected:
@@ -129,3 +137,63 @@ def test_history_is_occurrence_specific():
     assert shown.text.endswith('表情包：开心')
     assert list(shown.metadata['attachments']) == [normal]
     assert len(message.metadata['attachments']) == 2
+
+@pytest.mark.parametrize('decision,expected', [
+    ({'collect': True, 'category': '开心/微笑'}, True),
+    ({'collect': False}, False),
+    ({'collect': True, 'category': '../其他'}, False),
+])
+async def test_background_collection(tmp_path, decision, expected):
+    import asyncio
+    from core.contracts import Attachment
+    from plugins.local_stickers.plugin import merged_catalog
+
+    root = Path(__file__).resolve().parents[3]
+    for folder in ['plugins/local_stickers', 'personas']:
+        shutil.copytree(root/folder, tmp_path/folder, ignore=shutil.ignore_patterns('tests','__pycache__','stickers'))
+    library = tmp_path/'已分类'
+    category = library/'开心/微笑'
+    category.mkdir(parents=True)
+    original = category/'one.png'
+    original.write_bytes(b'original')
+    app = Application(tmp_path)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    class Router:
+        async def generate(self, packet, ctx, **kwargs):
+            if packet.template_id == 'image-description-v1':
+                return LLMResponse('夸张大笑的猫咪梗图' if expected else '普通风景照', model='test')
+            if packet.template_id == 'sticker-collect-v1':
+                assert kwargs['role'] == 'auxiliary'
+                assert '开心/微笑' in packet.messages[-1]['content']
+                started.set()
+                await release.wait()
+                return LLMResponse(json.dumps(decision), model='test')
+            return LLMResponse('hello', model='test')
+
+    try:
+        app.media.router = app.defaults.router = app.agent.router = Router()
+        cfg = {'local_stickers': {'enabled':True, 'config':{'directory':str(library),'willingness':0}}}
+        app.config.values['plugins'] = cfg
+        app.plugins.reload(cfg)
+        await app.hosts.refresh()
+        info = app.media.save(b'incoming', 'image/png')
+        raw = RawInput('web','new','private','123','local','hello',
+                       attachments=(Attachment('image', id=info['id'], mime=info['mime'], size=info['size']),))
+        result = await asyncio.wait_for(app.kernel.handle(raw), 5)
+        assert result.outcome == 'ok'
+        await asyncio.wait_for(started.wait(), 2)
+        saved = tmp_path/'插件保存'
+        assert not saved.exists()
+        release.set()
+        host = dict(app.hosts.instances)['local_stickers']
+        await asyncio.gather(*host.jobs)
+        target = saved/'开心/微笑'/(info['id'] + '.png')
+        assert merged_catalog(library, saved) == {'开心/微笑':[original] + ([target] if expected else [])}
+        if expected:
+            assert target.read_bytes() == b'incoming'
+        else:
+            assert not saved.exists()
+    finally:
+        await app.hosts.stop()
+        app.close()

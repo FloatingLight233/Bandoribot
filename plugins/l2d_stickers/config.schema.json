@@ -1,0 +1,166 @@
+{
+  "type": "object",
+  "properties": {
+    "willingness": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "default": 30,
+      "title": "发送候选概率（本核心，%）"
+    },
+    "follow": {
+      "type": "boolean",
+      "default": true,
+      "title": "跟随会话人设同名配置（本核心）"
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "随机",
+        "固定"
+      ],
+      "default": "随机",
+      "title": "衣装模式（本核心）"
+    },
+    "format": {
+      "type": "string",
+      "enum": [
+        "PNG",
+        "GIF"
+      ],
+      "default": "GIF",
+      "title": "输出格式（共享）"
+    },
+    "framing": {
+      "type": "string",
+      "enum": ["全身", "上半身"],
+      "default": "全身",
+      "title": "人物取景（共享）"
+    },
+    "gif_size": {
+      "type": "integer",
+      "minimum": 128,
+      "maximum": 768,
+      "default": 384,
+      "title": "GIF 长边像素（共享，128–768）"
+    },
+    "png_size": {
+      "type": "integer",
+      "minimum": 128,
+      "maximum": 1536,
+      "default": 512,
+      "title": "PNG 长边像素（共享，128–1536）"
+    },
+    "runtime_dir": {
+      "type": "string",
+      "default": "",
+      "title": "共享运行库目录（留空自动查找角色 ControlPanel/web/vendor）"
+    },
+    "llm_provider_id": {
+      "type": "string",
+      "title": "动作表情 LLM 提供商",
+      "default": "",
+      "description": "复用核心辅助用途提供商，用于动作表情选择和映射生成。留空按核心辅助池顺序选择；指定后仅使用该提供商，不修改主回复路由。",
+      "x-options-source": "models",
+      "x-model-default-label": "跟随核心辅助模型路由"
+    },
+    "active_profile": {
+      "type": "string",
+      "default": ""
+    },
+    "active_costume": {
+      "type": "string",
+      "default": ""
+    },
+    "profiles": {
+      "type": "object",
+      "default": {},
+      "x-luvpet-editor": true,
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "source_path": {
+            "type": "string",
+            "default": ""
+          },
+          "workshop_config": {
+            "type": "string",
+            "default": ""
+          },
+          "costumes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "model_path": {
+                  "type": "string",
+                  "title": "解析导出的衣装模型路径",
+                  "default": ""
+                },
+                "mappings": {
+                  "type": "object",
+                  "title": "心情或行为 → 动作表情映射",
+                  "default": {
+                    "default": {}
+                  },
+                  "additionalProperties": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "motion": {
+                            "type": "string"
+                          },
+                          "expression": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "motion": {
+                              "type": "string"
+                            },
+                            "expression": {
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "minItems": 1,
+                        "maxItems": 100
+                      }
+                    ]
+                  },
+                  "description": "分类名由主回复模型选择，每类可填动作表情对象或候选数组。"
+                },
+                "resource_meanings": {
+                  "type": "string",
+                  "title": "给 LLM 的动作与表情含义（一行一个，名称后填写含义）",
+                  "default": "",
+                  "maxLength": 1000000,
+                  "description": "一行一个名称和含义，用于生成映射。"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "title": "启用此衣装（所有核心）"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

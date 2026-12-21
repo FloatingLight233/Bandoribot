@@ -17,6 +17,7 @@ class PluginHosts:
         self.task = None
         self.generation = None
         self.modules = {}
+        self.registrations = {}
 
     async def start(self):
         if self.task is not None:
@@ -33,9 +34,11 @@ class PluginHosts:
         except asyncio.CancelledError:
             raise
 
-    async def dispose(self):
+    async def dispose(self, keep=()):
         # Reverse dependency order also unwinds host-installed wrappers correctly.
         for pid, instance in reversed(self.instances):
+            if pid in keep:
+                continue
             try:
                 async with asyncio.timeout(10):
                     await instance.stop()
@@ -46,16 +49,21 @@ class PluginHosts:
             except Exception as exc:
                 self.status[pid] = {'state': 'failed', 'error': type(exc).__name__}
                 LOG.error('插件宿主停止失败 plugin=%s error=%s', pid, type(exc).__name__)
-        self.instances = []
-        for name in self.modules.values():
-            sys.modules.pop(name, None)
-        self.modules.clear()
+        self.instances = [(pid, obj) for pid, obj in self.instances if pid in keep]
+        for pid in self.modules.keys() - set(keep):
+            sys.modules.pop(self.modules.pop(pid), None)
+        self.registrations = {pid: self.registrations[pid] for pid in keep}
 
     async def refresh(self):
-        await self.dispose()
         registry = self.application.plugins
+        keep = {pid for pid, registration in self.registrations.items()
+                if registry.registrations.get(pid) is registration}
+        await self.dispose(keep)
+        self.registrations = registry.registrations
         self.generation = registry.generation
         for pid, path, factory_name in registry.host_specs:
+            if pid in keep:
+                continue
             instance = None
             try:
                 name = 'plugin_host_' + uuid.uuid4().hex
@@ -87,6 +95,8 @@ class PluginHosts:
                     except Exception:
                         LOG.error('插件宿主启动失败后的清理失败 plugin=%s', pid)
                 sys.modules.pop(self.modules.pop(pid, ''), None)
+        order = {spec[0]: i for i, spec in enumerate(registry.host_specs)}
+        self.instances.sort(key=lambda pair: order[pair[0]])
 
     async def stop(self):
         if self.task is not None:

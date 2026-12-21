@@ -94,6 +94,9 @@
     },
     "migration_defaulted": {
       "type": "boolean"
+    },
+    "last_confirmed_at": {
+      "type": "number"
     }
   },
   "required": [
@@ -121,7 +124,8 @@
     "recalled_at",
     "recall_count",
     "decay_class",
-    "migration_defaulted"
+    "migration_defaulted",
+    "last_confirmed_at"
   ],
   "additionalProperties": false
 }

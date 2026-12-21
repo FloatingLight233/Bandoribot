@@ -157,7 +157,12 @@ def create_app(runtime):
             if runtime.workspace:
                 workspace = runtime.workspace.config
                 metadata.update(scopes=workspace.scopes, revision=workspace.revision(runtime.core_id))
-            return json_response({'values': runtime.config.public_values(), 'schema': SCHEMA, 'plugin_revision': runtime.plugin_revision, **metadata})
+            from core.services.retrieval import STATUS
+            recent = {}
+            for scope, record in STATUS.copy().items():
+                if scope.startswith(digest(str(runtime.store.path))+':'):
+                    recent[scope.rsplit(':',1)[-1]] = record
+            return json_response({'retrieval_status':recent,'values': runtime.config.public_values(), 'schema': SCHEMA, 'plugin_revision': runtime.plugin_revision, **metadata})
         runtime.update_config(await request.json(), expected_revision=request.headers.get('X-Config-Revision'))
         if runtime.started:
             await runtime.mcp.refresh(runtime.config.values['mcp']['servers'])
@@ -184,7 +189,7 @@ def create_app(runtime):
         if request.method=='POST':
             body=await request.json()
             if not isinstance(body,dict):raise ValueError('人设数据格式无效')
-            detail=runtime.personas.create(body.get('name'),body.get('files'),body.get('trigger_names'),body.get('id'),units=body.get('units'))
+            detail=runtime.personas.create(body.get('name'),body.get('files'),body.get('trigger_names'),body.get('id'),units=body.get('units'),mode=body.get('persona_mode','unitized'))
             runtime.store.audit('persona.create',{'id':detail['id'],'files':[f['name'] for f in detail['files']]})
             return json_response(detail,201)
         runtime.personas.reload()
@@ -215,6 +220,7 @@ def create_app(runtime):
                         pid, runtime.config.values['persona'].get('unit_budget')),
                     runtime.config.values['budget']['persona'],
                     read_mode=runtime.config.values['persona']['read_mode'],
+                    compact_config=runtime.config.values['persona']['compact'],
                     match_threshold=runtime.config.values['persona']['match_threshold']))
             except ValueError:
                 raise web.HTTPNotFound() from None
@@ -223,28 +229,54 @@ def create_app(runtime):
             raise ValueError('Invalid persona')
         files = body.get('files', {})
         trigger_names = body.get('trigger_names')
+        if body.get('source_version') and body['source_version'] != runtime.personas.details(pid)['source_version']:
+            raise PublicError('人设已被修改，请重新加载后审核')
         public_call(runtime.personas.save, pid, files, trigger_names, body.get('persona_mode'),
-                    body.get('units'), body.get('unit_budget'))
+                    body.get('units'), body.get('unit_budget'), body.get('unit_sets'))
         runtime.store.audit('persona.update', {
             'id': pid, 'files': sorted(files), 'hash': digest(files),
             'trigger_names': trigger_names if trigger_names is not None else 'unchanged',
             'persona_mode': body.get('persona_mode') or 'unchanged',
+            'unit_sets': {k: len(v) for k, v in (body.get('unit_sets') or {}).items()},
             'units': len(body.get('units') or []) if body.get('units') is not None else 'unchanged'})
         return json_response(runtime.personas.details(
             pid, runtime.personas.unit_budget(
                 pid, runtime.config.values['persona'].get('unit_budget')),
             runtime.config.values['budget']['persona'],
                     read_mode=runtime.config.values['persona']['read_mode'],
+                    compact_config=runtime.config.values['persona']['compact'],
                     match_threshold=runtime.config.values['persona']['match_threshold']))
+
+    async def embedding_model(request):
+        from core.services.retrieval.downloads import FILES, status
+        model = request.match_info['model']
+        if model not in FILES:
+            raise PublicError('未知的内置模型')
+        return json_response(status(model, start=request.method == 'POST'))
 
     async def persona_transcribe(request):
         from types import SimpleNamespace
         from core.services.persona import normalize_units, MAX_UNITS
         persona = runtime.personas.resolve(request.match_info['pid'])
         body = await request.json()
-        if not isinstance(body, dict) or set(body) - {'text', 'count'}:
+        if not isinstance(body, dict) or set(body) - {'text', 'count', 'target', 'source_version', 'source'}:
             raise PublicError('转写请求仅支持 text 和 count')
+        from core.services.token_estimator import estimate
         text, count = body.get('text'), body.get('count')
+        source_tokens = None
+        if body.get('source') in ('legacy','unitized'):
+            detail = runtime.personas.details(persona.id)
+            if detail['source_version'] != body.get('source_version'):
+                raise PublicError('来源已变更，请重新加载')
+            if body['source']=='legacy':
+                text = '\n'.join(f['text'] for f in detail['files'])
+            else:
+                units = detail['unit_sets']['unitized']
+                replaced = {u['supersedes'] for u in units if u['status']=='active'}
+                units = [u for u in units if u['status']=='active' and 'model' in u['known_by'] and u['id'] not in replaced]
+                source_tokens = sum(estimate(u['text']) for u in units)
+                text = '\n'.join(json.dumps({k:u[k] for k in ('text','label','type','scope','valid_from','valid_to','known_by')},
+                                           ensure_ascii=False) for u in units)
         if not isinstance(text, str) or not text.strip():
             raise PublicError('请填写待转写的人设文本')
         if count is not None and (type(count) is not int or not 1 <= count <= MAX_UNITS):
@@ -254,12 +286,30 @@ def create_app(runtime):
             raise PublicError('请先配置模型提供商再进行 LLM 转写')
         ctx = SimpleNamespace(turn_id='persona-transcribe:' + uuid.uuid4().hex,
                               trace=[], config=config)
-        try:
-            value = await runtime.aux.run('transcribe_units',
-                                          {'text': text, 'count': count, 'persona': persona.name}, ctx)
-        except Exception:
-            raise PublicError('LLM 转写失败，请检查模型配置或重试') from None
-        units = value.get('units') if isinstance(value, dict) else None
+        data = dict(text=text, count=count, persona=persona.name)
+        compact = body.get('target') == 'compact'
+        if compact:
+            limits = config.values['persona']['compact']
+            source_tokens = source_tokens if source_tokens is not None else estimate(text)
+            per_unit = limits['unit_tokens']
+            total = min(limits['total_tokens'], max(per_unit, source_tokens * limits['compression_percent'] // 100))
+            data.update(compact=True, unit_tokens=per_unit, total_tokens=total)
+        for attempt in range(2):
+            try:
+                value = await runtime.aux.run('transcribe_units', data, ctx)
+            except Exception:
+                raise PublicError('LLM 转写失败，请检查模型配置或重试') from None
+            units = value.get('units') if isinstance(value, dict) else None
+            if not compact or not isinstance(units, list) or not 1 <= len(units) <= MAX_UNITS:
+                break
+            costs = [estimate(u['text'].strip()) for u in units
+                     if isinstance(u, dict) and isinstance(u.get('text'), str)]
+            if len(costs) != len(units) or (max(costs) <= per_unit and sum(costs) <= total):
+                break
+            message = f'精简转写超限，最长单元 {max(costs)}/{per_unit}，正文合计 {sum(costs)}/{total} token'
+            if attempt:
+                raise PublicError(message + '。请减少条数或调整精简转写设置。')
+            data = dict(data, feedback=message)
         if not isinstance(units, list) or not units or len(units) > MAX_UNITS:
             raise PublicError('模型未返回有效的人设单元列表，请重试')
         if count is not None and len(units) != count:
@@ -280,11 +330,11 @@ def create_app(runtime):
         body = await request.json()
         if not isinstance(body, dict):
             raise ValueError('Invalid persona preview')
-        if set(body) - {'units', 'scene', 'unit_budget', 'now', 'query', 'read_mode'}:
+        if set(body) - {'units', 'scene', 'unit_budget', 'now', 'query', 'read_mode', 'persona_mode'}:
             raise ValueError('Unsupported persona preview field')
         if body.get('units') is not None:
             persona = replace(persona, units=public_call(normalize_units, body['units']),
-                              persona_mode='unitized')
+                              persona_mode='compact' if body.get('persona_mode')=='compact' else 'unitized')
         scene = body.get('scene') or 'private'
         if not isinstance(scene, str) or not scene or len(scene) > 200:
             raise ValueError('Invalid scene')
@@ -295,17 +345,24 @@ def create_app(runtime):
         now = body.get('now') or time.time()
         if not isinstance(now, (int, float)) or now < 0:
             raise ValueError('Invalid preview clock')
-        render = public_call(runtime.personas.render, persona, scene=scene, audience='model',
+        cfg = runtime.config.values['persona']
+        profile = cfg['compact'] if persona.persona_mode == 'compact' else cfg
+        render = await asyncio.to_thread(public_call, runtime.personas.render, persona, scene=scene, audience='model',
+                             algorithm=profile['retrieval']['algorithm'],
+                             resident_tokens=profile.get('resident_tokens', 256),
+                             retrieval=profile['retrieval'],
+                             embedding=runtime.config.values['persona']['embedding'], scope=runtime.core_id+pid,
                              now=now, budget=budget, query=str(body.get('query', '')),
                              read_mode=body.get('read_mode', runtime.config.values['persona']['read_mode']),
-                             match_threshold=runtime.config.values['persona']['match_threshold'])
+                             match_threshold=profile['match_threshold'])
         legacy_chars = runtime.personas.legacy_chars(pid)
         unit_chars = sum(len(unit.text) for unit in persona.units) if persona.units else 0
         persona_cap = runtime.config.values['budget']['persona']
-        over_legacy = bool(legacy_chars and legacy_chars > persona_cap)
-        over_unit = bool(persona.persona_mode == 'unitized' and budget and unit_chars > budget)
-        return json_response({'render': plain(render), 'budget': budget, 'chars': len(render.text),
-                              'legacy_chars': legacy_chars, 'unit_chars': unit_chars,
+        from core.services.token_estimator import estimate
+        over_legacy = runtime.personas.legacy_tokens(pid)>persona_cap
+        over_unit = bool(persona.persona_mode!='legacy' and budget and estimate(render.text)>budget)
+        return json_response({'render': plain(render), 'budget': budget, 'chars': len(render.text), 'tokens': estimate(render.text),
+                              'legacy_chars': legacy_chars, 'unit_chars': unit_chars, 'legacy_tokens':runtime.personas.legacy_tokens(pid),
                               'persona_cap': persona_cap, 'over_legacy_cap': over_legacy,
                               'over_unit_cap': over_unit,
                               'over_all_caps': over_legacy and over_unit})
@@ -352,7 +409,7 @@ def create_app(runtime):
             settings = copy.deepcopy(runtime.config.values['plugins'])
             settings.setdefault(pid, {})['enabled'] = True
             preview = PluginManager(runtime.root / 'plugins')
-            preview.reload(settings)
+            preview.reload(settings, previous=runtime.plugins, changed={pid})
             factory = preview.capabilities.get('expression:' + pid + '_editor')
         if factory is None:
             raise web.HTTPBadRequest(text='自然语言生成需要先启用插件；读取模型和测试无需启用。')
@@ -392,7 +449,7 @@ def create_app(runtime):
                           'additionalProperties': '包含不支持的字段', 'oneOf': 'JSON 结构不符合要求'}.get(exc.validator, '格式或取值不符合要求')
                 return json_response({'error': f'「{label}」{reason}，请检查后重试。'}, status=400)
         values['plugins'][pid] = {'enabled': body['enabled'], 'config': config}
-        runtime.update_config(values, expected_revision=request.headers.get('X-Config-Revision'))
+        runtime.update_config(values, plugin_id=pid, expected_revision=request.headers.get('X-Config-Revision'))
         runtime.store.audit('plugin.update', {'id': pid, 'enabled': body['enabled']})
         return json_response({'ok': True})
 
@@ -633,6 +690,8 @@ def create_app(runtime):
     app.router.add_get(prefix + '/media/{media_id}', media_read)
 
     routes = [('GET', '/commands', commands), ('GET', '/status', status), ('GET', '/flow', flow), ('GET', '/usage', usage), ('GET', '/usage/calls', usage_calls),
+              ('GET', '/embedding/models/{model}', embedding_model),
+              ('POST', '/embedding/models/{model}', embedding_model),
               ('GET', '/config', config), ('PUT', '/config', config), ('POST', '/providers/test', provider_test),
               ('GET', '/personas', personas), ('POST', '/personas', personas),
               ('GET', '/subjects', subjects), ('POST', '/subjects', subjects),

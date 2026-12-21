@@ -30,7 +30,7 @@ async def deliver(h, turn_id, response, persona='P'):
     hooks = {(k.stage, k.phase): k.fn for k in h.app.plugins.hooks if k.plugin_id == 'irodori_tts'}
     await hooks['ingress', 'pre'](raw, f)
     packet = await hooks['prompt.compile', 'post'](PromptPacket('sys', (), (), ''), f)
-    protocol = h.app.plugins.capabilities.get('expression:reply_json')
+    protocol = h.app.plugins.capabilities.get('core:reply')
     if protocol:
         packet = protocol().prepare(packet, f)
         response = protocol().extract(response, f)
@@ -348,8 +348,8 @@ async def test_voice_example_and_single_recovery(tmp_path, monkeypatch, qq):
     await h.start()
     try:
         packet, _ = await deliver(h, 'plain', LLMResponse('你好！'))
-        assert '"irodori_ja": "こんにちは！"' in packet.system
-        assert '"irodori_style": "明るく、親しみを込めて"' in packet.system
+        assert '"irodori_ja":"こんにちは！"' in packet.system
+        assert '"irodori_style":"明るく、親しみを込めて"' in packet.system
         assert (await h.voice.wait_audio('plain'))['style_caption'] == '明るく'
         await deliver(h, 'partial', LLMResponse('{"reply":"你好！","irodori_style":"優しく"}'))
         assert (await h.voice.wait_audio('partial'))['style_caption'] == '優しく'

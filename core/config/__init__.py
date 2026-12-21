@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import yaml
+import math
 from jsonschema import Draft202012Validator
 from core.contracts import ConfigSnapshot, digest
 from core.observability import register_secrets
@@ -14,7 +15,7 @@ DEFAULTS = {
     'subjects': {'group_isolation': False, 'profile_max_chars': 2000, 'profile_budget': 2000},
     'memory': {'backend': 'builtin'},
     'trigger': {'judge': {'mode': 'off'}, 'prefixes': ['!'],
-                'random_probability': 0.0, 'whitelist': [], 'silent': False},
+                'reply_delay_s': 0.0, 'random_probability': 0.0, 'whitelist': [], 'silent': False},
     'proactive': {'enabled': False, 'mode': 'rules'},
     'budget': {'total': 32000, 'persona': 12000, 'history': 3000, 'dynamic': 3000,
                'tools': 1000, 'reserved_output': 1000, 'history_rounds': 60, 'minimum_rounds': 6},
@@ -50,6 +51,7 @@ SCHEMA = obj({
                      'profile_budget': number(1, 50000)}),
     'memory': obj({'backend': enum('builtin')}),
     'trigger': obj({'judge': obj({'mode': enum('off')}), 'prefixes': STRINGS,
+                    'reply_delay_s': {'type': 'number', 'minimum': 0},
                     'random_probability': number(0, 1, False), 'whitelist': STRINGS, 'silent': {'type': 'boolean'}}),
     'proactive': obj({'enabled': enum(False), 'mode': enum('rules')}),
     'budget': obj({key: number(1, 1000000) for key in DEFAULTS['budget']}),
@@ -101,6 +103,35 @@ SCHEMA['required'].append('media')
 DEFAULTS['memory']['importance_strength'] = 4.0
 SCHEMA['properties']['memory']['properties']['importance_strength'] = number(0.01, 100, False)
 
+for _group in ('persona', 'memory'):
+    DEFAULTS[_group]['retrieval'] = dict(algorithm='bm25', k1=1.2, b=.75, vector_limit=8, vector_weight=.5)
+    fields = dict(algorithm=enum('bigram','bm25','embedding','hybrid'),
+                  k1=number(.01,10,False), b=number(0,1,False),
+                  vector_limit=number(1,200), vector_weight=number(0,1,False))
+    if _group == 'persona':
+        fields['max_matches'] = number(1,200)
+        DEFAULTS[_group]['retrieval']['max_matches'] = 4
+    SCHEMA['properties'][_group]['properties']['retrieval'] = obj(fields)
+DEFAULTS['persona']['compact'] = dict(
+    retrieval=copy.deepcopy(DEFAULTS['persona']['retrieval']), match_threshold=.15,
+    resident_tokens=256, unit_tokens=96, total_tokens=1200, compression_percent=60)
+SCHEMA['properties']['persona']['properties']['compact'] = obj(dict(
+    retrieval=copy.deepcopy(SCHEMA['properties']['persona']['properties']['retrieval']),
+    match_threshold=number(0,1,False), resident_tokens=number(0,100000),
+    unit_tokens=number(1,30000), total_tokens=number(1,100000), compression_percent=number(1,100)))
+DEFAULTS['memory'].update(embedding=None, match_threshold=0.)
+SCHEMA['properties']['memory']['properties']['match_threshold'] = number(0,1,False)
+DEFAULTS['persona']['embedding'] = dict(provider='local', model='multilingual-e5-small',
+    endpoint='', key_env='EMBEDDING_API_KEY', threads=2, directory='', pooling='mean',
+    query_prefix='', document_prefix='', max_length=512, normalize=True)
+SCHEMA['properties']['persona']['properties']['embedding'] = obj({
+    **{k:{'type':'string'} for k in DEFAULTS['persona']['embedding']},
+    'provider':enum('local','remote'), 'threads':number(1,32), 'max_length':number(1,8192),
+    'normalize':{'type':'boolean'}, 'pooling':enum('mean','cls')})
+
+SCHEMA['properties']['memory']['properties']['embedding'] = {
+    'anyOf': [{'type':'null'}, SCHEMA['properties']['persona']['properties']['embedding']]}
+
 DEFAULTS['timezone'] = 'Asia/Shanghai'
 SCHEMA['properties']['timezone'] = {'type':'string','minLength':1,'maxLength':100}
 SCHEMA['required'].append('timezone')
@@ -125,6 +156,14 @@ def merge(base, override):
 
 def normalize_legacy(values):
     values = copy.deepcopy(values)
+    persona = values.get('persona')
+    if isinstance(persona, dict) and 'compact' not in persona:
+        # Preserve existing choices on upgrade, then allow independent editing.
+        persona['compact'] = copy.deepcopy(DEFAULTS['persona']['compact'])
+        if isinstance(persona.get('retrieval'), dict):
+            persona['compact']['retrieval'].update(persona['retrieval'])
+        if 'match_threshold' in persona:
+            persona['compact']['match_threshold'] = persona['match_threshold']
     tasks = values.get('tasks')
     if isinstance(tasks, dict) and 'admins' in tasks:
         values.setdefault('admins', tasks.pop('admins'))
@@ -191,6 +230,21 @@ class ConfigManager:
         import re
         values = normalize_legacy(values)
         Draft202012Validator(SCHEMA).validate(values)
+        if not math.isfinite(values['trigger']['reply_delay_s']):
+            raise ValueError('模拟回复延迟必须是有限的非负数')
+        for emb in (values['persona']['embedding'], values['memory'].get('embedding')):
+            if emb is None:
+                continue
+            if not emb['model'].strip():
+                raise ValueError('向量模型名称不能为空')
+            if emb['provider']=='remote':
+                from urllib.parse import urlsplit
+                endpoint = urlsplit(emb['endpoint'])
+                if endpoint.scheme not in ('http','https') or not endpoint.hostname or endpoint.username or endpoint.password:
+                    raise ValueError('远程向量接口需要有效的 HTTP(S) 基址')
+            elif emb['model'] not in ('multilingual-e5-small','bge-small-zh-v1.5'):
+                if not emb['directory'] or not all((Path(emb['directory'])/n).is_file() for n in ('tokenizer.json','model.onnx')):
+                    raise ValueError('自定义模型目录需要 tokenizer.json 和 model.onnx')
         from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
         try:
             ZoneInfo(values['timezone'])

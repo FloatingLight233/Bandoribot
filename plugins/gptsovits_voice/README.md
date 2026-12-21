@@ -117,7 +117,7 @@ release_audio(record) 删除验证通过的音频、配套记录和仍匹配的�
 
 ## 与其他 JSON 输出插件协作
 
-启用的插件提供 `expression:reply_json` 时，GSV 在本轮允许翻译后通过 request_field 请求 voice_translation，交由共享协议统一拼接和解包；原文仍走核心校验，译文仅在原文匹配时使用。NapCatQQ 已实现该通用协议，QQ 动作与翻译可并列输出。该能力不存在时（例如 NapCatQQ 停用），GSV 保留原有独立 JSON 翻译流程；GSV 停用或本轮不需要翻译时不贡献任何字段。其他插件需主动接入该接口，不自动兼容未知私有 JSON 格式。启用 QQ JSON 动作会要求 JSON 输出，即使 GSV 自身 force_json_output 关闭。
+主回复翻译通过核心的 `core:reply` 注册 voice_translation，不依赖 QQ 插件。正文一致才采用译文。只要本轮注册扩展字段，核心统一启用 JSON 对象格式。
 
 ## 当前配置约束
 

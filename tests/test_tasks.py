@@ -202,7 +202,7 @@ async def test_forced_task_and_persistent_clarification_all_visible(app):
         if len(descriptions)==1:return {'clarification':'请提供稳定目标用户 ID'}
         return {'plan':plan(time.time()+3600,target_user_id='123')}
     app.tasks.parse=parse
-    first=await app.kernel.handle(RawInput('web','command1','private','r','alice','/task 明天早上8点叫醒小明'))
+    first=await app.kernel.handle(RawInput('web','command1','private','r','alice','hoka /task 明天早上8点叫醒小明'))
     assert first.outcome=='ok'
     assert app.tasks.listing(app.tasks.admin())==[]
     second=await app.kernel.handle(RawInput('web','command2','private','r','alice','他的ID是123'))
@@ -251,7 +251,7 @@ async def test_slash_exact_matching_permissions_and_plugin_namespace(app):
     async def handler(request,port):return 'plugin answer'
     app.plugins.capabilities['command:demo:hello']=lambda:({'description':'hello','aliases':['hi']},handler)
     for i,text in enumerate(['/help','/personality','/demo:hello']):
-        result=await app.kernel.handle(RawInput('web','slash'+str(i),'private','r','alice',text))
+        result=await app.kernel.handle(RawInput('web','slash'+str(i),'private','r','alice','hoka '+text))
         assert result.outcome=='ok'
     messages=app.store.messages(context(app).conversation.key)
     assert any('plugin answer' in m['content'] for m in messages)
@@ -314,7 +314,7 @@ async def test_each_dynamic_execution_reads_current_context_and_target(app):
 async def test_transcribed_slash_is_not_a_forced_command(app):
     async def forbidden(*args):raise AssertionError('transcription must not dispatch commands')
     app.tasks.parse=forbidden
-    result=await app.kernel.handle(RawInput('web','voice-slash','private','r','alice','/task 明天叫醒我',raw_meta={'modality':'audio_transcription'}))
+    result=await app.kernel.handle(RawInput('web','voice-slash','private','r','alice','hoka /task 明天叫醒我',raw_meta={'modality':'audio_transcription'}))
     assert result.outcome=='ok' and app.tasks.listing(app.tasks.admin())==[]
 
 
@@ -343,7 +343,7 @@ async def test_plugin_command_registers_generic_task_and_http_shows_it(app):
         return '任务 '+result['id']
     app.plugins.capabilities.update({'task:demo:export':lambda:({'parameters':{'type':'object'},'controls':['cancel']},control),
                                      'command:demo:export':lambda:({'description':'导出'},command)})
-    result=await app.kernel.handle(RawInput('web','extension','private','r','alice','/demo:export hello'))
+    result=await app.kernel.handle(RawInput('web','extension','private','r','alice','hoka /demo:export hello'))
     assert result.outcome=='ok'
     producer=app.services.tasks.producer('task:demo:export')
     records=producer.list();assert records[0]['payload']['data']['query']=='hello'
@@ -361,7 +361,7 @@ async def test_failed_plugin_command_does_not_leave_staged_tasks(app):
         raise RuntimeError('command failed after registration')
     app.plugins.capabilities.update({'task:demo:job':lambda:({'parameters':{'type':'object'},'controls':['cancel']},control),
                                      'command:demo:fail':lambda:({},command)})
-    result=await app.kernel.handle(RawInput('web','failed-command','private','r','alice','/demo:fail'))
+    result=await app.kernel.handle(RawInput('web','failed-command','private','r','alice','hoka /demo:fail'))
     assert result.outcome=='ok'
     assert app.tasks.listing(app.tasks.admin())==[]
 
@@ -389,7 +389,7 @@ async def test_forced_command_cannot_be_vetoed_by_trigger_hook(app):
     app.plugins.hooks=(Hook('test','trigger','around',veto),)
     async def parse(description,ctx):return {'plan':plan(time.time()+3600)}
     app.tasks.parse=parse
-    result=await app.kernel.handle(RawInput('web','force-over-hook','private','r','alice','/task 明天八点叫醒我'))
+    result=await app.kernel.handle(RawInput('web','force-over-hook','private','r','alice','hoka /task 明天八点叫醒我'))
     assert result.outcome=='ok' and len(app.tasks.listing(app.tasks.admin()))==1
 
 
@@ -403,7 +403,7 @@ async def test_example_plugin_works_using_only_its_directory(app):
     app.update_config(values)
     await app.start()
     try:
-        result=await app.kernel.handle(RawInput('web','example','private','r','alice','/task_example:count abcd'))
+        result=await app.kernel.handle(RawInput('web','example','private','r','alice','hoka /task_example:count abcd'))
         assert result.outcome=='ok'
         async with asyncio.timeout(3):
             while app.tasks.listing(app.tasks.admin())[0]['state']!='completed':await asyncio.sleep(.02)
@@ -542,7 +542,7 @@ async def test_real_forced_parser_uses_auxiliary_without_persona_and_resolves_to
             return LLMResponse('```json\n'+json.dumps({'plan':{'first_run_at':tomorrow.isoformat(),
                 'actions':[{'kind':'reply','instruction':'提醒用户起床'}]}})+'\n```',model='parser')
     app.defaults.router=Router()
-    result=await app.kernel.handle(RawInput('web','actual-parser','private','r','alice','/task 明天早上8点叫醒我'))
+    result=await app.kernel.handle(RawInput('web','actual-parser','private','r','alice','hoka /task 明天早上8点叫醒我'))
     assert result.outcome=='ok'
     assert len(requests)==2 and requests[0][2]=={'role':'auxiliary'} and requests[1][2]=={'role':'main'}
     assert requests[0][1].request_purpose=='task-parser'

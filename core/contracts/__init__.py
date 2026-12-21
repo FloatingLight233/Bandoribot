@@ -318,7 +318,7 @@ class StageSpec:
 
 
 PERSONA_UNIT_TYPES = ('baseline', 'resident', 'trait', 'speech', 'value', 'boundary',
-                      'state', 'event')
+                      'state', 'event', 'relationship', 'world', 'example')
 
 
 @dataclass(frozen=True)
@@ -334,7 +334,7 @@ class PersonaUnit(Contract):
     """
     id: str
     type: Literal['baseline', 'resident', 'trait', 'speech', 'value', 'boundary',
-                  'state', 'event']
+                  'state', 'event', 'relationship', 'world', 'example']
     text: str
     label: str = ''
     scope: str = 'global'
@@ -347,6 +347,7 @@ class PersonaUnit(Contract):
     valid_to: float = 0.0
     supersedes: str = ''
     version: int = 1
+    loading: Literal['default','always','match','condition'] = 'default'
 
 
 @dataclass(frozen=True)
@@ -355,7 +356,7 @@ class PersonaRender(Contract):
     persona_id: str
     name: str
     version: str
-    mode: Literal['legacy', 'unitized']
+    mode: Literal['legacy', 'unitized', 'compact']
     text: str
     unit_ids: tuple[str, ...] = ()
     filtered: tuple[tuple[str, str], ...] = ()
@@ -372,7 +373,7 @@ class PersonaText(Contract):
     text: str
     aliases: tuple[str, ...] = ()
     trigger_names: tuple[str, ...] = ()
-    persona_mode: Literal['legacy', 'unitized'] = 'legacy'
+    persona_mode: Literal['legacy', 'unitized', 'compact'] = 'legacy'
     units: tuple[PersonaUnit, ...] = ()
 
 
@@ -420,6 +421,7 @@ class MemoryItem(Contract):
     recall_count: int = 0
     decay_class: str = ''
     migration_defaulted: bool = False
+    last_confirmed_at: float = 0.0
 
 
 @dataclass(frozen=True)

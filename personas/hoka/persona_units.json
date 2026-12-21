@@ -17,7 +17,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-2",
@@ -37,7 +38,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-3",
@@ -57,7 +59,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-4",
@@ -77,7 +80,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-5",
@@ -95,7 +99,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-6",
@@ -113,7 +118,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-7",
@@ -131,7 +137,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-8",
@@ -149,7 +156,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-9",
@@ -167,7 +175,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-10",
@@ -185,7 +194,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-11",
@@ -203,7 +213,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-12",
@@ -221,7 +232,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-13",
@@ -239,7 +251,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-14",
@@ -257,7 +270,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-15",
@@ -275,7 +289,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-16",
@@ -293,7 +308,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-17",
@@ -311,7 +327,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-18",
@@ -329,7 +346,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-19",
@@ -347,7 +365,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-20",
@@ -365,7 +384,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-21",
@@ -383,7 +403,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-22",
@@ -401,7 +422,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-23",
@@ -419,7 +441,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-24",
@@ -437,7 +460,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-25",
@@ -455,7 +479,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-26",
@@ -473,7 +498,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-27",
@@ -491,7 +517,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-28",
@@ -509,7 +536,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-29",
@@ -527,7 +555,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-30",
@@ -545,7 +574,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-31",
@@ -563,7 +593,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-32",
@@ -581,7 +612,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-33",
@@ -599,7 +631,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-34",
@@ -617,7 +650,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-35",
@@ -635,7 +669,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-36",
@@ -653,7 +688,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-37",
@@ -671,7 +707,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-38",
@@ -689,7 +726,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-39",
@@ -707,7 +745,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-40",
@@ -725,7 +764,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-41",
@@ -743,7 +783,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-42",
@@ -761,7 +802,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-43",
@@ -779,7 +821,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-44",
@@ -797,7 +840,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-45",
@@ -815,7 +859,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-46",
@@ -833,7 +878,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-47",
@@ -851,7 +897,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-48",
@@ -869,7 +916,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-49",
@@ -887,7 +935,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-50",
@@ -905,7 +954,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-51",
@@ -923,7 +973,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-52",
@@ -941,7 +992,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-53",
@@ -959,7 +1011,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-54",
@@ -977,7 +1030,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-55",
@@ -995,7 +1049,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-56",
@@ -1013,7 +1068,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-57",
@@ -1031,7 +1087,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-58",
@@ -1049,7 +1106,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-59",
@@ -1067,7 +1125,8 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
   },
   {
     "id": "import-7f84cb5ecd34-60",
@@ -1085,6 +1144,26 @@
     "valid_from": 0.0,
     "valid_to": 0.0,
     "supersedes": "",
-    "version": 1
+    "version": 1,
+    "loading": "default"
+  },
+  {
+    "id": "unit-61",
+    "type": "speech",
+    "text": "说话不要分段，单次回复不要超过50字",
+    "label": "字数限制",
+    "scope": "global",
+    "known_by": [
+      "model"
+    ],
+    "status": "active",
+    "priority": 100,
+    "source": "user",
+    "evidence": [],
+    "valid_from": 0.0,
+    "valid_to": 0.0,
+    "supersedes": "",
+    "version": 1,
+    "loading": "default"
   }
 ]

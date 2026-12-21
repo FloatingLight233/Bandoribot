@@ -316,3 +316,9 @@ node --check core/web/memory.js
 若只有固定内容仍超限，或 Agent 运行中的当前工具组增长超限，抛出 PromptBudgetExceeded；kernel 记录 prompt.budget_exceeded 及「提示词预算不足」，仅包含阶段、actual、limit、tool_cost，不泄露提示词。不会自动放宽预算或截断人设/当前工具组。
 
 回归验证：`python -m pytest tests/test_prompt_budget.py tests/test_core.py tests/test_m2_runtime.py tests/test_proactive_voice.py`。覆盖插件追加协议后长群聊/私聊历史裁剪并进入模型、完整工具组裁剪、固定内容超限诊断以及既有 guard 行为。
+
+## 主回复回归
+
+运行 `python -m pytest tests plugins -q` 和 `node --test tests/test_workspace_ui.cjs`。核心与插件测试分属不同目录。用独立临时工作区检查旧模式加载、转写后取消与保存、来源冲突、记忆重放、同名群成员、表情抽样和工具多轮。
+
+以同一模型、同一批输入比较 message_tokens 与 tool_tokens，真实费用以供应商 usage 为准。向量测试可设置 BANDORIBOT_VECTOR_CACHE 指向独立缓存目录。内置模型锁定版本，切换模型时按指纹隔离缓存。测试不要传入真实会话或密钥。记忆 last_confirmed_at 缺失时回退 created_at，不对存量做批量改写。

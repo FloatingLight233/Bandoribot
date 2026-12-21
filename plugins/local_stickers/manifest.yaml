@@ -17,5 +17,3 @@ attach:
   - {stage: ingress, op: observe, phase: post, priority: 200}
   - {stage: prompt.compile, op: transform, phase: post, priority: 9200}
   - {stage: delivery, op: transform, phase: post, priority: 9800}
-  - {stage: llm.invoke, op: observe, phase: post, priority: -1}
-  - {stage: llm.invoke, op: transform, phase: post, priority: 2}

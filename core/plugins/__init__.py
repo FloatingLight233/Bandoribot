@@ -29,14 +29,25 @@ class PluginManager:
         self.service_owners = {}
         self.web_assets = {}
 
-    def reload(self, settings):
-        candidates, manifests = [], {}
-        for path in sorted(self.root.glob('*/manifest.yaml')):
+    def reload(self, settings, *, previous=None, changed=()):
+        manifests = {}
+        if previous:
+            manifests = previous.manifests.copy()
+            paths = [manifests.pop(pid)[0] for pid in changed if pid in manifests]
+            if set(changed) - previous.manifests.keys():
+                known = {path for path, _ in previous.manifests.values()}
+                paths.extend(path for path in self.root.glob('*/manifest.yaml') if path not in known)
+        else:
+            paths = sorted(self.root.glob('*/manifest.yaml'))
+        for path in paths:
             meta = yaml.safe_load(path.read_text('utf-8'))
             pid = meta['id']
             if pid in manifests:
                 raise ValueError('Duplicate plugin id')
             manifests[pid] = (path, meta)
+        manifests = dict(sorted(manifests.items(), key=lambda pair: pair[1][0]))
+        reused = (previous.manifests.keys() - set(changed)) if previous else set()
+        old_items = {item['id']: item for item in previous.items} if previous else {}
         ordered, visiting = [], set()
         def visit(pid):
             if pid in ordered:
@@ -55,7 +66,12 @@ class PluginManager:
         for pid in manifests:
             if settings.get(pid, {}).get('enabled', False):
                 visit(pid)
-        capabilities, hooks = {}, []
+        from core.sdk.reply_protocol import ReplyProtocol
+        protocol = ReplyProtocol()
+        capabilities, hooks = {'core:reply':lambda:protocol}, []
+        if previous:
+            capabilities['core:reply'] = previous.capabilities['core:reply']
+        registrations = {}
         items = []
         editors = {}
         service_owners = {}
@@ -72,6 +88,12 @@ class PluginManager:
                     if name in service_owners:
                         raise ValueError('Conflicting service replacements: ' + name)
                     service_owners[name] = pid
+            if pid in reused:
+                items.append(old_items[pid])
+                if pid in previous.editor_specs:
+                    editors[pid] = previous.editor_specs[pid]
+                web_assets.update((key, asset) for key, asset in previous.web_assets.items() if key[0] == pid)
+                continue
             attach = []
             if meta.get('api_version') != self.api_version or meta.get('runtime', 'in_process') != 'in_process':
                 raise ValueError('Unsupported plugin API/runtime')
@@ -150,6 +172,14 @@ class PluginManager:
         hosts = []
         for pid in ordered:
             path, meta = manifests[pid]
+            if pid in reused and pid in previous.registrations:
+                context, provided = registrations[pid] = previous.registrations[pid]
+                if capabilities.keys() & provided.keys():
+                    raise ValueError('Duplicate capability')
+                capabilities.update(provided)
+                hooks.extend(context.hooks)
+                hosts.extend(spec for spec in previous.host_specs if spec[0] == pid)
+                continue
             if 'host_entry' in meta:
                 value = meta['host_entry']
                 if not isinstance(value, str) or value.count(':') != 1:
@@ -181,7 +211,9 @@ class PluginManager:
             module = types.ModuleType('bandoribot_plugin_' + pid)
             module.__file__ = str(source)
             exec(compile(code, str(source), 'exec'), module.__dict__)
+            existing = set(capabilities)
             getattr(module, function)(context)
+            registrations[pid] = context, {k: v for k, v in capabilities.items() if k not in existing}
             if len(context.hooks) != len(meta['_attach']):
                 raise ValueError('Manifest hook registration mismatch')
             for hook in context.hooks:
@@ -201,7 +233,14 @@ class PluginManager:
         self.editor_specs = editors
         self.service_owners = service_owners
         self.web_assets = web_assets
+        self.manifests = manifests
+        self.registrations = registrations
         self.generation += 1
+
+    def activate(self):
+        # Only publish new capability lookups after validation and persistence succeed.
+        for context, _ in self.registrations.values():
+            context._capabilities = self.capabilities
 
     def snapshot(self):
         return self.generation, self.hooks

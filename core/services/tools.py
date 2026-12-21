@@ -73,13 +73,22 @@ class ToolRegistry:
             service = self.runtime.tasks
             who = service.principal(ctx)
             op = args['operation']
+            if op == 'catalog':
+                return {'targets':service.known_conversations(ctx),'actions':service.catalog()}
             if op == 'list': return service.listing(who)
             if op == 'get': return service.get(args['task_id'], who)
             data = {k: v for k, v in args.items() if k != 'operation'}
             if 'payload' in data:data['plan']=data.pop('payload')
+            plan = data.get('plan') or {}
+            if re.fullmatch(r'U[0-9]+',str(plan.get('target_user_id',''))):
+                plan['target_user_id'] = ctx.state['reply_members'][plan['target_user_id']]
+            for action in plan.get('actions',[]):
+                args = action.get('arguments',{})
+                if isinstance(args.get('user_id'),str) and re.fullmatch('U[0-9]+',args['user_id']):
+                    args['user_id'] = ctx.state['reply_members'][args['user_id']]
             return service.prepare(ctx, op, operation_id=ctx.turn_id + ':' + ctx.state['tool_operation_id'], **data)
         task_parameters = {'type':'object','properties':{
-            'operation':{'enum':['create','list','get','update','pause','resume','cancel']},
+            'operation':{'enum':['catalog','create','list','get','update','pause','resume','cancel']},
             'task_id':{'type':'string'},'expected_version':{'type':'integer'},
             'payload':{'type':'object','description':'修改其他来源任务的参数，先get查看parameters'},
             'plan':{'type':'object','properties':{
@@ -171,27 +180,42 @@ class ToolRegistry:
             return ToolResult(call.call_id,safe_error(exc),'error')
 
 
+def advertised_tools(runtime,ctx):
+    entries=runtime.tools.entries(ctx)
+    # Respect the tool-description budget rather than advertising unbounded MCP schemas.
+    definitions=[];size=0
+    for spec,_ in sorted(entries.values(),key=lambda pair:pair[0].name!='tasks'):
+        definition={'type':'function','function':{'name':spec.name,'description':spec.description,'parameters':plain(spec.parameters)}}
+        cost=definition_cost(definition)
+        if size+cost>ctx.config.values['budget']['tools']:continue
+        size+=cost;definitions.append(definition)
+    allowed={d['function']['name'] for d in definitions}
+    entries={k:v for k,v in entries.items() if k in allowed}
+    return entries,definitions,size
+
+
 class Agent:
     def __init__(self,runtime,router):self.runtime,self.router=runtime,router
     async def generate(self,packet,ctx):
         settings=ctx.config.values['tools']
         if not settings['enabled']:return await self.router.generate(packet,ctx)
-        entries=self.runtime.tools.entries(ctx)
-        # Respect the tool-description budget rather than advertising unbounded MCP schemas.
-        definitions=[];size=0
-        for spec,_ in entries.values():
-            definition={'type':'function','function':{'name':spec.name,'description':spec.description,'parameters':plain(spec.parameters)}}
-            cost=definition_cost(definition)
-            if size+cost>ctx.config.values['budget']['tools']:continue
-            size+=cost;definitions.append(definition)
-        allowed={d['function']['name'] for d in definitions}
-        entries={k:v for k,v in entries.items() if k in allowed}
+        entries, definitions, size = ctx.state.get('advertised_tools') or advertised_tools(self.runtime,ctx)
         messages=list(plain(packet.messages));transcript=[];used_ids=set()
         for round_number in range(settings['max_rounds']):
             if ctx.state.get('is_current') and not ctx.state['is_current']():raise asyncio.CancelledError()
             # Keep the entire current tool group; stop explicitly if it cannot fit.
             actual = message_cost(messages) + size
             limit = ctx.config.values['budget']['total']-ctx.config.values['budget']['reserved_output']
+            if actual > limit and len(messages)-len(transcript)>2:
+                from core.services.prompt_budget import fit_history
+                base = messages[:len(messages)-len(transcript)]
+                kept, removed = fit_history(base,limit,size+message_cost(transcript)-3,ctx.state.get('prompt_history_ids',()))
+                ctx.state['prompt_history_ids'] = ctx.state.get('prompt_history_ids',())[removed:]
+                refs = ctx.state.get('history_refs',[])
+                active = set(ctx.state.get('current_refs',())) | set(refs[max(0,len(refs)-len(kept)+2):])
+                ctx.state['reply_members'] = {k:v for k,v in ctx.state.get('reply_members',{}).items() if k in active}
+                messages = list(kept)+transcript
+                actual = message_cost(messages)+size
             if actual > limit:
                 raise PromptBudgetExceeded('agent', actual, limit, size)
             current=replace(packet,messages=tuple(messages),hash=digest(messages))

@@ -122,11 +122,17 @@ class Application:
         await self.hosts.stop()
         await self.initiative.stop();await self.worker.stop();await self.mcp.close();self.started=False
 
-    def prepare_plugins(self, checked):
+    def prepare_plugins(self, checked, *, force_reload=False, plugin_id=None):
         self.personas.reload()
         self.personas.resolve(checked['persona']['default'])
         candidate = PluginManager(self.root / 'plugins', checked['compat']['plugin_api_version'])
-        candidate.reload(checked['plugins'])
+        settings = checked['plugins']
+        changed = {pid for pid in self.plugin_settings.keys() | settings.keys()
+                   if self.plugin_settings.get(pid) != settings.get(pid)}
+        if plugin_id:
+            changed.add(plugin_id)
+        previous = None if force_reload or candidate.api_version != self.plugins.api_version else self.plugins
+        candidate.reload(settings, previous=previous, changed=changed)
         CommandService.validate(candidate.capabilities)
         self.tasks.validate_extensions(candidate.capabilities)
         if checked['memory']['backend']=='provider':
@@ -135,15 +141,21 @@ class Application:
 
     def install_plugins(self, candidate):
         candidate.generation = self.plugins.generation + 1
+        for pid, registration in candidate.registrations.items():
+            if self.plugins.registrations.get(pid) is registration:
+                failures = self.kernel.failures.get((self.plugins.generation, pid))
+                if failures:
+                    self.kernel.failures[candidate.generation, pid] = failures
+        candidate.activate()
         self.plugins = candidate
         self.plugin_revision = uuid.uuid4().hex
         self.kernel.plugins = candidate
         self.plugin_settings = self.config.values['plugins']
 
-    def update_config(self, values, *, force_reload=False, expected_revision=None):
+    def update_config(self, values, *, force_reload=False, expected_revision=None, plugin_id=None):
         checked = self.config.validate(self.config.prepare_update(values))
-        candidate = self.prepare_plugins(checked)
-        reload_needed = force_reload or not self.workspace or self.plugin_settings != checked['plugins']
+        candidate = self.prepare_plugins(checked, force_reload=force_reload, plugin_id=plugin_id)
+        reload_needed = force_reload or plugin_id or not self.workspace or self.plugin_settings != checked['plugins']
         self.saving_config = True
         try:
             if self.workspace:

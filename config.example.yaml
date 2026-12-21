@@ -27,11 +27,34 @@ cores:
         unit_budget: 12000
         read_mode: all
         match_threshold: 0.15
+        retrieval: {algorithm: bm25, k1: 1.2, b: 0.75, vector_limit: 8, vector_weight: 0.5, max_matches: 4}
+        compact:
+          retrieval: {algorithm: bm25, k1: 1.2, b: 0.75, vector_limit: 8, vector_weight: 0.5, max_matches: 4}
+          match_threshold: 0.15
+          resident_tokens: 256
+          unit_tokens: 96
+          total_tokens: 1200
+          compression_percent: 60
+        embedding:
+          provider: local
+          model: multilingual-e5-small
+          directory: ''
+          threads: 2
+          endpoint: ''
+          key_env: EMBEDDING_API_KEY
+          pooling: mean
+          normalize: true
+          query_prefix: ''
+          document_prefix: ''
+          max_length: 512
       subjects:
         group_isolation: false
         profile_max_chars: 2000
         profile_budget: 2000
       memory:
+        retrieval: {algorithm: bm25, k1: 1.2, b: 0.75, vector_limit: 8, vector_weight: 0.5}
+        match_threshold: 0.0
+        embedding: null  # 沿用人设向量模型，可独立配置
         backend: builtin
         enabled: true
         provider: ''
@@ -55,6 +78,7 @@ cores:
           mode: 'off'
         prefixes:
         - '!'
+        reply_delay_s: 0.0
         random_probability: 0.0
         whitelist: []
         silent: false

@@ -212,27 +212,10 @@ def register(ctx):
             turn.fields['irodori_style'] = STYLE
         if not turn.fields:
             return packet
-        try:
-            turn.protocol = ctx.capability('expression:reply_json')()
-        except KeyError:
-            pass
-        if turn.protocol:
-            for name, instruction in turn.fields.items():
-                turn.protocol.request_field(frame.turn_id, name, instruction, example=EXAMPLES[name])
-            return packet
-        instruction = '\n最终只输出 JSON 对象。reply 为原语言正常回复，保留 <split>，不发言填 NO_SPEAK。额外顶层字符串字段如下。' + json.dumps(turn.fields, ensure_ascii=False)
-        example = {'reply': '你好！', **{name: EXAMPLES[name] for name in turn.fields}}
-        instruction += '全部字段必填，禁止空白输出。格式示例（不要照抄）：' + json.dumps(example, ensure_ascii=False)
-        system = packet.system + instruction
-        messages = list(packet.messages)
-        if messages and messages[0]['role'] == 'system':
-            messages[0] = dict(messages[0], content=system)
-        else:
-            messages.insert(0, {'role': 'system', 'content': system})
-        section = PromptSection('plugin:irodori_tts', instruction, locked=False, source='irodori_tts')
-        return replace(packet, system=system, messages=tuple(messages), hash=digest(messages),
-                       sections=(*packet.sections, section),
-                       generation_params={**packet.generation_params, 'response_format': {'type': 'json_object'}})
+        turn.protocol = ctx.capability('core:reply')()
+        for name, instruction in turn.fields.items():
+            turn.protocol.request_field(frame.turn_id, name, instruction, example=EXAMPLES[name])
+        return packet
 
     @ctx.hook('llm.invoke', 'transform', phase='post', priority=1)
     async def extract(response, frame):
@@ -242,27 +225,8 @@ def register(ctx):
         turn.meta['llm_usage'] = {'usage': plain(response.usage), 'usage_id': response.usage_id, 'shared': True}
         if not turn.fields:
             return response
-        if turn.protocol:
-            turn.result = turn.protocol.result(frame.turn_id) or {}
-            return response
-        raw = re.sub(r'^\x60{3}(?:json)?\s*|\s*\x60{3}$', '', response.text.strip())
-        if not raw.startswith('{'):
-            if not re.search(r'"(?:reply|irodori_ja|irodori_style)"\s*:', raw):
-                return response
-            raw = raw[raw.find('{'):] if '{' in raw else '{' + raw
-        try:
-            obj, _ = json.JSONDecoder().raw_decode(raw)
-            if isinstance(obj.get('reply'), str):
-                turn.result = obj
-                return replace(response, text=obj['reply'])
-        except ValueError:
-            match = re.search(r'"reply"\s*:\s*("(?:[^"\\]|\\.)*")', raw)
-            if match:
-                try:
-                    return replace(response, text=json.loads(match[1]))
-                except ValueError:
-                    pass
-        return replace(response, text='NO_SPEAK')
+        turn.result = turn.protocol.result(frame.turn_id) or {}
+        return response
 
     @ctx.hook('delivery', 'observe', phase='pre', priority=10)
     async def emotion(accepted, frame):

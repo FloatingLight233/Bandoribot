@@ -1,5 +1,6 @@
 from dataclasses import replace
 import json
+import asyncio
 import time
 import uuid
 from core.contracts import *
@@ -139,8 +140,10 @@ class MemoryService:
                 valid[hit.item.id] = hit.item
         # A successor hides the old item even when its own confidence is low.
         superseded = {item.supersedes for item in valid.values() if item.supersedes}
-        grams = lambda value: {value[i:i + 2] for i in range(max(1, len(value) - 1))}
-        query_grams = grams(text.casefold())
+        from core.services.retrieval import score as retrieve_scores
+        docs = {i:m.content for i,m in valid.items() if i not in superseded and m.evidence and m.confidence>=settings['min_confidence']}
+        scores = await asyncio.to_thread(retrieve_scores,text,docs,settings.get('retrieval',{}).get('algorithm','bm25'),
+            settings.get('embedding') or ctx.config.values['persona'].get('embedding'),ctx.state.get('index_scope',ctx.conversation.key+persona_id)+':memory',ctx.state.get('retrieval_previous',''), settings.get('retrieval'))
         hits = {layer: [] for layer in LAYERS}
         default_half_life = float(settings.get('decay_half_life_days', 180))
         by_kind = settings.get('decay_half_life_by_kind', {}) or {}
@@ -153,8 +156,10 @@ class MemoryService:
             # before scoring: importance and freshness can never bypass them.
             if item.id in superseded or not item.evidence or item.confidence < settings['min_confidence']:
                 continue
-            relevance = len(query_grams & grams(item.content.casefold())) / max(1, len(query_grams))
-            created = item.created_at or 0.0
+            relevance = scores.get(item.id,0.)
+            if relevance < settings.get("match_threshold", 0.):
+                continue
+            created = item.last_confirmed_at or item.created_at or 0.0
             age = now - created if created else 0.0
             if age < 0:
                 # Bounded tolerance for clocks that drifted; diagnosable, not trusted.
@@ -282,6 +287,17 @@ class MemoryService:
             current = combined.get(item.id)
             if current and memory_owner_key(current) != memory_owner_key(item):
                 raise ValueError('Memory ownership is immutable')
+            if not item.supersedes and not (current and item.source=='admin' and not item.last_confirmed_at):
+                from core.services.memory_confirmation import confirmation
+                replaced = {m.supersedes for m in combined.values()}
+                old = next((m for m in combined.values() if m.id not in replaced
+                            and confirmation(m,item) is not None), None)
+                if old:
+                    item = confirmation(old,item)
+                    if item == old:
+                        continue
+                    identity = (memory_owner_key(item),memory_content_hash(item.content))
+                    duplicate = item.id
             if duplicate and duplicate != item.id and item.supersedes != duplicate:
                 continue
             if item.supersedes:

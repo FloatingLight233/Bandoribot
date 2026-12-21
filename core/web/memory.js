@@ -42,6 +42,7 @@ function memoryImportPanel(host,layer,summary,refresh){
 }
 views.memory=async host=>{
   host.className='stack';
+  host.append(retrievalPanel('memory',await api('/config')));
   const [personas,conversations,summary]=await Promise.all([api('/personas'),api('/admin/conversations'),api('/memory/summary')]);
   if(!personas.some(p=>p.id===memoryUI.persona))memoryUI.persona=personas[0]?.id||'';
   if(!conversations.some(c=>c.key===memoryUI.conversation))memoryUI.conversation=conversations[0]?.key||'';
@@ -69,7 +70,7 @@ views.memory=async host=>{
     if(!items.length)listHost.append(node('p','本层暂无符合条件的记忆。','muted'));
     for(const item of items){
       const label=layer==='world'?'全租户共享':layer==='persona'?'角色：'+item.persona_name:layer==='user'?'角色：'+item.persona_name+' · 用户：'+item.person_id+' · 来源会话：'+(item.origin_conversation_title||'跨会话/未记录来源'):'角色：'+item.persona_name+' · 会话：'+item.conversation_title+' · '+item.conversation_key+' · '+(item.audience==='group'?'群内共享':'仅发言人：'+item.actor_label);
-      const row=card(item.kind,label);row.append(node('p',item.source+' · 置信度 '+item.confidence+' · 重要度 '+(item.importance??'—')+'（'+(item.importance_source||'default')+'） · 衰减 '+(item.decay_preview??'—')+' · '+(item.age_days??0)+' 天 · '+item.audience+' · '+new Date(item.created_at*1000).toLocaleString(),'muted'));
+      const row=card(item.kind,label);row.append(node('p',item.source+' · 置信度 '+item.confidence+' · 重要度 '+(item.importance??'—')+'（'+(item.importance_source||'default')+'） · 衰减 '+(item.decay_preview??'—')+' · '+(item.age_days??0)+' 天 · '+item.audience+' · '+new Date(item.created_at*1000).toLocaleString()+(item.last_confirmed_at?' · 最后确认 '+new Date(item.last_confirmed_at*1000).toLocaleString():''),'muted'));
       const content=node('textarea');content.value=item.content;content.maxLength=500;content.setAttribute('aria-label','编辑记忆 '+item.id);
       const fields=node('div',undefined,'fields');const kind=selectField(fields,'类型',['note','profile','preference','relationship','manual','favorite'],item.kind);const confidence=field(fields,'置信度',item.confidence,'number');const importance=field(fields,'重要度（0–1，不绕过权限/证据）',item.importance??0.5,'number');const pinned=checkField(fields,'置顶（仅衰减下限）',item.pinned);
       const audience=layer==='user'?selectField(fields,'用户可见性',['private','shareable'],item.audience):null;

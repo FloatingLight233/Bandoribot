@@ -5,6 +5,7 @@ import pytest
 from core.contracts import LLMRequest, PromptPacket, plain
 from core.services.llm import ModelRouter, OpenAICompatibleProvider, ProviderError
 from core.services.storage import SQLiteStore
+from core.sdk.reply_protocol import ReplyProtocol
 
 
 ENDPOINT = {'id':'test','model':'mock-model','base_url':'https://example.invalid/v1','api_key':'test-provider-secret-not-real'}
@@ -77,6 +78,30 @@ async def test_json_whitespace_retries_once_without_flag_and_preserves_contract(
     assert responses[0]['error'] == 'empty'
     assert responses[0]['response']['raw_payload']['choices'][0]['message']['reasoning_content'] == 'private reasoning'
     assert SQLiteStore._trace_usage(ctx.trace)[:3] == (20,10,30)
+
+
+@pytest.mark.parametrize('blank', [False, True])
+async def test_shared_reply_keeps_voice_fields_and_json_mode(monkeypatch, blank):
+    ctx = context()
+    ctx.config.values['budget'] = {'total':4096, 'reserved_output':512}
+    protocol = ReplyProtocol()
+    data = {'reply':'你好', 'irodori_ja':'こんにちは', 'irodori_style':'明るく', 'voice_translation':'こんにちは'}
+    for key in list(data)[1:]:
+        protocol.request_field(ctx.turn_id, key, '语音字段', example=data[key])
+    prepared = protocol.prepare(packet(), ctx)
+    requests = mock_responses(monkeypatch, ([(' '*55,'private reasoning')] if blank else [])
+                              + [(json.dumps(data),'')])
+    response = await ModelRouter().generate(prepared, ctx)
+    assert protocol.extract(response, ctx).text == '你好'
+    assert protocol.result(ctx.turn_id) == data
+    assert len(requests) == 1 + int(blank)
+    assert all(r['response_format'] == {'type':'json_object'} for r in requests)
+    assert '以 { 开始' in requests[0]['messages'][0]['content']
+    assert prepared.messages[-1]['content'] == 'hello'
+    assert requests[0]['messages'][-1]['content'].count('[输出格式]') == 1
+    if blank:
+        assert requests[1]['messages'] == requests[0]['messages']
+        assert 'private reasoning' not in str(requests[1])
 
 
 async def test_repeated_empty_is_bounded_and_does_not_send_reasoning(monkeypatch):

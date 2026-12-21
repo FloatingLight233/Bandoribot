@@ -33,12 +33,8 @@ async def test_prompt_compacts_metadata_without_changing_local_storage(app):
     assert result.outcome == 'ok'
     prompt = app.kernel.live_prompts[result.turn_id]['messages']
     historic = next(message['content'] for message in prompt if message['role'] == 'user' and message['content'].endswith('hello'))
-    marker = historic.splitlines()[0]
-    rest = historic.splitlines()[-1]
-    assert marker.startswith('[历史消息元数据] [')
-    decoded = __import__('json').loads(marker[len('[历史消息元数据] '):])
-    assert decoded[-1] == {'adapter_extra': 'preserved'}
-    assert rest == 'hello'
+    assert historic == 'hello'
+    assert 'adapter_extra' not in str(prompt)
     stored = app.store.db.execute('SELECT payload FROM message_metadata WHERE message_id=?', (first.turn_id+':user',)).fetchone()
     persisted = __import__('json').loads(stored[0])
     expected = {**metadata, 'speaker_id': 'alice', 'time': persisted['time']}
@@ -60,7 +56,7 @@ def test_structure_preserves_exact_message_order_and_text():
 
 
 async def test_command_expression_is_a_main_model_request(app):
-    result = await app.kernel.handle(RawInput('web','command','private','r','alice','/persona list'))
+    result = await app.kernel.handle(RawInput('web','command','private','r','alice','hoka /persona list'))
     assert result.outcome == 'ok'
     assert result.turn_id in app.kernel.live_prompts
     assert '指令执行结果' in app.kernel.live_prompts[result.turn_id]['messages'][-1]['content']

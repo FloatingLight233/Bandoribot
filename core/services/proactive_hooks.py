@@ -189,8 +189,8 @@ def register(ctx):
         if messages and messages[-1]['role']=='user':
             original=item['message'].text
             content=messages[-1]['content']
-            if original and content.startswith(original):
-                messages[-1]=dict(messages[-1],content=filtered(original)+content[len(original):])
+            if original and content.endswith(original):
+                messages[-1]=dict(messages[-1],content=content[:-len(original)]+filtered(original))
         if item['message'].source=='proactive' or item['random']:
             addition='\n[主动发言约束] 不复述近期自己的回复，不只做轻微改写；没有新的信息或自然接话内容时，按现有输出协议给出 NO_SPEAK。'
             if release_mode(ctx.get_plugin_config) != 'llmplanner':

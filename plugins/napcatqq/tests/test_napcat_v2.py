@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 from types import SimpleNamespace
 import pytest
+from core.sdk.reply_protocol import ReplyProtocol
 from core.bootstrap import Application
 from core.contracts import RawInput, LLMResponse, Frame, PromptPacket, DeliveryPart, DeliveryPlan, ConversationKey, TrustedInvocation
 
@@ -117,6 +118,45 @@ async def test_full_turn_json_and_gsv_matrix(app,gsv,translate,json_actions,sche
         assert 'voice_translation' in system and 'napcat' in system
         assert system.count('[共享 JSON 回复协议]')==1
 
+async def test_join_welcome(app):
+    cfg=app.config.values['plugins']['napcatqq']['config']
+    bot=HOST.NapCat(app)
+    notice=dict(post_type='notice',notice_type='group_increase',self_id=99,group_id=123,user_id=42,time=100)
+    assert bot.decode(notice) is None
+    cfg.update(welcome_mode='固定文案',welcome_text='你好，[nickname]！')
+    assert bot.decode(dict(notice,user_id=99)) is None
+    assert bot.decode(dict(notice,group_id=321)) is None
+    sent=[]
+    async def call(action,params):
+        if action=='get_group_member_info':
+            assert params=={'group_id':123,'user_id':42}
+            return {'nickname':'小花','card':'名片'}
+        sent.append(params['message'])
+        return {'message_id':'1234'}
+    bot.call=call
+    assert await bot.welcome(notice,bot.decode(notice)) is None
+    assert bot.decode(notice) is None
+    assert sent==[[{'type':'text','data':{'text':'你好，小花！'}}]]
+    cfg.update(welcome_mode='主回复')
+    plugins=app.config.values['plugins']
+    plugins['gptsovits_voice']={'enabled':True,'config':{'auto_start_gsv':False,'translate_enabled':False,
+        'channels':'napcatqq','whitelist_groups':'123','output_dir':str(app.root/'data/voice')}}
+    app.plugins.reload(plugins)
+    speech=[]
+    app.plugins.capabilities['expression:gsv_audio']()._schedule=lambda meta,text:speech.append(text)
+    app.plugins.capabilities['channel:napcatqq']().adapter=bot
+    class Router:
+        async def generate(self,packet,ctx,**kwargs):
+            return LLMResponse(json.dumps({'reply':'欢迎！','napcat':{'quote':True,'at':True}}),model='test')
+    app.defaults.router=app.agent.router=Router()
+    notice['time']=200
+    raw=await bot.welcome(notice,bot.decode(notice))
+    assert raw.raw_meta['message_context']['speaker_name']=='小花'
+    result=await app.kernel.handle(raw,invocation=TrustedInvocation('user','deny'))
+    assert result.outcome=='ok',result
+    assert sent[1:]==[[{'type':'text','data':{'text':'欢迎！'}}]]
+    assert speech==['欢迎！']
+
 async def test_channel_capabilities_and_whitelist_on_send(app):
     bot=HOST.NapCat(app);calls=[]
     async def call(action,params):calls.append((action,params));return {'message_id':'sent'}
@@ -202,14 +242,14 @@ async def test_command_persona_expression_cannot_trigger_extra_poke(app):
             assert app.tasks.listing(app.tasks.admin())
             return LLMResponse(json.dumps({'reply':'才不想帮你呢','napcat':{'poke':True,'poke_user_id':'42','at':False,'quote':False}}),model='test')
     app.defaults.router=Router()
-    incoming=event();incoming['message']=[{'type':'text','data':{'text':'/task 明天戳我'}}]
+    incoming=event();incoming['message']=[{'type':'text','data':{'text':'hoka /task 明天戳我'}}]
     result=await app.kernel.handle(bot.decode(incoming))
     assert result.outcome=='ok'
     assert calls==['send_group_msg']
     assert len(app.tasks.listing(app.tasks.admin()))==1
 
 async def test_malformed_json_never_executes_actions():
-    broker=PLUGIN.ReplyJSON();frame=Frame('t','t','llm.invoke')
+    broker=ReplyProtocol();frame=Frame('t','t','llm.invoke')
     broker.request_field('t','napcat','actions')
     result=broker.extract(LLMResponse('{"reply":"恢复正文","napcat":{"poke":true',model='test'),frame)
     assert result.text=='恢复正文'
@@ -295,13 +335,13 @@ async def test_websocket_echo_transport(app):
         task.cancel();await asyncio.gather(task,return_exceptions=True);await server.close()
 
 async def test_additional_json_fields_and_nonqq_translation(app):
-    broker=app.plugins.capabilities['expression:reply_json']()
+    broker=app.plugins.capabilities['core:reply']()
     frame=Frame('generic','generic','prompt.compile')
     broker.request_field('generic','emotion','情绪字符串')
     packet=PromptPacket('system',({'role':'system','content':'system'},{'role':'user','content':'hi'}),(),'hash')
     packet=broker.prepare(packet,frame)
-    assert packet.messages[-1]['content'].startswith('hi\n\n[最终回复格式]')
-    assert 'reply、emotion' in packet.messages[-1]['content']
+    assert packet.messages[-1]['content']=='hi'
+    assert 'emotion' in packet.system
     response=broker.extract(LLMResponse('{"reply":"hello","emotion":"happy"}',model='test'),frame)
     assert response.text=='hello' and broker.result('generic')['emotion']=='happy'
     assert packet.generation_params['response_format']=={'type':'json_object'}
@@ -387,7 +427,7 @@ async def test_model_poke_true_is_ignored_when_switch_off(app):
     bot=HOST.NapCat(app);calls=[]
     async def call(action,params):calls.append(action);return {'message_id':'sent'}
     bot.call=call
-    protocol=app.plugins.capabilities['expression:reply_json']()
+    protocol=app.plugins.capabilities['core:reply']()
     protocol.results['t']={'reply':'hi','napcat':{'poke':True,'quote':False,'at':False}}
     ctx=SimpleNamespace(turn_id='t',raw=RawInput('napcatqq','m','group','123','42','input'),
         plan=DeliveryPlan((DeliveryPart('hi','napcatqq'),)),state={'capabilities':app.plugins.capabilities})
@@ -405,7 +445,7 @@ async def test_quote_and_at_switches_are_hard_limits_including_commands(app,quot
     bot=HOST.NapCat(app);calls=[]
     async def call(action,params):calls.append(params);return {'message_id':'sent'}
     bot.call=call
-    protocol=app.plugins.capabilities['expression:reply_json']()
+    protocol=app.plugins.capabilities['core:reply']()
     if mode!='plain':
         protocol.results['switches']={'reply':'mismatch' if mode=='malformed' else 'hi',
             'napcat':{'quote':mode!='json_false','at':mode!='json_false','poke':False}}
@@ -440,16 +480,11 @@ async def test_poke_capability_prompt_is_explicit_and_typed(app,enabled):
     frame=Frame('t','t','prompt.compile')
     await hooks['ingress'](raw,frame)
     packet=PromptPacket('system',({'role':'system','content':'system'},{'role':'user','content':'请拍拍我'}),(),'hash')
-    packet=await hooks['prompt.compile'](packet,frame)
-    assert '通常 poke=false' not in packet.system
-    assert '不是字符串' in packet.system and '禁止将对象序列化' in packet.system
-    example=json.loads(packet.system.split('正确结构示例：',1)[1])
-    assert example['napcat']['poke'] is enabled
-    if enabled:
-        assert '真实执行能力' in packet.system and '优先设置 poke=true' in packet.system
-        assert '无需额外工具调用' in packet.system
-    else:
-        assert 'poke 必须为 false' in packet.system
+    packet=app.plugins.capabilities['core:reply']().prepare(packet,frame)
+    example=json.loads(packet.system.split('结构示例（勿照抄）：',1)[1])
+    assert example['napcat']['poke_user_id']=='U1'
+    assert ('明确要求时设置 poke=true' in packet.system) is enabled
+    assert ('戳一戳关闭' in packet.system) is not enabled
 
 
 async def test_requested_poke_uses_model_json_to_onebot(app):
@@ -458,7 +493,7 @@ async def test_requested_poke_uses_model_json_to_onebot(app):
     bot.call=call;app.plugins.capabilities['channel:napcatqq']().adapter=bot
     class Router:
         async def generate(self,packet,ctx,**kwargs):
-            assert '真实执行能力' in packet.system
+            assert '明确要求时设置 poke=true' in packet.system
             return LLMResponse(json.dumps({'reply':'好呀，拍拍你。','napcat':{'quote':False,'at':False,'poke':True}}),model='test')
     app.agent.router=Router();app.defaults.router=app.agent.router
     incoming=event();incoming.pop('group_id');incoming['message']=[{'type':'text','data':{'text':'请拍一拍我'}}]
@@ -469,7 +504,7 @@ async def test_requested_poke_uses_model_json_to_onebot(app):
 
 
 def test_stringified_action_object_is_diagnosed(caplog):
-    broker=PLUGIN.ReplyJSON();frame=Frame('t','t','llm.invoke')
+    broker=ReplyProtocol();frame=Frame('t','t','llm.invoke')
     broker.request_field('t','napcat','object',example={'poke':True})
     reply=broker.extract(LLMResponse(json.dumps({'reply':'hi','napcat':json.dumps({'poke':True})}),model='test'),frame)
     assert reply.text=='hi'
@@ -502,11 +537,11 @@ async def test_model_can_poke_another_user_and_proactively(app,kind,source):
     bot=HOST.NapCat(app);calls=[]
     async def call(action,params):calls.append((action,params));return {'message_id':'sent'}
     bot.call=call
-    protocol=app.plugins.capabilities['expression:reply_json']()
-    protocol.results['t']={'reply':'hi','napcat':{'poke':True,'poke_user_id':'987654','quote':False,'at':False}}
+    protocol=app.plugins.capabilities['core:reply']()
+    protocol.results['t']={'reply':'hi','napcat':{'poke':True,'poke_user_id':'U2','quote':False,'at':False}}
     cid='123' if kind=='group' else '42'
     ctx=SimpleNamespace(turn_id='t',raw=RawInput('napcatqq','m',kind,cid,'42','input',source=source),
-        plan=DeliveryPlan((DeliveryPart('hi','napcatqq'),)),state={'capabilities':app.plugins.capabilities})
+        plan=DeliveryPlan((DeliveryPart('hi','napcatqq'),)),state={'reply_members':{'U2':'987654'},'capabilities':app.plugins.capabilities})
     result=await bot.sender(ctx.plan.parts[0],ctx,0)
     assert result.status=='delivered'
     assert calls[-1]==('group_poke',{'user_id':987654,'group_id':123}) if kind=='group' else calls[-1]==('friend_poke',{'user_id':987654})
@@ -517,7 +552,7 @@ async def test_invalid_explicit_poke_target_does_not_fall_back(app,target):
     bot=HOST.NapCat(app);calls=[]
     async def call(action,params):calls.append(action);return {'message_id':'sent'}
     bot.call=call
-    app.plugins.capabilities['expression:reply_json']().results['t']={'reply':'hi','napcat':{'poke':True,'poke_user_id':target}}
+    app.plugins.capabilities['core:reply']().results['t']={'reply':'hi','napcat':{'poke':True,'poke_user_id':target}}
     ctx=SimpleNamespace(turn_id='t',raw=RawInput('napcatqq','m','group','123','42','input'),
         plan=DeliveryPlan((DeliveryPart('hi','napcatqq'),)),state={'capabilities':app.plugins.capabilities})
     await bot.sender(ctx.plan.parts[0],ctx,0)
@@ -526,7 +561,31 @@ async def test_invalid_explicit_poke_target_does_not_fall_back(app,target):
 
 async def test_proactive_poke_requires_explicit_target(app):
     bot=HOST.NapCat(app)
-    app.plugins.capabilities['expression:reply_json']().results['t']={'reply':'hi','napcat':{'poke':True}}
+    app.plugins.capabilities['core:reply']().results['t']={'reply':'hi','napcat':{'poke':True}}
     ctx=SimpleNamespace(turn_id='t',raw=RawInput('napcatqq','m','group','123','bot','input',source='proactive'),
         plan=DeliveryPlan((DeliveryPart('hi','napcatqq'),)),state={'capabilities':app.plugins.capabilities})
     assert bot.reply_actions(ctx)['poke'] is False
+
+
+async def test_short_ids_target_distinct_group_members(app):
+    app.config.values['plugins']['napcatqq']['config']['at_reply']=True
+    bot=HOST.NapCat(app)
+    calls=[]
+    async def call(action,params):
+        calls.append((action,params))
+        return {'message_id':str(len(calls))}
+    bot.call=call
+    app.plugins.capabilities['channel:napcatqq']().adapter=bot
+    class Router:
+        async def generate(self,packet,ctx,**kwargs):
+            assert ctx.state['reply_members']=={'U1':'42','U2':'77','U3':'88'}
+            assert '@U2' in packet.messages[-1]['content']
+            return LLMResponse(json.dumps({'reply':'hi','napcat':{
+                'at':True,'at_user_id':'U2','poke':True,'poke_user_id':'U3'}}),model='test')
+    app.agent.router=app.defaults.router=Router()
+    message=event()
+    message['message'] += [{'type':'at','data':{'qq':str(i)}} for i in (77,88,99)]
+    result=await app.kernel.handle(bot.decode(message))
+    assert result.outcome=='ok'
+    assert {'type':'at','data':{'qq':'77'}} in calls[0][1]['message']
+    assert calls[-1]==('group_poke',{'user_id':88,'group_id':123})

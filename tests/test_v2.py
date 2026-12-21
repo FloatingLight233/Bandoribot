@@ -26,7 +26,7 @@ async def test_chat_default_and_full_trace(app):
     assert result.outcome == 'ok'
     assert app.personas.resolve('hoka').id == 'hoka'
     assert app.config.values['persona']['default'] == 'hoka'
-    assert list(app.kernel.live_prompts.values())[0]['messages'][-1]['content'].startswith('hello')
+    assert list(app.kernel.live_prompts.values())[0]['messages'][-1]['content'].endswith('hello')
     assert any(p.stat().st_size > 20000 for p in app.kernel.trace_root.glob('*.json'))
 
 
@@ -85,6 +85,33 @@ def test_three_layers_and_provenance(app):
 def test_token_estimate_is_not_character_count():
     assert estimate('the quick brown fox jumps over the lazy dog') < 43
     assert estimate('\u4f60\u597d') > 0
+
+
+async def test_http_plugin_reload_scope(app):
+    for pid in ('one', 'two'):
+        folder = app.root / 'plugins' / pid
+        folder.mkdir()
+        (folder / 'manifest.yaml').write_text(f'id: {pid}\nversion: "1"\napi_version: 1\n')
+        (folder / 'plugin.py').write_text(
+            f'def register(ctx): ctx.provide("expression:{pid}", lambda: ctx)')
+    async with TestClient(TestServer(create_app(app))) as client:
+        url = '/api/v1/plugins'
+        assert (await client.post(url + '/reload', json={})).status == 200
+        async def save(pid, enabled=True, value=1):
+            response = await client.put(url, json={'id':pid, 'enabled':enabled, 'config':{'value':value}})
+            assert response.status == 200
+        await save('one')
+        one = app.plugins.capabilities['expression:one']
+        await save('two')
+        two = app.plugins.capabilities['expression:two']
+        await save('two', value=2)
+        assert app.plugins.capabilities['expression:two'] is not two
+        assert app.plugins.capabilities['expression:one'] is one
+        await save('two', False)
+        assert 'expression:two' not in app.plugins.capabilities
+        assert app.plugins.capabilities['expression:one'] is one
+        assert (await client.post(url + '/reload', json={})).status == 200
+        assert app.plugins.capabilities['expression:one'] is not one
 
 
 async def test_http_upload_and_chat(app):
@@ -205,7 +232,7 @@ async def test_flow_revisions(app):
         assert 'main_prompt' not in await read(**params)
         await app.kernel.handle(RawInput('web', 'flow1', 'private', 'room', 'alice', 'hello'))
         changed = await read(**params)
-        assert changed['main_prompt']['messages'][-1]['content'].startswith('hello')
+        assert changed['main_prompt']['messages'][-1]['content'].endswith('hello')
         params['prompt'] = changed['prompt_revision']
         assert 'main_prompt' not in await read(**params)
         assert (await client.post('/api/v1/plugins/reload', json={})).status == 200
@@ -213,3 +240,44 @@ async def test_flow_revisions(app):
         assert reloaded['plugin_revision'] != params['plugins']
         assert reloaded['prompt_revision'] == params['prompt']
         assert not reloaded.get('main_prompt')
+
+
+async def test_reply_delay_after_trigger(app, monkeypatch):
+    draws = []
+    def draw(low, high):
+        draws.append((low, high))
+        return 0.01
+
+    from core.kernel import kernel
+    monkeypatch.setattr(kernel, 'uniform', draw)
+    raw = RawInput('web', 'zero', 'private', 'room', 'alice', 'hello')
+    assert (await app.kernel.handle(raw)).outcome == 'ok'
+    app.config.values['trigger'].update(reply_delay_s=0.25, silent=True)
+    assert (await app.kernel.handle(replace(raw, message_id='silent'))).outcome == 'silent'
+    assert draws == []
+    app.config.values['trigger']['silent'] = False
+    assert (await app.kernel.handle(replace(raw, message_id='delayed'))).outcome == 'ok'
+    assert draws == [(0, 0.25)]
+
+
+async def test_interrupt_during_reply_delay(app, monkeypatch):
+    from core.kernel import kernel
+    waiting = asyncio.Event()
+    def draw(low, high):
+        waiting.set()
+        return high
+
+    monkeypatch.setattr(kernel, 'uniform', draw)
+    app.config.values['trigger']['reply_delay_s'] = 60
+    raw = RawInput('web', 'interrupt-delay', 'private', 'room', 'alice', 'hello')
+    task = asyncio.create_task(app.kernel.handle(raw))
+    try:
+        await asyncio.wait_for(waiting.wait(), 3)
+        assert 'reply.delay' in app.kernel.active_stages.values()
+        assert not app.kernel.live_prompts
+    finally:
+        task.cancel()
+        result = await task
+    assert result.outcome == 'interrupted'
+    assert not app.kernel.active_stages
+    assert not app.kernel.live_prompts

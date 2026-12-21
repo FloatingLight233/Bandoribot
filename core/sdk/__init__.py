@@ -64,4 +64,6 @@ class PluginContext:
         self._capabilities[name] = factory
 
     def capability(self, name):
+        if name=='expression:reply_json':
+            raise RuntimeError('插件 '+self.plugin_id+' 需要迁移到 core:reply，详见 PLUGIN_GUIDE.md')
         return self._capabilities[name]

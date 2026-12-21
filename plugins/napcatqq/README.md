@@ -1,5 +1,12 @@
 # NapCatQQ（V2）
 
+## 入群欢迎
+
+在当前核心的 NapCatQQ 设置中选择「入群欢迎」。设置按核心独立保存，默认关闭。仅处理白名单群的新人入群通知，忽略机器人自己入群。
+
+- **固定文案** 直接发送纯文本，例如 `[nickname]，欢迎入群！`。昵称不可用时依次使用群名片、QQ 号。
+- **主回复** 每次入群触发一次正常回复，可按已启用插件的规则发送语音、表情等。入群通知没有可引用的消息，因此跳过引用。
+
 从 Bandoribot 迁移，仅负责 OneBot WebSocket 接入、严格白名单、原始消息转交、回复动作和 Irodori-TTS / GSV 音频发送。核心文件无需改动，不再安装旧版人设、图片或语音解析包装器。
 
 ## 配置
@@ -15,10 +22,10 @@
 默认打开 json_actions。主模型同次返回：
 
 ```json
-{"reply":"你好","napcat":{"quote":true,"at":false,"poke":true,"poke_user_id":"12345678"},"voice_translation":"こんにちは"}
+{"reply":"你好","napcat":{"quote":true,"at":false,"poke":true,"poke_user_id":"U1"},"voice_translation":"こんにちは"}
 ```
 
-voice_translation 仅在 GSV 本轮确实请求翻译时要求返回。reply 进入核心校验、聊天历史及正常文本发送；napcat 动作和译文不会混入正文或朗读内容。quote/at/poke 只接受布尔值；引用和 @ 仍针对当前消息/用户，戳一戳可用 poke_user_id 指定任意目标 QQ（建议字符串），不限本轮发言人；戳一戳最多随首条成功文本发送一次，不会重试不确定的发送。模型给出的原始 CQ 文字始终按纯文本发送。
+voice_translation 仅在 GSV 本轮确实请求翻译时要求返回。reply 进入核心校验、聊天历史及正常文本发送；napcat 动作和译文不会混入正文或朗读内容。quote/at/poke 只接受布尔值；引用针对当前消息。@ 与戳一戳使用本轮成员编号；戳一戳最多随首条成功文本发送一次，不会重试不确定的发送。模型给出的原始 CQ 文字始终按纯文本发送。
 
 GSV 停用或未开启翻译时，QQ JSON 动作独立工作；关闭 QQ JSON 动作后，GSV 仍可通过同一协议获得译文，但不会执行模型夹带的 QQ 动作。两者都不需要 JSON 时不强制格式。命令回复不拆 JSON。损坏结构仅尝试恢复完整 reply，不执行其中动作；无法恢复的结构由核心拒绝，不把 JSON 当正文发送。正文经后续校验改变时不采用不匹配的动作/译文。
 
@@ -39,13 +46,7 @@ GSV 停用或未开启翻译时，QQ JSON 动作独立工作；关闭 QQ JSON �
 
 ## 共享 JSON 扩展接口
 
-启用 napcatqq 时提供通用 `expression:reply_json`，其他插件无需依赖 napcatqq 的 Python 文件：
-
-1. 在 prompt.compile 后置 Hook（优先级小于 9500）通过 `protocol.request_field(turn_id, '字段名', '字段要求')` 请求顶层字段。
-2. 9500 Hook 统一生成含 reply 的 JSON 协议及 response_format；不要再追加另一份互斥格式。
-3. llm.invoke 优先级 0 统一解包；后续 Hook 通过 `protocol.result(turn_id)` 读取字段，LLMResponse.text 已是正文。
-
-GSV 已适配该可选接口；没有此能力（napcatqq 未启用）时，继续使用 GSV 原有独立翻译协议。其他 JSON 插件需接入此接口才能合并格式，不能自动协调任意未知私有协议。字段应有独立名称，不覆盖 reply。
+通过核心提供的 `core:reply` 注册 napcat 对象。quote、at、poke 均为布尔值。at_user_id 和 poke_user_id 分别指向本轮成员编号，例如 U2。普通回复省略目标时使用当前发言人，主动发言必须明确指定。编号不能跨轮复用，无法解析时不执行对应动作。
 
 ## 验证
 

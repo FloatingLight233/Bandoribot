@@ -1,0 +1,37 @@
+id: l2d_stickers
+name: Live2D 表情包
+description: 按会话人设和衣装映射生成透明 PNG 或 GIF。
+version: V1.0
+api_version: 1
+runtime: in_process
+host_entry: host.py:create_host
+entry: plugin.py:register
+error_policy: skip
+timeout: 45
+requires:
+  contracts: ">=1.0,<2.0"
+  plugins: []
+permissions: [read:context, read:config, write:prompt, write:output, send:channel, register:capability]
+config_schema: config.schema.json
+attach:
+  - {stage: ingress, op: observe, phase: post, priority: 200}
+  - {stage: prompt.compile, op: transform, phase: post, priority: 9210}
+  - {stage: delivery, op: transform, phase: post, priority: 9810}
+
+editor_entry: host.py:create_editor
+web_ui:
+  entry: web/ui.js
+  slots: [settings]
+  settings_when_disabled: true
+  assets: [web/style.css]
+
+config_scope:
+  default: core
+  shared:
+    - /config/profiles
+    - /config/llm_provider_id
+    - /config/runtime_dir
+    - /config/format
+    - /config/framing
+    - /config/gif_size
+    - /config/png_size
