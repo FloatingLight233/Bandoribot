@@ -7,7 +7,7 @@ runtime: in_process
 host_entry: host.py:create_host
 entry: plugin.py:register
 error_policy: skip
-timeout: 45
+timeout: 120
 requires:
   contracts: ">=1.0,<2.0"
   plugins: []
@@ -34,4 +34,10 @@ config_scope:
     - /config/format
     - /config/framing
     - /config/gif_size
+    - /config/gif_frames
+    - /config/gif_mode
+    - /config/gif_fps
+    - /config/gif_default_duration
+    - /config/gif_fixed_duration
+    - /config/gif_max_duration
     - /config/png_size

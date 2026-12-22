@@ -1092,9 +1092,9 @@ spec['retry'] = {'max_attempts': 3, 'delay_s': 2, 'errors': ['temporarily_reject
 
 命令执行回执与命令变更在同一事务保存，以真实输入的 tenant/channel/message_id 去重。即使执行后 S10 聊天记录提交失败，重放同一消息也只读取已有执行结果，不再次创建任务或修改人设绑定。
 
-`command:<插件ID>:<名称>` 默认对应 `/<插件ID>:<名称>`，spec 支持 `description`、`aliases`、`admin` 和 `timeout_s`。处理器为 `async handler(request, tasks)`，request 含 `argument`、`turn_id`、真实 `actor` 和 `conversation`，返回非空文本；`tasks` 是绑定当前回合和插件来源的任务登记端口。
+`command:<插件ID>:<名称>` 默认对应 `/<插件ID>:<名称>`，spec 支持 `description`、`aliases` 和 `timeout_s`。处理器为 `async handler(request, tasks)`，request 含 `argument`、`turn_id`、真实 `actor` 和 `conversation`，返回非空文本；`tasks` 是绑定当前回合和插件来源的任务登记端口。
 
-`/help` 自动收集可见指令。所有斜杠命令都要先写当前人设触发词或 @，例如 `朋花 /help`。核心保留 `/help`、`/persona`、`/task`、`/plugin`，注册时拒绝与核心或其他指令/别名冲突。`admin=true` 由核心按 `admins` 中的稳定用户 ID 校验，不能依赖消息声称的管理员身份。普通命令不得直接操作数据库或通过私有核心函数实现新分支。
+`/help` 自动收集可见指令。所有斜杠命令都要先写当前人设触发词或 @，例如 `朋花 /help`。核心保留 `/help`、`/persona`、`/task`、`/plugin`，注册时拒绝与核心或其他指令/别名冲突。核心仅按 `admin_commands` 判断命令是否限管理员，命令名与别名共享限制。插件声明的 `admin` 字段不影响权限。管理员身份按核心 `admins` 中的稳定用户 ID 校验。普通命令不得直接操作数据库或通过私有核心函数实现新分支。
 
 `/task` 支持描述直接创建，以及 `list/show/update/pause/resume/cancel`。定时任务的 update 接受自然语言；其他来源的 update 接受该来源 Schema 对应的 JSON payload。`/task discard` 放弃当前会话中该用户待补充的请求。需要补问时暂不创建任务，后续补充仍保留原有强制创建语义。
 
@@ -1106,7 +1106,7 @@ spec['retry'] = {'max_attempts': 3, 'delay_s': 2, 'errors': ['temporarily_reject
 
 独立「任务管理」页面展示所有来源工具的计划任务，并按声明能力提供管理按钮；非定时任务无需伪造时间字段。管理 API 位于 `/api/v1/tasks`，请求更新需携带稳定 `operation_id` 和当前 `expected_version`，旧版本冲突返回 409。HTTP 管理页沿用本地管理员边界，不接受请求体自行声明身份；聊天和命令入口只允许创建者及配置的管理员管理。
 
-`tasks` 配置包含 `admins`、`timezone`、`poll_s`、`random_min_s`、`random_max_s` 和 `max_active`，均可在任务管理页设置。管理员 ID 使用身份服务的稳定用户键，例如 `napcatqq:123456`，绑定账号时沿用其统一用户键。
+`tasks` 配置包含 `timezone`、`poll_s`、`random_min_s`、`random_max_s` 和 `max_active`，均可在任务管理页设置。管理员 ID 在核心配置中设置，使用身份服务的稳定用户键，例如 `napcatqq:123456`，绑定账号时沿用其统一用户键。
 
 核心按实际 delivered 回执记录 `last_bot_output`，包括纯图片或音频以及部分投递成功的回合，供冷场间隔与发言后观察使用；概率接话的历史评分同样读取这些机器人消息。计划执行不伪装成新的用户输入，也不消耗自主主动回复的每日次数。任务状态 completed 表示计划点已处理结束，是否成功需查看每次执行及动作回执。
 

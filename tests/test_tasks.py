@@ -577,7 +577,7 @@ async def test_core_command_permissions(app):
     async def handler(payload, port):
         return 'ok'
 
-    app.plugins.capabilities['command:demo:echo'] = lambda: ({'aliases': ['echo']}, handler)
+    app.plugins.capabilities['command:demo:echo'] = lambda: ({'aliases': ['echo'], 'admin': True}, handler)
     app.config.values.update(admins=['web:alice'], admin_commands=['/persona', 'echo'])
     async def run(user, text):
         return await app.commands._dispatch(SimpleNamespace(text=text, modality='text'), context(app, user))
@@ -594,6 +594,10 @@ async def test_core_command_permissions(app):
     assert await run('alice', '/demo:echo') == 'ok'
     app.config.values['admin_commands'] = []
     assert await run('bob', '/echo') == 'ok'
+    assert await run('bob', '/demo:echo') == 'ok'
+    assert '/demo:echo' in await run('bob', '/help')
+    app.config.values['admin_commands'] = ['/demo:echo']
+    assert await run('bob', '/echo') == '此命令仅限管理员'
 
 
 @pytest.mark.asyncio

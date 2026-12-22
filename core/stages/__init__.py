@@ -123,8 +123,12 @@ class DefaultStages:
             return TurnDecision('silent', 'command.unaddressed', 1)
         if not self.m2 and message.modality != 'audio_transcription' and command.split(maxsplit=1)[0:1] == ['/persona']:
             argument = command[len('/persona'):].strip()
-            if not argument or argument == 'list':
-                reply = '\n'.join(p['id'] + ' · ' + p['name'] for p in self.personas.listing())
+            from core.services.identity import IdentityService
+            restricted = any(name.lstrip('/') == 'persona' for name in ctx.config.values['admin_commands'])
+            if restricted and IdentityService(self.store).memory_person(ctx.actor) not in ctx.config.values['admins']:
+                reply = '此命令仅限管理员'
+            elif not argument or argument == 'list':
+                reply = CommandService.persona_info(self.personas, ctx.persona, argument)
             elif argument in ('reset', '跟随默认人设', '跟随默认人设'):
                 ctx.state['persona_binding'] = 'reset'
                 reply = '已切换为默认人设，下一轮生效。'

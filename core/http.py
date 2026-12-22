@@ -107,7 +107,7 @@ def create_app(runtime):
 
     async def commands(request):
         return json_response([{'name': name, 'description': spec.get('description', ''), 'admin': spec['admin'],
-                               'canonical': spec.get('_canonical', name), 'required': spec['_required']}
+                               'canonical': spec.get('_canonical', name)}
                               for name, (spec, _) in runtime.commands.catalog().items()])
 
     async def status(request):

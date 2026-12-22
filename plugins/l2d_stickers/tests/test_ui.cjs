@@ -22,10 +22,20 @@ vm.createContext(sandbox);vm.runInContext(fs.readFileSync(path.join(__dirname,'.
    '7':{name:'夏装',model_path:'summer.json',mappings:{happy:{expression:'smile'}},resource_meanings:'smile:开心'}
  }};
  const savedPlugins=[{id:'luvpet',state:'disabled',config:{active_profile:'b',profiles:{a:source,b:source}}}];
- const api=async(...args)=>{requests.push(args);if(args[0]==='/plugins'&&!args[1])return savedPlugins;if(args[0]==='/config')return {values:{llm:{providers:[{id:'cheap',model:'qwen-flash',roles:['auxiliary']}]}}};if(args[0]==='/channels')return ['web'];if(args[0].endsWith('/editor'))return {motions:{'ui_motion_body:motion_000':{}},expressions:{smile:0}};return {ok:true};};
+ let environment={phase:'running',progress:65,message:'下载并安装 Chromium',enabled:true};
+ const api=async(...args)=>{
+   requests.push(args);
+   if(args[0]==='/plugins'&&!args[1])return savedPlugins;
+   if(args[0]==='/config')return {values:{llm:{providers:[{id:'cheap',model:'qwen-flash',roles:['auxiliary']}]}}};
+   if(['environment','check_environment'].includes(args[2]?.operation))return environment;
+   if(args[0].endsWith('/editor'))return {motions:{'ui_motion_body:motion_000':{}},expressions:{smile:0}};
+   return {ok:true};
+ };
  await sandbox.mount({host,plugin:{id:'l2d_stickers',state:'disabled',config_schema:schema,config:{active_profile:'a',active_costume:'1',profiles:{a:{costumes:{'1':{name:'衣装1',model_path:'model.json',mappings:{default:{}},resource_meanings:''}}}}}},signal:controller.signal,onCleanup:fn=>cleanups.push(fn),node,api,notice(){},state:{},assetURL:p=>'/assets/'+p,button:(text,fn,cls)=>Object.assign(node('button',text,cls),{click:fn})});
  await new Promise(setImmediate);
  assert(core.hidden);
+ assert.equal(timers.size,1);
+ environment={phase:'ready',progress:100,enabled:true,chromium:'130',message:'运行环境已就绪'};
  assert(coreActions.hidden);
  for(const el of [core,coreActions,coreStatus])assert.equal(el.dataset.luvpetSuppressed,'true');
  const css=fs.readFileSync(path.join(__dirname,'../web/style.css'),'utf8');
@@ -42,8 +52,22 @@ vm.createContext(sandbox);vm.runInContext(fs.readFileSync(path.join(__dirname,'.
  assert.equal(saved.config.mode,'随机');
  assert.equal(saved.config.willingness,30);
  assert.equal(saved.config.follow,true);
+ assert.deepEqual(all.filter(n=>n.tag==='legend').map(n=>n.textContent),['私有设置','公共设置']);
+ assert.equal(saved.config.channels.join(),'*');
+ assert.equal(saved.config.whitelist_groups,'*');
+ assert.equal(saved.config.whitelist_users,'*');
+ const lines=key=>all.find(n=>n.tag==='textarea'&&n.dataset.configKey===key);
+ lines('channels').value='web\nnapcatqq';
+ lines('whitelist_groups').value='123\n456';
+ lines('whitelist_users').value='local\n789';
  assert.equal(saved.config.framing,'全身');
  assert.equal(saved.config.gif_size,384);
+ assert.equal(saved.config.gif_frames,undefined);
+ assert.equal(saved.config.gif_mode,'自动时长');
+ assert.equal(saved.config.gif_default_duration,2);
+ assert.equal(saved.config.gif_max_duration,6);
+ all.find(n=>n.tag==='input'&&n.parentElement.textContent?.startsWith('GIF 帧率')).value='16';
+ all.find(n=>n.tag==='select'&&n.parentElement.textContent?.startsWith('GIF 录制模式')).value='固定时长';
  assert.equal(saved.config.png_size,512);
  all.find(n=>n.tag==='select'&&n.parentElement.textContent?.startsWith('人物取景')).value='上半身';
  all.find(n=>n.tag==='input'&&n.parentElement.textContent?.startsWith('GIF 长边')).value='256';
@@ -52,6 +76,8 @@ vm.createContext(sandbox);vm.runInContext(fs.readFileSync(path.join(__dirname,'.
    const preview=requests.filter(r=>r[2]?.operation==='preview').at(-1)[2];
    assert.equal(preview.framing,'上半身');
    assert.equal(preview.size,size);
+   assert.equal(preview.gif_fps,label==='录制 GIF'?16:undefined);
+   assert.equal(preview.gif_mode,label==='录制 GIF'?'固定时长':undefined);
  }
  assert(requests.some(r=>r[0]==='/plugins/l2d_stickers/editor'&&r[2].operation==='catalog'));
  const click=async label=>{
@@ -70,6 +96,9 @@ vm.createContext(sandbox);vm.runInContext(fs.readFileSync(path.join(__dirname,'.
  assert.deepEqual(Object.keys(updated.profiles),['a','a（LuvPet）','a（LuvPet 2）','b']);
  assert.equal(updated.profiles.a.costumes['1'].mappings.pending.motion,'original');
  assert.equal(updated.active_profile,'a');
+ assert.equal(updated.channels.join(),'web,napcatqq');
+ assert.equal(updated.whitelist_groups,'123\n456');
+ assert.equal(updated.whitelist_users,'local\n789');
  assert.equal(updated.active_costume,'1');
  assert.equal(updated.willingness,30);
  for(const name of ['a（LuvPet）','a（LuvPet 2）','b']){
@@ -83,6 +112,14 @@ vm.createContext(sandbox);vm.runInContext(fs.readFileSync(path.join(__dirname,'.
    assert.equal(costume.enabled,true);
  }
  assert.equal(JSON.stringify(savedPlugins),original);
+ await new Promise(setImmediate);
+ assert.equal(timers.size,0);
+ assert(all.some(n=>n.tag==='small'&&n.textContent.includes('Chromium 130')));
+ environment={phase:'running',progress:65,message:'下载并安装 Chromium',enabled:true};
+ await click('重新检测并补装缺失组件');
+ assert.equal(all.find(n=>n.tag==='progress').value,65);
+ assert.equal(timers.size,1);
  cleanups.forEach(fn=>fn());
+ assert.equal(timers.size,0);
  assert(!core.hidden);
 })().catch(e=>{console.error(e);process.exitCode=1;});

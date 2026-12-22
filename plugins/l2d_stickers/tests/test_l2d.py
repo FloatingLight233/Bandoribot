@@ -5,9 +5,9 @@ import shutil
 import pytest
 
 from core.bootstrap import Application
-from core.contracts import RawInput, LLMResponse
+from core.contracts import RawInput, LLMResponse, conversation_of
 from plugins.l2d_stickers.host import create_host
-from plugins.l2d_stickers.plugin import select_costume
+from plugins.l2d_stickers.plugin import eligible, select_costume
 from plugins.l2d_stickers import render
 
 
@@ -22,17 +22,80 @@ def test_personas():
     assert select_costume(dict(b, follow=True).get, 'A') is None
 
 
-@pytest.mark.parametrize('chance,choice,count', [(0, 'happy', 1), (100, '', 1), (100, 'happy', 2)])
-async def test_reply(tmp_path, monkeypatch, chance, choice, count):
+def test_editor_reload_with_cached_old_renderer(monkeypatch):
+    import runpy
+
+    folder = Path(__file__).parents[1]
+    lock = render.LOCK
+    monkeypatch.delattr(render, 'timing_config')
+    editor = runpy.run_path(str(folder / 'host.py'))
+    assert editor['render'].timing_config({}.get)['fps'] == 10
+    monkeypatch.setattr(render, 'SOURCE_MTIME', 0)
+    entry = runpy.run_path(str(folder / 'plugin.py'))
+    assert entry['render'] is editor['render']
+    assert render.SOURCE_MTIME == (folder / 'render.py').stat().st_mtime_ns
+    assert render.LOCK is lock
+
+
+def test_private_output_settings(tmp_path):
+    from core.config.workspace import WorkspaceConfig
+
+    folder = tmp_path / 'plugins/l2d_stickers'
+    folder.mkdir(parents=True)
+    shutil.copy(Path(__file__).parents[1] / 'manifest.yaml', folder)
+    workspace = WorkspaceConfig(tmp_path)
+    first = workspace.view('default')
+    values = first.public_values()
+    values['plugins']['l2d_stickers'] = {'enabled': True, 'config': {
+        'channels': ['web'], 'conversation_whitelist': ['*'], 'gif_fps': 10}}
+    first.save(values)
+    workspace.create('other', '其他', copy_from='default')
+    other = workspace.view('other')
+    values = other.public_values()
+    values['plugins']['l2d_stickers']['config'].update(
+        channels=['napcatqq'], conversation_whitelist=[], gif_fps=15)
+    other.save(values)
+    saved = WorkspaceConfig(tmp_path)
+    original = saved.view('default').values['plugins']['l2d_stickers']['config']
+    assert original['channels'] == ['web'] and original['conversation_whitelist'] == ['*']
+    assert original['gif_fps'] == 15
+    second = saved.view('other').values['plugins']['l2d_stickers']['config']
+    assert second['channels'] == ['napcatqq'] and second['conversation_whitelist'] == []
+
+
+def test_channel_and_conversation_filters():
+    from dataclasses import replace
+    raw = RawInput('napcatqq', '1', 'group', '123', '456', 'hello')
+    key = conversation_of(raw).key
+    assert eligible(raw, {'napcatqq'}, {key})
+    assert eligible(replace(raw, user_id='789'), {'*'}, {key})
+    assert not eligible(raw, set(), {'*'})
+    assert not eligible(raw, {'*'}, set())
+    for change in [dict(channel='web'), dict(conversation_type='private'),
+                   dict(tenant_id='other'), dict(thread_id='other'), dict(conversation_id='12')]:
+        assert not eligible(replace(raw, **change), {'*'}, {key})
+
+
+@pytest.mark.parametrize('chance,choice,count,filters', [
+    (0, 'happy', 1, {}), (100, '', 1, {}), (100, 'happy', 2, {}),
+    (100, 'happy', 1, {'channels':['napcatqq']}),
+    (100, 'happy', 1, {'conversation_whitelist':[]}),
+    (100, 'happy', 1, {'whitelist_users':'123\nother'}),
+    (100, 'happy', 2, {'whitelist_users':'123\nlocal', 'whitelist_groups':''}),
+    (100, 'happy', 2, {'whitelist_users':'["default","web","private","private:123",null]'}),
+    (100, 'happy', 2, {'channels':['web'], 'conversation_whitelist':['["default","web","private","private:123",null]']}),
+])
+async def test_reply(tmp_path, monkeypatch, chance, choice, count, filters):
     root = Path(__file__).resolve().parents[3]
     for folder in ['plugins/l2d_stickers', 'personas']:
         shutil.copytree(root/folder, tmp_path/folder, ignore=shutil.ignore_patterns('tests','__pycache__'))
     app = Application(tmp_path)
     costume = {'model_path': 'actor', 'mappings': {'happy': {'motion': 'smile'}}}
-    cfg = {'l2d_stickers': {'enabled': True, 'config': {'willingness': chance, 'active_profile': 'A',
+    cfg = {'l2d_stickers': {'enabled': True, 'config': {**filters, 'willingness': chance, 'active_profile': 'A',
            'profiles': {'A': {'costumes': {'1': costume}}}}}}
     app.config.values['plugins'] = cfg
     app.plugins.reload(cfg)
+    monkeypatch.setattr('plugins.l2d_stickers.environment.shared.start', lambda owner: None)
     host = create_host(app)
     await host.start()
     prompts = []
@@ -42,7 +105,8 @@ async def test_reply(tmp_path, monkeypatch, chance, choice, count):
             prompts.append(packet.system)
             return LLMResponse(json.dumps({'reply': 'hello', 'l2d_sticker': choice}), model='test')
 
-    def fake(path, pair, fmt, directory, framing, size):
+    def fake(path, pair, fmt, directory, framing, size, timing):
+        assert timing['mode'] == '自动时长' and timing['fps'] == 10
         assert path == 'actor' and pair['motion'] == 'smile'
         image = tmp_path/'a.gif'
         image.write_bytes(b'GIF89a')
@@ -53,7 +117,7 @@ async def test_reply(tmp_path, monkeypatch, chance, choice, count):
     try:
         result = await app.kernel.handle(RawInput('web','1','private','123','local','hello'))
         assert result.outcome == 'ok'
-        assert ('l2d_sticker' in prompts[0]) == bool(chance)
+        assert ('l2d_sticker' in prompts[0]) == (count == 2 or choice == '')
         assert len(result.committed.receipts) == count
     finally:
         await host.stop()
@@ -91,18 +155,56 @@ def test_cache_reuse_and_invalidation(tmp_path, monkeypatch):
     monkeypatch.setattr(render, 'runtime', lambda directory: {})
     calls = []
     monkeypatch.setattr(render, 'capture', lambda files: calls.append(files['options']))
-    monkeypatch.setattr(render, 'encode', lambda frames, gif, framing, size: b'gif' if gif else b'png')
+    monkeypatch.setattr(render, 'encode', lambda frames, gif, framing, size, duration: b'gif' if gif else b'png')
     png, cached = render._render(actor, {}, 'PNG', '', worker=True)
     assert not cached and png.read_bytes() == b'png'
     assert render.render(actor, {}, 'PNG') == (png, True)
     gif, cached = render._render(actor, {}, 'GIF', '', worker=True)
     assert not cached and gif.read_bytes() == b'gif'
+    timing = render.timing_config({}.get)
+    assert render.render(actor, {}, 'GIF', timing=timing) == (gif, True)
+    other, hit = render._render(actor, {}, 'GIF', '', timing=dict(timing, fps=15), worker=True)
+    assert not hit and other != gif
+    assert render.render(actor, {}, 'PNG', timing=dict(timing, fps=15))[1]
     asset.write_bytes(b'updated')
     assert render._render(actor, {}, 'PNG', '', worker=True)[0] != png
-    assert len(calls) == 3
+    assert len(calls) == 4
     upper, _ = render._render(actor, {}, 'PNG', '', '上半身', 512, worker=True)
     small, _ = render._render(actor, {}, 'PNG', '', '上半身', 256, worker=True)
     assert len({upper, small, png, render.render(actor, {}, 'PNG')[0]}) == 4
+
+
+def test_recording_plan(tmp_path):
+    timing = render.timing_config({'gif_frames': 31}.get)
+    assert timing['fps'] == 16
+    row = {'File': 'resource-1.motion3.json'}
+    motion = tmp_path / row['File']
+    motion.write_text('{"Meta":{"Duration":3.067,"Loop":true}}')
+    plan = render.recording_plan
+    assert plan(timing, tmp_path, row) == dict(duration_cs=307, frames=49)
+    assert plan(dict(timing, maximum=1), tmp_path, row) == dict(duration_cs=100, frames=16)
+    fixed = dict(timing, mode='固定时长', fixed=1.5)
+    assert plan(fixed, tmp_path, row) == dict(duration_cs=150, frames=24)
+    assert plan(dict(fixed, maximum=1), tmp_path, {})['duration_cs'] == 100
+    assert plan(dict(timing, fallback=1.25), tmp_path, {}) == dict(duration_cs=125, frames=20)
+    motion.write_text('{"Meta":{"Duration":0}}')
+    assert plan(timing, tmp_path, row)['duration_cs'] == 200
+    (tmp_path/'resource-2.mtn').write_text('$fps=4\nPARAM_X=1,2,3\n')
+    assert plan(timing, tmp_path, {'file':'resource-2.mtn'})['duration_cs'] == 75
+    for bad in [dict(fps=31), dict(fps=0), dict(maximum=-1), dict(fixed=11)]:
+        with pytest.raises(ValueError):
+            plan(dict(timing, **bad), tmp_path, row)
+
+
+@pytest.mark.parametrize('count', [1, 2, 20, 31, 60])
+def test_gif_duration(count):
+    import io
+    from PIL import Image, ImageSequence
+
+    frames = [Image.new('RGBA', (16, 16), (i * 4, 0, 0, 255)) for i in range(count)]
+    image = Image.open(io.BytesIO(render.encode(frames, True, '全身', 128, 307)))
+    assert image.n_frames == count
+    assert sum(frame.info['duration'] for frame in ImageSequence.Iterator(image)) == 3070
 
 
 @pytest.mark.parametrize('gif,size', [(True, 256), (False, 512)])

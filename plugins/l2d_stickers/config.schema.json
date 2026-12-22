@@ -1,17 +1,24 @@
 {
   "type": "object",
   "properties": {
+    "channels": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "default": ["*"], "title": "输出通道（每行一个，* 全部）", "x-line-separated": true},
+    "whitelist_groups": {"type": "string", "default": "*", "title": "群聊 ID 白名单（每行一个，* 全部，空为禁用）", "x-line-separated": true},
+    "whitelist_users": {"type": "string", "default": "*", "title": "私聊用户 ID 白名单（每行一个，Web 为 local，* 全部，空为禁用）", "x-line-separated": true},
+    "conversation_whitelist": {
+      "type": "array", "items": {"type": "string"}, "uniqueItems": true,
+      "default": ["*"], "title": "会话白名单"
+    },
     "willingness": {
       "type": "integer",
       "minimum": 0,
       "maximum": 100,
       "default": 30,
-      "title": "发送候选概率（本核心，%）"
+      "title": "发送候选概率（%）"
     },
     "follow": {
       "type": "boolean",
       "default": true,
-      "title": "跟随会话人设同名配置（本核心）"
+      "title": "跟随会话人设同名配置"
     },
     "mode": {
       "type": "string",
@@ -20,7 +27,7 @@
         "固定"
       ],
       "default": "随机",
-      "title": "衣装模式（本核心）"
+      "title": "衣装模式"
     },
     "format": {
       "type": "string",
@@ -29,32 +36,53 @@
         "GIF"
       ],
       "default": "GIF",
-      "title": "输出格式（共享）"
+      "title": "输出格式"
     },
     "framing": {
       "type": "string",
       "enum": ["全身", "上半身"],
       "default": "全身",
-      "title": "人物取景（共享）"
+      "title": "人物取景"
+    },
+    "gif_frames": {"type":"integer","minimum":2,"maximum":60,"deprecated":true},
+    "gif_mode": {
+      "type":"string","enum":["自动时长","固定时长"],"default":"自动时长",
+      "title":"GIF 录制模式"
+    },
+    "gif_fps": {
+      "type":"integer","minimum":1,"maximum":30,"default":10,
+      "title":"GIF 帧率（1–30 FPS）"
+    },
+    "gif_default_duration": {
+      "type":"number","minimum":0.1,"maximum":10,"default":2,
+      "title":"纯表情或动作时长未知时的默认秒数（0.1–10）"
+    },
+    "gif_fixed_duration": {
+      "type":"number","minimum":0.1,"maximum":10,"default":2,
+      "title":"固定模式录制秒数（0.1–10）"
+    },
+    "gif_max_duration": {
+      "type":"number","minimum":0.1,"maximum":10,"default":6,
+      "title":"GIF 最大录制秒数（两种模式均适用，0.1–10）"
     },
     "gif_size": {
       "type": "integer",
       "minimum": 128,
       "maximum": 768,
       "default": 384,
-      "title": "GIF 长边像素（共享，128–768）"
+      "title": "GIF 长边像素（128–768）"
     },
     "png_size": {
       "type": "integer",
       "minimum": 128,
       "maximum": 1536,
       "default": 512,
-      "title": "PNG 长边像素（共享，128–1536）"
+      "title": "PNG 长边像素（128–1536）"
     },
     "runtime_dir": {
       "type": "string",
       "default": "",
-      "title": "共享运行库目录（留空自动查找角色 ControlPanel/web/vendor）"
+      "title": "运行库目录（留空自动查找角色 ControlPanel/web/vendor）"
     },
     "llm_provider_id": {
       "type": "string",
@@ -151,7 +179,7 @@
                 "enabled": {
                   "type": "boolean",
                   "default": true,
-                  "title": "启用此衣装（所有核心）"
+                  "title": "启用此衣装"
                 }
               },
               "additionalProperties": false

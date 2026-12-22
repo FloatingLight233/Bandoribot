@@ -447,7 +447,7 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
   const values=response.values;
   state.config=values;
   const stack=node('div',undefined,'stack');
-  const access=card('管理员与命令','每行填写一项。管理员使用稳定用户 ID，例如 napcatqq:123456 或绑定后的 person_id。命令限制同时适用于所有别名，插件自带限制始终生效。');
+  const access=card('管理员与命令','每行填写一项。管理员使用稳定用户 ID，例如 napcatqq:123456 或绑定后的 person_id。名单对所有命令及其别名生效。未列入 /plugin 时，普通用户也可启停、重载插件和修改共享配置。');
   function lines(title,items,example){
     const label=node('label',title),area=node('textarea');
     area.rows=4;area.placeholder=example;area.value=items.join('\n');label.append(area);access.append(label);
@@ -465,7 +465,7 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
       const items=await current.items;
       if(current!==commandCache)return;
       const selected=new Set(values.admin_commands.map(name=>name.replace(/^\//,'')));
-      const locked=new Set(items.filter(item=>item.required||selected.has(item.name)).map(item=>item.canonical));
+      const locked=new Set(items.filter(item=>selected.has(item.name)).map(item=>item.canonical));
       commands.replaceChildren(...items.map(item=>node('p','/'+item.name+(locked.has(item.canonical)?' 【仅管理员】':'')+' · '+item.description)));
     }catch(e){if(current!==commandCache)return;commandCache=null;commands.replaceChildren(node('p','命令列表加载失败：'+e.message));}
 

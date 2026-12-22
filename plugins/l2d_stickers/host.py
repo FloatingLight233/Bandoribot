@@ -6,12 +6,27 @@ from pathlib import Path
 from plugins.local_stickers.host import Host as StickerHost
 from plugins.luvpet.host import EditorError, create_editor as mapping_editor
 from plugins.luvpet.importer import parse
-from plugins.l2d_stickers.render import render, resolve_costume
+from plugins.l2d_stickers.loader import renderer
+from plugins.l2d_stickers.environment import shared
+
+render = renderer()
+
+
+class Host(StickerHost):
+    async def start(self):
+        if self.installed:
+            return
+        await super().start()
+        shared.start(self)
+
+    async def stop(self):
+        shared.stop(self)
+        await super().stop()
 
 
 def create_host(application):
     services = application.plugins.capabilities['expression:l2d_stickers']()
-    return StickerHost(application, bindings=(services, None, None))
+    return Host(application, bindings=(services, None, None))
 
 
 def import_costumes(data):
@@ -36,9 +51,14 @@ def create_editor(application):
     config = next(item['config'] for item in application.plugins.items if item['id'] == 'l2d_stickers')
 
     async def edit(operation, data):
+        if operation == 'environment':
+            return shared.status()
+        if operation == 'check_environment':
+            shared.start()
+            return shared.status()
         if operation in ('compose', 'catalog'):
             try:
-                path = resolve_costume(data['model_path'])
+                path = render.resolve_costume(data['model_path'])
             except ValueError as exc:
                 raise EditorError(str(exc)) from None
             return await editor(operation, dict(data, model_path=str(path)))
@@ -48,9 +68,10 @@ def create_editor(application):
             if operation == 'preview':
                 fmt = data['format']
                 path, cached = await asyncio.to_thread(
-                    render, data['model_path'], data, fmt, config.get('runtime_dir'),
+                    render.render, data['model_path'], data, fmt, config.get('runtime_dir'),
                     data.get('framing', config.get('framing', '全身')),
-                    data.get('size', config.get(fmt.lower() + '_size')))
+                    data.get('size', config.get(fmt.lower() + '_size')),
+                    render.timing_config(lambda key, default: data.get(key, config.get(key, default))))
                 return dict(cached=cached, url='data:image/' + path.suffix[1:] + ';base64,' +
                             base64.b64encode(path.read_bytes()).decode())
         except subprocess.TimeoutExpired:

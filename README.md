@@ -66,6 +66,39 @@ start-<核心名称>.bat / core.launch
 - ASR 插件通过 faster-whisper 本机转写上传音频或主机录音，并可为选定的语音消息提供上下文。
 - 系统提供会话人设管理、工具/MCP、摘要和计划任务。
 
+### 斜杠命令
+
+需要在斜杠命令前写目标核心在当前会话使用的人设触发词，或 @ 当前人设、在 QQ 中实际 @ 对应机器人。例如 `朋花 /help`、`@朋花 /task list`、`朋花，/task 明早八点提醒我开会`。斜杠命令会使用空人设执行命令并将结果拼接进上下文，再由原人设生成回复。通过自然语言描述触发命令受限于人设，可能不执行。可在核心设置配置界面设置命令权限。
+
+### /help 帮助命令
+`/help` 列出所有可用命令
+
+### /task 定时任务命令
+`/task list` 目前任务列表  
+`/task 自然语言描述任务` 根据要求强制创建任务，某些细节可能会需要二次确认  
+`自然语言描述任务` 根据要求创建任务，某些细节可能会需要二次确认，如果使用有叛逆心理的人设请备好降压药
+
+### /plugin 插件管理命令
+
+| 操作 | 命令 |
+| --- | --- |
+| 列出插件 ID、版本和状态 | `/plugin list`（也可省略 list） |
+| 查询插件说明和配置字段名 | `/plugin show task_example` |
+| 启用或停用 | `/plugin enable task_example`、`/plugin disable task_example` |
+| 重载当前核心全部插件 | `/plugin reload` |
+| 修改单个顶层配置字段 | `/plugin set napcatqq at_wake true` |
+| 重载所有插件 | `/plugin reload` |
+
+`set` 的值使用 JSON，字符串要加英文双引号。命令会进入聊天记录，请勿通过聊天输入密钥。
+
+### /persona 切换人设
+`/persona reset` 将本会话人设切换为默认人设
+`/persona 人设名称`  将本会话人设切换为目标人设
+`/persona 会话id reset`   将目标会话人设切换为默认
+`/persona 会话id 人设名称`    将目标会话人设切换为目标人设
+
+权限按发送者的 `admins` 配置判断。未关联账号时，Web 本地用户为 `web:local`，QQ 用户为 `napcatqq:发送者QQ号`。使用 `朋花 /persona list` 查看人设，也可用人设 ID 或别名。省略会话 ID 仍操作当前会话，`reset` 解除会话绑定。
+
 ## 主动回复
 
 主动回复设计参考了 [XcBot](https://github.com/Qzy327422/XcBot)。
@@ -83,12 +116,13 @@ start-<核心名称>.bat / core.launch
 | `gptsovits_voice` | GPT-SoVITS 语音合成。 |
 | `irodori_tts` | Irodori 日语语音合成。支持原版[Irodori-TTs](https://github.com/Aratako/Irodori-TTS)和可观测宇宙最快推理rust版[Irodori-Rust](https://github.com/HELPMEEADICE/Irodori-Rust)。 |
 | `luvpet` | 与 [LuvPet](https://github.com/jiangyunxi222/LuvPet-Windows) 桌宠联动，管理模型/服装档案、动作表情。 |
-| `local_stickers` | 根据主回复选择分类并随机发送本地表情包。 |
+| `local_stickers` | 根据主回复选择分类并随机发送本地表情包，在后台保存感兴趣的表情包。 |
 | `task_example` | 演示计划任务、插件动作和命令扩展接口，默认停用。 |
+| `l2d_stickers`  | 生成并发送Live2D表情包。
 
 插件运行及配置细节见各插件目录中的说明，例如 [NapCatQQ](plugins/napcatqq/README.md)、[ASR](plugins/asr/README.md)、[GPT-SoVITS](plugins/gptsovits_voice/README.md) 和 [LuvPet](plugins/luvpet/README.md)。
 
-## 旧Bandoribot 与 V2 的对比
+## 旧BandoribotV1 与 V2 的对比
 
 | 方面 | 旧Bandoribot | BandoriBotV2|
 |---|---|---|
@@ -118,13 +152,13 @@ start-<核心名称>.bat / core.launch
 ```
 
 ## 待完成
-- 实现单元化人设和记忆的向量语义检索或LLM单元抽取 
+- ~~实现单元化人设和记忆的向量语义检索~~或LLM单元抽取 
 - 清除 WebUI 丑陋的 gpt 式小字和不能证明并非不等于不代表
 - 缩短从输入到播放 l2d 纸片人的耗时
 - 优化输入 token （目前6k-8k）
 - 支持 edgel2dpet
 - 支持 SnowLuma
-- `local_stickers`插件增加保存表情包能力
+- ~~`local_stickers`插件增加保存表情包能力~~
 
 ## 许可、版权与人设来源
 

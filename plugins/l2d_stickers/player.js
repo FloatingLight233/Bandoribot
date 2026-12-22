@@ -18,11 +18,18 @@
   if (options.expression !== null && !await actor.expression(options.expression))
     throw Error('无法播放所选表情');
   const frames = [];
-  for (let i = 1; i <= (options.gif ? 66 : 24); i++) {
-    actor.update(1000 / 30);
-    app.render();
-    if (i % 3 === 0 && (options.gif ? i > 6 : i === 24))
-      frames.push(app.view.toDataURL().split(',')[1]);
+  const count = options.gif ? options.frames : 1;
+  let elapsed = 0;
+  for (let i = 0; i < count; i++) {
+    // Sample midpoints without skipping a fixed warmup at the start of short motions.
+    const target = options.gif ? (i + 0.5) * options.duration_cs * 10 / count : 800;
+    const steps = Math.ceil((target - elapsed) * 30 / 1000 - 1e-8);
+    for (let step = 0; step < steps; step++) {
+      actor.update((target - elapsed) / steps);
+      app.render();
+    }
+    elapsed = target;
+    frames.push(app.view.toDataURL().split(',')[1]);
   }
   window.stickerResult = {frames};
 })().catch(error => { window.stickerResult = {error: String(error)}; });

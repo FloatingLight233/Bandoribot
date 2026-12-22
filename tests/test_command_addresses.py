@@ -12,6 +12,20 @@ def persona(app):
     values=plain(app.config.values);values['persona']['default']='viola';app.update_config(values)
 
 
+@pytest.mark.parametrize('kind', ['private', 'group'])
+async def test_persona_without_id_only_changes_current_conversation(app, kind):
+    persona(app)
+    current = ConversationKey('default', 'web', kind, kind + ':456')
+    other = ConversationKey('default', 'web', kind, kind + ':789')
+    app.store.create_conversation(other)
+    name = app.personas.resolve('hoka').name
+    result = await app.kernel.handle(RawInput('web', 'local', kind, '456', 'alice', 'cbz /persona ' + name))
+    assert any(e['event'] == 'command.execute' and '本会话' in e['result'] for e in app.store.trace(result.turn_id))
+    assert app.store.binding('conversation', current.key) == 'hoka'
+    assert app.store.binding('conversation', other.key) is None
+    assert app.config.values['persona']['default'] == 'viola'
+
+
 @pytest.mark.parametrize('channel,kind,dest,target_kind', [
     ('web','private','napcatqq','group'),
     ('web','private','napcatqq','private'),
@@ -29,6 +43,7 @@ async def test_remote_persona(app,channel,kind,dest,target_kind):
         assert app.store.binding('conversation',source.key) is None
         return next(e['result'] for e in app.store.trace(result.turn_id) if e['event']=='command.execute')
 
+    app.config.values['admin_commands'] = ['/persona']
     assert '仅限管理员' in await run('denied','薇欧拉')
     assert app.store.binding('conversation',target.key) is None
     app.config.values['admins'] = [channel+':alice']
@@ -36,6 +51,7 @@ async def test_remote_persona(app,channel,kind,dest,target_kind):
     assert app.store.binding('conversation',target.key) == 'viola'
     assert '未知人设' in await run('bad','missing')
     assert app.store.binding('conversation',target.key) == 'viola'
+    app.config.values.update(admin_commands=[], admins=[])
     assert target.policy_id in await run('clear','reset')
     assert app.store.binding('conversation',target.key) is None
 
@@ -150,11 +166,13 @@ async def test_plugin_management(app):
         result = await app.kernel.handle(RawInput('web',mid,'private','r',user,'hoka /plugin '+args))
         return next(e['result'] for e in app.store.trace(result.turn_id) if e['event']=='command.execute')
     generation = app.plugins.generation
+    app.config.values['admin_commands'] = ['/plugin']
     assert '仅限管理员' in await run('deny','reload','bob')
     assert app.plugins.generation == generation
     assert '已重载' in await run('reload','reload')
     assert app.plugins.generation == generation + 1
-    assert 'task_example' in await run('list','list')
+    app.config.values['admin_commands'] = []
+    assert 'task_example' in await run('list','list','bob')
     assert 'label' in await run('show','show task_example')
     other = app.root/'plugins/other'
     other.mkdir()
@@ -243,3 +261,23 @@ async def test_two_cores_only_addressed_persona_executes_and_shared_changes_relo
         assert not workspace.config.view('default').values['plugins'].get('asr', {}).get('enabled')
     finally:
         await workspace.close()
+
+
+async def test_persona_queries_and_access(app):
+    persona(app)
+    key = ConversationKey('default', 'web', 'private', 'private:r').key
+    async def run(mid, args=''):
+        result = await app.kernel.handle(RawInput('web', mid, 'private', 'r', 'alice', 'cbz /persona' + args))
+        return next(e['result'] for e in app.store.trace(result.turn_id) if e['event']=='command.execute')
+
+    assert await run('current') == '本会话当前人设：viola · 薇欧拉'
+    listing = await run('all', ' list')
+    assert listing.count('【当前使用】') == 1
+    assert 'viola · 薇欧拉 【当前使用】' in listing
+    assert all(p['id'] + ' · ' + p['name'] in listing for p in app.personas.listing())
+    app.config.values['admin_commands'] = ['persona']
+    for index, args in enumerate(['', ' list', ' hoka', ' reset']):
+        assert await run('denied'+str(index), args) == '此命令仅限管理员'
+    assert app.store.binding('conversation', key) is None
+    app.config.values['admins'] = ['web:alice']
+    assert '薇欧拉' in await run('allowed')

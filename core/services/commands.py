@@ -65,17 +65,16 @@ class CommandService:
 
     def catalog(self, requested=None):
         restricted = {s.lstrip('/') for s in self.runtime.config.values['admin_commands']}
-        descriptions = {'plugin': PLUGIN_USAGE, 'help': '指令帮助', 'persona': 'list 或 [会话ID] <人设名称、ID 或 reset>（指定会话仅限管理员）',
+        descriptions = {'plugin': PLUGIN_USAGE, 'help': '指令帮助', 'persona': '无参数查看本会话人设，list 列出全部并标注当前人设，[会话ID] <人设名称、ID 或 reset> 切换或重置（默认本会话）',
                         'task': '<自然语言描述> — 强制创建任务\n/task list | show <ID> | pause/resume/cancel <ID>\n/task update <ID> <自然语言修改要求>\n/task discard — 放弃当前待补充请求'}
         entries = {name: ({'description': desc}, None) for name, desc in descriptions.items()}
-        entries['plugin'][0]['admin'] = True
         registry = self.runtime.plugins.capabilities
         if registry != self._registry:
             self._entries = self.validate(registry)
             self._registry = dict(registry)
         entries.update(self._entries)
-        locked = {spec.get('_canonical', name) for name, (spec, _) in entries.items() if name in restricted or spec.get('admin')}
-        return {name: ({**spec, '_required': bool(spec.get('admin')), 'admin': spec.get('_canonical', name) in locked}, fn) for name, (spec, fn) in entries.items() if requested is None or name==requested}
+        locked = {spec.get('_canonical', name) for name, (spec, _) in entries.items() if name in restricted}
+        return {name: ({**spec, 'admin': spec.get('_canonical', name) in locked}, fn) for name, (spec, fn) in entries.items() if requested is None or name==requested}
 
     def pending(self, ctx, payload):
         ctx.state.setdefault('command_pending_ops', []).append(dict(
@@ -163,7 +162,7 @@ class CommandService:
         neutral=copy(ctx)
         neutral.persona=PersonaText('command_executor','指令执行器','1','')
         neutral.hooks=()
-        neutral.state=dict(ctx.state)
+        neutral.state=dict(ctx.state, conversation_persona=ctx.persona)
         neutral.state.update(persona_render=PersonaRender('command_executor','指令执行器','1','legacy',''),
                              subject=SubjectSnapshot(),subject_block='',task_intents=[],command_pending_ops=[])
         result=await self._dispatch(message,neutral,allow_command=command_text is not None)
@@ -200,6 +199,13 @@ class CommandService:
                           'intents':plain(neutral.state.get('task_intents',[])),'result':result})
         return result
 
+    @staticmethod
+    def persona_info(personas, current, argument):
+        if not argument:
+            return f'本会话当前人设：{current.id} · {current.name}'
+        return '\n'.join(p['id'] + ' · ' + p['name'] + (' 【当前使用】' if p['id'] == current.id else '')
+                         for p in personas.listing())
+
     async def _dispatch(self, message, ctx, *, allow_command=True):
         if message.modality == 'audio_transcription':
             return None
@@ -231,12 +237,12 @@ class CommandService:
                                  for n, (spec, _) in commands.items() if who['admin'] or not spec['admin'])
             if name == 'persona':
                 if not argument or argument == 'list':
-                    return '\n'.join(p['id'] + ' · ' + p['name'] for p in self.runtime.personas.listing())
-                prefix = ''
+                    current = ctx.state.get('conversation_persona') or ctx.persona
+                    return self.persona_info(self.runtime.personas, current, argument)
+                target = ctx.conversation.key
+                prefix = '本会话'
                 fields = argument.split(maxsplit=1)
                 if re.fullmatch(r'[^:]+:(group|private):.+', fields[0]):
-                    if not who['admin']:
-                        raise PublicError('指定会话仅限管理员')
                     if len(fields) != 2:
                         raise PublicError('用法：/persona 会话ID 人设名称或reset')
                     policy_id, argument = fields
@@ -250,8 +256,9 @@ class CommandService:
                             continue  # Legacy rows can have unstructured keys.
                     if len(matches) != 1:
                         raise PublicError('目标会话不存在或不唯一，请核对会话 ID')
-                    ctx.state['persona_target'] = matches[0]
+                    target = matches[0]
                     prefix = '会话 ' + policy_id + ' '
+                ctx.state['persona_target'] = target
                 if argument in ('reset', '跟随默认人设'):
                     ctx.state['persona_binding'] = 'reset'
                     return prefix + '已切换为默认人设，下一轮生效。'

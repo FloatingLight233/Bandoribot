@@ -77,9 +77,14 @@ function selectField(parent,label,options,value){const l=node('label',label);con
         const framing=read('framing'),size=read(format.toLowerCase()+'_size');
         const limit=format==='GIF'?768:1536;
         if(!Number.isInteger(size)||size<128||size>limit)throw Error(format+' 长边像素须为 128–'+limit+' 的整数');
-        const result=await request('preview',{motion:motion.value,expression:expression.value,format,framing,size});
+        const timing={};
+        if(format==='GIF'){
+          for(const key of ['gif_mode','gif_fps','gif_default_duration','gif_fixed_duration','gif_max_duration'])
+            timing[key]=read(key);
+        }
+        const result=await request('preview',{motion:motion.value,expression:expression.value,format,framing,size,...timing});
         image.src=result.url;image.hidden=false;
-        status.textContent=framing+' · '+format+' 长边 '+size+' px · '+(result.cached?'已复用缓存':'已生成并保存');
+        status.textContent=framing+' · '+format+' 长边 '+size+' px · '+(timing.gif_fps?timing.gif_fps+' FPS · ':'')+(result.cached?'已复用缓存':'已生成并保存');
       }catch(e){status.textContent=e.message;throw e;}
     };
     side.append(button('截图 PNG',()=>previewSticker('PNG')),button('录制 GIF',()=>previewSticker('GIF')),image,listing);
@@ -103,11 +108,11 @@ function selectField(parent,label,options,value){const l=node('label',label);con
     layout.append(inner,side);box.append(layout);
     if(modelPath.value)load();
   }
-  function luvpetEditor(parent,schema,values,readers,prefix){
+  function luvpetEditor(parent,personal,schema,values,readers,prefix){
     const rows=[];const group=node('div',undefined,'stack luvpet-config-editor');
-    group.append(node('p','下方模型库、衣装开关和映射由所有核心共享。配置名称请填写人设显示名。预览使用已保存的运行库设置。','muted'));
-    const selected=selectField(group,'本核心人设（跟随未匹配时使用）',[],values.active_profile||'');
-    const outfit=selectField(group,'本核心固定衣装（跟随时按衣装编号）',[],values.active_costume||'');
+    group.append(node('strong','人设与衣装库'),node('p','配置名称请填写人设显示名。预览使用已保存的运行库设置。','muted'));
+    const selected=selectField(personal,'人设（跟随未匹配时使用）',[],values.active_profile||'');
+    const outfit=selectField(personal,'固定衣装（跟随时按衣装编号）',[],values.active_costume||'');
     function refresh(){
       const previous=selected.value;selected.replaceChildren();
       for(const row of rows){const o=node('option',row.name.value);o.value=row.id;selected.append(o);}
@@ -184,27 +189,86 @@ function selectField(parent,label,options,value){const l=node('label',label);con
     const path=k=>prefix?prefix+'.'+k:k;
     readers.push({path:path('profiles'),read:collect},{path:path('active_profile'),read:()=>rows.find(r=>r.id===selected.value)?.name.value.trim()||''},{path:path('active_costume'),read:()=>outfit.value});
   }
-  function schemaFields(parent,schema,values,readers,prefix=''){
-    const hidden=new Set();
-    if(schema?.properties?.profiles?.['x-luvpet-editor']){luvpetEditor(parent,schema,values,readers,prefix);for(const k of ['profiles','active_profile','active_costume'])hidden.add(k);}
-    for(const [key,definition] of Object.entries(schema?.properties||{})){
-      if(hidden.has(key))continue;
-      const path=prefix?prefix+'.'+key:key;
-      if(definition.type==='object'&&definition.properties){const group=node('fieldset');group.append(node('legend',definition.title||key));const inner=node('div',undefined,'fields');schemaFields(inner,definition,values?.[key]??{},readers,path);group.append(inner);parent.append(group);}
-      else schemaField(parent,key,definition,values?.[key]??definition.default??'',path,readers);
-    }
-  }
   function readValues(readers){const result={};for(const item of readers){const parts=item.path.split('.');let target=result;for(const part of parts.slice(0,-1))target=target[part]=target[part]||{};target[parts[parts.length-1]]=item.read();}return result;}
 
-  const readers=[],fields=node('div',undefined,'fields');
-  schemaFields(fields,plugin.config_schema,plugin.config||{},readers);host.append(fields);
+  const readers=[],schema=plugin.config_schema,values={...plugin.config};
+  if(values.gif_fps==null&&values.gif_frames)values.gif_fps=Math.round(values.gif_frames/2);
+  const legacy=values.conversation_whitelist;
+  if(Array.isArray(legacy)&&!legacy.includes('*')){
+    for(const [key,type] of [['whitelist_groups','group'],['whitelist_users','private']]){
+      values[key]=legacy.filter(id=>{
+        try{return JSON.parse(id)[2]===type;}catch{return false;}
+      }).join('\n');
+    }
+  }
+  function section(title,hint){
+    const box=node('fieldset',undefined,'stack l2d-section'),fields=node('div',undefined,'fields');
+    box.append(node('legend',title),node('p',hint,'muted'),fields);host.append(box);
+    return fields;
+  }
+  const personal=section('私有设置','仅对当前核心生效。输出通道和对应白名单须同时匹配。支持换行、逗号或空格分隔。旧版会话标识按整行精确匹配。');
+  const shared=section('公共设置','所有核心共用以下输出参数、模型和衣装配置。');
+  const runtime=node('section',undefined,'stack luvpet-config-editor');
+  const runtimeStatus=node('p','正在读取运行环境…'),components=node('small','','muted');
+  const progress=node('progress');
+  progress.max=100;
+  progress.style.width='100%';
+  progress.setAttribute('aria-label','运行环境准备进度');
+  runtimeStatus.setAttribute('role','status');
+  const retry=button('重新检测',()=>refreshEnvironment(true));
+  runtime.append(node('strong','运行环境'),runtimeStatus,progress,components,retry);
+  shared.append(runtime);
+  let timer=null,busy=false;
+  function stopPolling(){
+    if(timer!==null)globalThis.clearInterval(timer);
+    timer=null;
+  }
+  onCleanup(stopPolling);
+  async function refreshEnvironment(check=false){
+    if(busy||signal.aborted)return;
+    busy=true;
+    try{
+      const operation=check?'check_environment':'environment';
+      const info=await api('/plugins/l2d_stickers/editor','POST',{operation});
+      const running=info.phase==='running';
+      progress.hidden=!running;
+      progress.value=info.progress||0;
+      runtimeStatus.textContent=info.message+(running?' · 阶段进度 '+progress.value+'%':'');
+      components.textContent=['Pillow','Playwright','Chromium'].map(name=>name+' '+(info[name.toLowerCase()]||'待检测')).join('  ·  ');
+      retry.disabled=running;
+      retry.textContent=info.enabled?'重新检测并补装缺失组件':'重新检测';
+      if(running&&timer===null)timer=globalThis.setInterval(()=>refreshEnvironment(),1500);
+      if(!running)stopPolling();
+    }catch(error){
+      stopPolling();
+      retry.disabled=false;
+      runtimeStatus.textContent='无法读取运行环境：'+error.message;
+    }finally{busy=false;}
+  }
+  refreshEnvironment();
+  for(const [key,definition] of Object.entries(schema.properties)){
+    if(['profiles','active_profile','active_costume','gif_frames','conversation_whitelist'].includes(key))continue;
+    const value=values[key]??definition.default??'';
+    if(definition['x-line-separated']){
+      const label=node('label',definition.title),input=node('textarea');
+      input.rows=5;input.dataset.configKey=key;
+      input.value=Array.isArray(value)?value.join('\n'):value;
+      label.append(input);personal.append(label);
+      readers.push({path:key,read:()=>key==='channels'
+        ?[...new Set(input.value.split(/[,，\s]+/).filter(Boolean))]:input.value});
+      continue;
+    }
+    const parent=['mode','follow','willingness'].includes(key)?personal:shared;
+    schemaField(parent,key,definition,value,key,readers);
+  }
+  luvpetEditor(shared,personal,schema,values,readers,'');
   const status=node('p','','plugin-save-status');status.setAttribute('role','status');
   let enabled=plugin.state==='enabled';
   async function save(next){
     status.textContent='正在保存并应用配置…';saveButton.disabled=toggle.disabled=true;
     try{await api('/plugins','PUT',{id:plugin.id,enabled:next,config:readValues(readers)});if(signal.aborted)return;enabled=next;status.textContent='设置已保存并应用。';toggle.textContent=enabled?'停用':'启用';state.dirty=false;}
     catch(e){if(!signal.aborted)status.textContent='保存失败：'+e.message;throw e;}
-    finally{saveButton.disabled=toggle.disabled=false;}
+    finally{saveButton.disabled=toggle.disabled=false;refreshEnvironment();}
   }
   const saveButton=button('保存设置并应用',()=>save(enabled),'primary');
   const toggle=button(enabled?'停用':'启用',()=>save(!enabled));

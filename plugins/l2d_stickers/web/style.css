@@ -1,4 +1,8 @@
 /* Layout only: controls, typography, accent and surface opacity follow V2. */
+[data-plugin-extension="l2d_stickers"] .l2d-section{
+  min-width:0;grid-column:1/-1;margin:0 0 1rem;
+}
+[data-plugin-extension="l2d_stickers"] .l2d-section legend{font-weight:700;}
 [data-plugin-extension="l2d_stickers"] .luvpet-l2d-editor-layout{
   display:grid;grid-template-columns:minmax(0,1.4fr) minmax(280px,1fr);
   align-items:start;gap:20px;margin:18px 0;
