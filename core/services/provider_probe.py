@@ -131,3 +131,37 @@ async def _stream(endpoint, key, timeout, *, report=None):
             finally:
                 if report:
                     report(reported_usage, status=status)
+
+
+async def probe_search(endpoint, timeout, *, report=None):
+    from datetime import datetime, timezone
+    from core.contracts import LLMRequest
+    from core.services.llm import OpenAICompatibleProvider
+    from core.services.native_search import evidence, native_tools, protocol
+
+    today = datetime.now(timezone.utc).date().isoformat()
+    query = f'请实际联网搜索截至 {today} 的 NASA 最新新闻，简述最近一条新闻、发布日期并附原文链接。100 字以内，无法搜索请明确说明。'
+    request = LLMRequest(endpoint['model'], ({'role':'user', 'content':query},),
+                         tools=native_tools(endpoint), params={'max_tokens':2048})
+    started = time.perf_counter()
+    result = dict(ok=False, verified=False, protocol=protocol(endpoint), query=query)
+    usage = {}
+    try:
+        async with asyncio.timeout(timeout):
+            response = await OpenAICompatibleProvider().generate(request, endpoint, timeout)
+        usage = response.usage
+        signal, sources = evidence(response.raw_payload)
+        result.update(ok=True, verified=bool(signal), evidence=signal,
+                      sources=sources, text=response.text[:4000])
+    except TimeoutError:
+        result.update(error=_error('timeout'))
+    except ProviderError as exc:
+        result.update(error=_error(exc.category) if exc.category not in ('invalid_response','empty')
+                      else '未收到有效搜索正文，请检查搜索协议和模型支持情况。')
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        result.update(error='搜索响应格式异常，请检查所选协议。')
+    finally:
+        result['elapsed_ms'] = round((time.perf_counter()-started)*1000)
+        if report:
+            report(usage, status='ok' if result['ok'] else 'error')
+    return result

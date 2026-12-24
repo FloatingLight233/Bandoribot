@@ -3,10 +3,21 @@
   "title": "本地表情包",
   "additionalProperties": false,
   "properties": {
-    "collect": {"type":"boolean","title":"后台收藏白名单用户的有趣表情包","default":true},
-    "channels": {"type":"string","title":"输出通道（每行一个，* 全部）","x-line-separated":true,"default":"*"},
-    "whitelist_groups": {"type":"string","title":"群聊 ID 白名单（每行一个，* 全部，空为禁用）","x-line-separated":true,"default":""},
-    "whitelist_users": {"type":"string","title":"私聊用户 ID 白名单（每行一个，Web 为 local，* 全部，空为禁用）","x-line-separated":true,"default":"local"},
+    "collect": {"type":"boolean","title":"后台收藏已启用会话的有趣表情包","default":true},
+    "channels": {
+      "type": "string",
+      "title": "输入/输出通道白名单",
+      "x-line-separated": true,
+      "default": "*",
+      "description": "空为全部禁用，* 为全部启用。填写通道 ID，如 web, napcatqq。! 排除优先，如 *, !napcatqq。"
+    },
+    "conversation_whitelist": {
+      "type": "string",
+      "title": "启用的会话 ID",
+      "default": "",
+      "description": "空为全部禁用，* 为全部启用。逗号、空格或换行分隔，如 web:xxx, napcatqq:group:123, napcatqq:private:456。! 排除优先，如 *, !web:xxx。",
+      "x-line-separated": true
+    },
     "directory": {"type":"string","title":"素材目录（绝对路径或相对插件目录）","default":"stickers","minLength":1},
     "willingness": {"type":"integer","title":"发送意愿（允许模型选择前的抽样概率，0–100%）","minimum":0,"maximum":100,"default":50}
   }

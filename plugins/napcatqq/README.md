@@ -11,7 +11,7 @@
 
 ## 配置
 
-在插件页填写正向 WebSocket 地址及访问 Token，启用 napcatqq。groups/users 只接受文本，每行一个纯数字 QQ 群号/私聊用户号，**groups 留空禁止群聊接入；users 留空允许全部私聊**。填写 users 后仅接入对应私聊用户；群白名单允许接收该群成员的消息。不会枚举并导入全部好友、群聊或历史消息。名单调整不会删除已保存历史。私聊名单清空后允许所有私聊接入和回复；群名单清空后阻止群聊接入和发送。
+在插件页填写正向 WebSocket 地址及访问 Token，启用 napcatqq。群号和私聊 QQ 号分别填写数字，插件自动补全 `napcatqq:group:` 和 `napcatqq:private:`。每行一项或用逗号、空格分隔。留空禁用，`*` 全部允许，`*, !123` 排除 123。开启「允许所有私聊」时即使私聊名单为空也允许私聊，排除项仍优先。名单调整不会删除历史。
 
 支持数组/CQ 格式的文本、图片、语音、视频、文件、引用、@ 和戳一戳通知。收到白名单内消息后由核心创建会话；普通群聊消息即使不触发回复也会保存，之后由核心历史逻辑选取。被 @、关键词、私聊可唤醒；被戳仅处理戳向当前机器人的通知，并有用户冷却。
 
@@ -29,7 +29,7 @@ voice_translation 仅在 GSV 本轮确实请求翻译时要求返回。reply 进
 
 GSV 停用或未开启翻译时，QQ JSON 动作独立工作；关闭 QQ JSON 动作后，GSV 仍可通过同一协议获得译文，但不会执行模型夹带的 QQ 动作。两者都不需要 JSON 时不强制格式。命令回复不拆 JSON。损坏结构仅尝试恢复完整 reply，不执行其中动作；无法恢复的结构由核心拒绝，不把 JSON 当正文发送。正文经后续校验改变时不采用不匹配的动作/译文。
 
-文本发送走核心 channel:napcatqq 能力。开启 send_gsv_audio 后，最后一段文本成功发送才等待音频，优先使用 expression:irodori_audio，未启用时使用 expression:gsv_audio；核对 turn_id、核心会话键、用户、频道和完整正文，并以 base64 WAV 发到 NapCat，无需共享文件目录。无音频、语音插件停用或失败不影响文本。发送后由对应插件释放音频。语音插件的 channels、群/用户白名单仍需允许当前 QQ 会话。
+文本发送走核心 channel:napcatqq 能力。开启 send_gsv_audio 后，最后一段文本成功发送才等待音频，优先使用 expression:irodori_audio，未启用时使用 expression:gsv_audio；核对 turn_id、核心会话键、用户、频道和完整正文，并以 base64 WAV 发到 NapCat，无需共享文件目录。无音频、语音插件停用或失败不影响文本。发送后由对应插件释放音频。语音插件的 channels、会话白名单仍需允许当前 QQ 会话。
 
 戳一戳调用遵循 [NapCat 扩展 API](https://napneko.pages.dev/develop/api/doc) 的 group_poke/friend_poke。
 

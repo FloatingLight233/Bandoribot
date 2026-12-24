@@ -61,6 +61,9 @@ class SafetyGate:
             return replace(output, text='', outcome='blocked', notes=(*output.notes, 'safety.secret'))
         cleaned = ''.join(c for c in output.text if c in '\n\t' or unicodedata.category(c) != 'Cc').strip()
         cleaned = re.sub(r'</?(?:think|analysis)>.*?</(?:think|analysis)>', '', cleaned, flags=re.S).strip()
+        if ctx.state.get('no_speak') or cleaned == 'NO_SPEAK':
+            ctx.state['no_speak'] = True
+            return AcceptedOutput('', outcome='empty', notes=('NO_SPEAK',))
         outcome = output.outcome if output.outcome != 'ok' else ('ok' if cleaned or ctx.state.get('output_attachments') else 'empty')
         notes = output.notes
         if len(cleaned) > ctx.config.values['validation']['length_warning']:
@@ -435,9 +438,6 @@ class DefaultStages:
             if ctx.state.get('command_hide_receipt'):
                 text=text.split('[指令结果]',1)[0].replace(ctx.state['command_result'],'').strip()
             response=replace(response,text=text or ctx.state.get('command_reply_fallback','指令已处理。'))
-        if ctx.state.get('source')=='proactive' and response.text.strip()=='NO_SPEAK':
-            ctx.state['no_speak']=True
-            return AcceptedOutput('',outcome='empty',notes=('NO_SPEAK',))
         return self.safety.apply(AcceptedOutput(response.text), ctx)
 
     async def delivery(self, accepted, ctx):
@@ -567,7 +567,9 @@ class DefaultStages:
                 from core.services.tools import advertised_tools
                 ctx.state['advertised_tools'] = advertised_tools(self.m2,ctx)
                 tool_cost = ctx.state['advertised_tools'][2]
-            from core.services.prompt_budget import message_cost
+            from core.services.prompt_budget import message_cost, search_reserve
+            definitions = ctx.state.get('advertised_tools', (None, ()))[1]
+            tool_cost += search_reserve(ctx.config.values, definitions)
             messages = list(payload.messages)
             limit = budget['total'] - budget['reserved_output']
             optional = list(ctx.state.get('dynamic_blocks',()))

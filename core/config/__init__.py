@@ -88,9 +88,11 @@ SCHEMA['properties']['llm']['properties']['blacklist_seconds'] = number(0, 86400
 SCHEMA['properties']['llm']['required'].append('blacklist_seconds')
 provider_schema = SCHEMA['properties']['llm']['properties']['providers']['items']
 provider_schema['properties'].update({
+    'native_search': {'type': 'boolean'},
+    'search_protocol': enum('auto', 'deepseek', 'openai', 'gemini', 'claude', 'qwen', 'compatible'),
     'thinking_enabled': {'type': 'boolean'},
     'thinking_parameter': enum('auto', 'enable_thinking', 'thinking', 'reasoning_effort'),
-    'roles': {'type': 'array', 'items': enum('main', 'auxiliary'), 'minItems': 1, 'uniqueItems': True},
+    'roles': {'type': 'array', 'items': enum('main', 'auxiliary', 'search'), 'minItems': 1, 'uniqueItems': True},
     'multimodal': {'type': 'boolean'},
     'timeout': number(0.01, 600, False),
 })
@@ -156,6 +158,13 @@ def merge(base, override):
 
 def normalize_legacy(values):
     values = copy.deepcopy(values)
+    llm = values.get('llm')
+    if isinstance(llm, dict) and isinstance(llm.get('providers'), list):
+        for provider in llm['providers']:
+            roles = provider.get('roles') if isinstance(provider, dict) else None
+            if isinstance(roles, list) and 'search' in roles and ('main' in roles or 'auxiliary' in roles):
+                provider['roles'] = [r for r in roles if r != 'search']
+                provider.setdefault('native_search', True)
     persona = values.get('persona')
     if isinstance(persona, dict) and 'compact' not in persona:
         # Preserve existing choices on upgrade, then allow independent editing.

@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def setup(config, workspace=None, core='A', qq=False):
     manager = PluginManager(ROOT)
-    settings = {'irodori_tts': {'enabled': True, 'config': config}}
+    settings = {'irodori_tts': {'enabled': True, 'config': {'allow_all_private': True, **config}}}
     if qq:
         settings['napcatqq'] = {'enabled': True}
     manager.reload(settings)
@@ -162,7 +162,7 @@ async def test_full_turn(tmp_path, qq, monkeypatch):
     shutil.copytree(ROOT.parent / 'personas', tmp_path / 'personas')
     assert _manifest_scopes(tmp_path)['irodori_tts']['default'] == 'shared'
     app = Application(tmp_path)
-    settings = {'irodori_tts': {'enabled': True},
+    settings = {'irodori_tts': {'enabled': True, 'config': {'conversation_whitelist':'web:1'}},
                 'napcatqq': {'enabled': qq},
                 'gptsovits_voice': {'enabled': True, 'config': {'auto_start_gsv': False}}}
     app.config.values['plugins'] = settings
@@ -254,7 +254,7 @@ async def test_napcat_voice_turn(tmp_path, monkeypatch):
                         ignore=shutil.ignore_patterns('tests', '__pycache__', '.runtime', 'pip-*', 'tmp*'))
     shutil.copytree(ROOT.parent / 'personas', tmp_path / 'personas')
     app = Application(tmp_path)
-    settings = {'irodori_tts': {'enabled': True, 'config': {'groups': '456\n123'}},
+    settings = {'irodori_tts': {'enabled': True, 'config': {'conversation_whitelist': 'napcatqq:group:456\nnapcatqq:group:123'}},
                 'napcatqq': {'enabled': True, 'config': {'groups': '123', 'send_gsv_audio': True}}}
     app.config.values['plugins'] = settings
     app.plugins.reload(settings)

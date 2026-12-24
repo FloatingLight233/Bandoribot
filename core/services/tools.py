@@ -10,7 +10,7 @@ import re
 import inspect
 from jsonschema import Draft202012Validator
 from core.contracts import *
-from core.services.prompt_budget import message_cost, definition_cost, PromptBudgetExceeded
+from core.services.prompt_budget import message_cost, definition_cost, PromptBudgetExceeded, search_reserve
 from core.observability import event, safe_error
 
 
@@ -62,6 +62,10 @@ class ApprovalManager:
 
 class ToolRegistry:
     def __init__(self,runtime):self.runtime=runtime;self.failures={}
+    def circuit_open(self, name):
+        count, last = self.failures.get(name, (0, 0))
+        return count >= 3 and time.time() - last < 30
+
     def entries(self,ctx):
         entries={}
         async def calc(args):return str(calculate(args['expression']))
@@ -69,6 +73,25 @@ class ToolRegistry:
         def parameters(name):return {'type':'object','properties':{name:{'type':'string','maxLength':4000}},'required':[name],'additionalProperties':False}
         entries['calculate']=(ToolSpec('calculate','本地四则运算',parameters('expression'),'user',read_only=True),calc)
         entries['memory_search']=(ToolSpec('memory_search','查询当前身份可见的记忆',parameters('query'),'user',read_only=True),memory)
+        providers = ctx.config.values.get('llm', {}).get('providers', ())
+        if any('search' in p.get('roles', ()) for p in providers):
+            async def web_search(args):
+                from core.services.native_search import SEARCH_INSTRUCTION, research_question, research_result
+                system = SEARCH_INSTRUCTION
+                query = research_question(args['query'])
+                if not query:
+                    raise ValueError('缺少检索问题')
+                messages = ({'role':'system','content':system}, {'role':'user','content':query})
+                packet = PromptPacket(system, messages, (), digest(messages), 'web-search-v1')
+                result = await self.runtime.agent.router.generate(packet, ctx, role='search')
+                if result.tool_calls or not result.text.strip():
+                    raise ValueError('Search provider must return a text answer')
+                return research_result(result.text)
+
+            schema = parameters('query')
+            schema['properties']['query'].update(maxLength=500, pattern=r'\S')
+            description = '联网查最新信息或核实事实，仅传公开关键词'
+            entries['web_search'] = (ToolSpec('web_search', description, schema, 'user', read_only=True), web_search)
         async def tasks(args):
             service = self.runtime.tasks
             who = service.principal(ctx)
@@ -155,8 +178,7 @@ class ToolRegistry:
             Draft202012Validator(plain(spec.parameters)).validate(plain(call.arguments))
             if spec.level=='admin' and not await self.runtime.approvals.request(spec.name,plain(call.arguments),ctx):
                 return ToolResult(call.call_id,'Permission denied','denied')
-            failure=self.failures.get(spec.name,(0,0))
-            if failure[0]>=3 and time.time()-failure[1]<30:return ToolResult(call.call_id,'Tool circuit open','unavailable')
+            if self.circuit_open(spec.name):return ToolResult(call.call_id,'Tool circuit open','unavailable')
             if asyncio.current_task().cancelling() or (ctx.state.get('is_current') and not ctx.state['is_current']()):raise asyncio.CancelledError()
             event('工具调用',turn=ctx.turn_id,tool=spec.name,call_id=call.call_id)
             started=time.monotonic()
@@ -200,6 +222,7 @@ class Agent:
         settings=ctx.config.values['tools']
         if not settings['enabled']:return await self.router.generate(packet,ctx)
         entries, definitions, size = ctx.state.get('advertised_tools') or advertised_tools(self.runtime,ctx)
+        size += search_reserve(ctx.config.values, definitions)
         messages=list(plain(packet.messages));transcript=[];used_ids=set()
         for round_number in range(settings['max_rounds']):
             if ctx.state.get('is_current') and not ctx.state['is_current']():raise asyncio.CancelledError()
@@ -219,7 +242,10 @@ class Agent:
             if actual > limit:
                 raise PromptBudgetExceeded('agent', actual, limit, size)
             current=replace(packet,messages=tuple(messages),hash=digest(messages))
-            response=await self.router.generate(current,ctx,tools=tuple(definitions))
+            active = tuple(definitions)
+            if 'web_search' in entries and self.runtime.tools.circuit_open('web_search'):
+                active = tuple(t for t in active if t['function']['name'] != 'web_search')
+            response=await self.router.generate(current,ctx,tools=active)
             ctx.trace.append({'event':'agent.model','round':round_number+1,'usage':plain(response.usage)})
             if not response.tool_calls:
                 ctx.state['tool_messages']=transcript

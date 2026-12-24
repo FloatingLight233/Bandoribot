@@ -5,21 +5,33 @@ import shutil
 import pytest
 
 from core.bootstrap import Application
-from core.contracts import RawInput, LLMResponse, conversation_of
+from core.contracts import RawInput, LLMResponse
 from plugins.l2d_stickers.host import create_host
-from plugins.l2d_stickers.plugin import eligible, select_costume
+from plugins.l2d_stickers.plugin import select_costume
+from core.sdk.whitelist import permits_turn as eligible
 from plugins.l2d_stickers import render
 
 
 def test_personas():
     profiles = {'A': {'costumes': {'1': {'model_path': 'A1'}, '2': {'model_path': 'A2', 'enabled': False}}},
                 'B': {'costumes': {'1': {'model_path': 'B1'}, '2': {'model_path': 'B2'}}}}
+    for profile in profiles.values():
+        for costume in profile['costumes'].values():
+            costume['mappings'] = {'happy': {}}
+    profiles['B'].update(mode='固定', active_costume='2')
     a = dict(active_profile='A', profiles=profiles)
-    b = dict(active_profile='B', profiles=profiles, follow=False, mode='固定', active_costume='2')
+    b = dict(active_profile='B', profiles=profiles, follow=False)
     assert select_costume(a.get, 'unknown')['model_path'] == 'A1'
-    assert select_costume(a.get, 'B')['model_path'].startswith('B')
+    assert select_costume(a.get, 'B')['model_path'] == 'B2'
     assert select_costume(b.get, 'A')['model_path'] == 'B2'
-    assert select_costume(dict(b, follow=True).get, 'A') is None
+    assert select_costume(dict(b, follow=True).get, 'A')['model_path'] == 'A1'
+    profiles['A'].update(mode='固定', active_costume='')
+    empty = dict(b, follow=True)
+    assert select_costume(empty.get, 'A')['model_path'] == 'A1'
+    assert select_costume(empty.get, 'B')['model_path'] == 'B2'
+    profiles['A']['costumes']['1']['enabled'] = False
+    assert select_costume(b.get, 'A')['model_path'] == 'B2'
+    assert select_costume(dict(b, follow=True).get, 'A')['model_path'] == 'B2'
 
 
 def test_editor_reload_with_cached_old_renderer(monkeypatch):
@@ -47,43 +59,41 @@ def test_private_output_settings(tmp_path):
     first = workspace.view('default')
     values = first.public_values()
     values['plugins']['l2d_stickers'] = {'enabled': True, 'config': {
-        'channels': ['web'], 'conversation_whitelist': ['*'], 'gif_fps': 10}}
+        'channels': ['web'], 'conversation_whitelist': '*', 'gif_fps': 10}}
     first.save(values)
     workspace.create('other', '其他', copy_from='default')
     other = workspace.view('other')
     values = other.public_values()
     values['plugins']['l2d_stickers']['config'].update(
-        channels=['napcatqq'], conversation_whitelist=[], gif_fps=15)
+        channels=['napcatqq'], conversation_whitelist='', gif_fps=15)
     other.save(values)
     saved = WorkspaceConfig(tmp_path)
     original = saved.view('default').values['plugins']['l2d_stickers']['config']
-    assert original['channels'] == ['web'] and original['conversation_whitelist'] == ['*']
+    assert original['channels'] == ['web'] and original['conversation_whitelist'] == '*'
     assert original['gif_fps'] == 15
     second = saved.view('other').values['plugins']['l2d_stickers']['config']
-    assert second['channels'] == ['napcatqq'] and second['conversation_whitelist'] == []
+    assert second['channels'] == ['napcatqq'] and second['conversation_whitelist'] == ''
 
 
 def test_channel_and_conversation_filters():
     from dataclasses import replace
     raw = RawInput('napcatqq', '1', 'group', '123', '456', 'hello')
-    key = conversation_of(raw).key
+    key = 'napcatqq:group:123'
     assert eligible(raw, {'napcatqq'}, {key})
     assert eligible(replace(raw, user_id='789'), {'*'}, {key})
     assert not eligible(raw, set(), {'*'})
     assert not eligible(raw, {'*'}, set())
     for change in [dict(channel='web'), dict(conversation_type='private'),
-                   dict(tenant_id='other'), dict(thread_id='other'), dict(conversation_id='12')]:
+                   dict(conversation_id='12')]:
         assert not eligible(replace(raw, **change), {'*'}, {key})
 
 
 @pytest.mark.parametrize('chance,choice,count,filters', [
     (0, 'happy', 1, {}), (100, '', 1, {}), (100, 'happy', 2, {}),
     (100, 'happy', 1, {'channels':['napcatqq']}),
-    (100, 'happy', 1, {'conversation_whitelist':[]}),
-    (100, 'happy', 1, {'whitelist_users':'123\nother'}),
-    (100, 'happy', 2, {'whitelist_users':'123\nlocal', 'whitelist_groups':''}),
-    (100, 'happy', 2, {'whitelist_users':'["default","web","private","private:123",null]'}),
-    (100, 'happy', 2, {'channels':['web'], 'conversation_whitelist':['["default","web","private","private:123",null]']}),
+    (100, 'happy', 1, {'conversation_whitelist':''}),
+    (100, 'happy', 1, {'conversation_whitelist':'*, !web:123'}),
+    (100, 'happy', 2, {'conversation_whitelist':'web:123, web:other'}),
 ])
 async def test_reply(tmp_path, monkeypatch, chance, choice, count, filters):
     root = Path(__file__).resolve().parents[3]

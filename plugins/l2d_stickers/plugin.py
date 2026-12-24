@@ -4,62 +4,52 @@ from dataclasses import replace
 import json
 import logging
 import random
-import re
 
-from core.contracts import Attachment, DeliveryPart, conversation_of
+from core.sdk.whitelist import permits_turn
+from core.contracts import Attachment, DeliveryPart
 from plugins.l2d_stickers.loader import renderer
 from plugins.luvpet.plugin import Bridge
 
 render = renderer()
 
 
-def select_costume(cfg, persona):
+LOG = logging.getLogger(__name__)
+
+
+def select_costume(cfg, persona, turn_id=''):
     profiles = cfg('profiles', {})
-    name = persona if cfg('follow', True) and persona in profiles else cfg('active_profile', '')
-    costumes = profiles.get(name, {}).get('costumes', {})
-    enabled = {key: value for key, value in costumes.items()
-               if value.get('enabled', True) and value.get('model_path')}
-    if cfg('mode', '随机') == '固定':
-        return enabled.get(cfg('active_costume', ''))
-    return random.choice(list(enabled.values())) if enabled else None
-
-
-def eligible(raw, channels, whitelist):
-    return (('*' in channels or raw.channel in channels)
-            and ('*' in whitelist or conversation_of(raw).key in whitelist))
-
-
-def parse_ids(text):
-    entries = set()
-    for line in text.splitlines():
-        line = line.strip()
-        if line.startswith('['):
-            entries.add(line)
+    fallback = cfg('active_profile', '')
+    names = [persona, fallback] if cfg('follow', True) else [fallback]
+    for name in dict.fromkeys(names):
+        profile = profiles.get(name, {})
+        costumes = profile.get('costumes', {})
+        enabled = {key: value for key, value in costumes.items()
+                   if value.get('enabled', True) and value.get('model_path')
+                   and value.get('mappings')}
+        if not enabled:
+            continue
+        if profile.get('mode', '随机') == '固定':
+            requested = profile.get('active_costume', '')
+            key = requested if requested in enabled else next(iter(enabled))
         else:
-            entries.update(filter(None, re.split(r'[,，\s]+', line)))
-    return entries
-
-
-def allowed_recipient(raw, groups, users):
-    group = raw.conversation_type == 'group'
-    entries = groups if group else users
-    value = raw.conversation_id.removeprefix('group:') if group else raw.user_id
-    return '*' in entries or value in entries or conversation_of(raw).key in entries
+            key = random.choice(list(enabled))
+        LOG.info('Live2D 表情候选 turn=%s 会话人设=%s 使用配置=%s 衣装=%s', turn_id, persona, name, key)
+        return enabled[key]
+    LOG.warning('Live2D 无可用衣装 turn=%s 会话人设=%s 回退配置=%s', turn_id, persona, fallback)
+    return None
 
 
 def register(ctx):
     services = {}
     pending = OrderedDict()
     cfg = ctx.get_plugin_config
-    channels = parse_ids('\n'.join(cfg('channels', ['*'])))
-    whitelist = frozenset(cfg('conversation_whitelist', ['*']))
-    groups = parse_ids(cfg('whitelist_groups', '*'))
-    users = parse_ids(cfg('whitelist_users', '*'))
+    channels = cfg('channels', ['*'])
+    whitelist = cfg('conversation_whitelist', '*')
     ctx.provide('expression:l2d_stickers', lambda: services)
 
     @ctx.hook('ingress', 'observe', phase='post', priority=200)
     async def remember(raw, frame):
-        if not eligible(raw, channels, whitelist) or not allowed_recipient(raw, groups, users):
+        if not permits_turn(raw, channels, whitelist):
             return
         if random.randrange(100) < cfg('willingness', 30) and services and services['supports'](raw.channel):
             pending[frame.turn_id] = {'channel': raw.channel}
@@ -71,7 +61,7 @@ def register(ctx):
         state = pending.get(frame.turn_id)
         if not state:
             return packet
-        costume = select_costume(cfg, frame.persona_name)
+        costume = select_costume(cfg, frame.persona_name, frame.turn_id)
         if not costume:
             return packet
         choices = costume.get('mappings', {})
@@ -94,6 +84,8 @@ def register(ctx):
         name = result.get('l2d_sticker')
         costume = state['costume']
         if not isinstance(name, str) or not name or name not in costume['mappings'] or result.get('sticker'):
+            LOG.info('Live2D 未追加图片 turn=%s 原因=%s', frame.turn_id,
+                     '已选择本地表情包' if result.get('sticker') else '模型未选择有效分类')
             return plan
         pair = Bridge.pick(costume['mappings'][name])
         channel = state['channel']

@@ -9,30 +9,24 @@
       "description": "关闭后插件仍加载，但不会启动 GSV 服务、不会合成语音，也不会写 latest.json。",
       "default": true
     },
-    "whitelist_groups": {
-      "type": "string",
-      "title": "群聊白名单",
-      "description": "群号，用逗号、空格或换行分隔。支持 123、group:123 两种写法。留空时群聊不生成语音。",
-      "default": "",
-      "maxLength": 2000
-    },
-    "whitelist_users": {
-      "type": "string",
-      "title": "私聊用户白名单",
-      "description": "私聊用户 ID，用逗号、空格或换行分隔。仅在“允许所有私聊”关闭时生效。",
-      "default": "",
-      "maxLength": 2000
-    },
     "allow_all_private": {
       "type": "boolean",
       "title": "允许所有私聊",
-      "description": "开启后所有私聊会话都会生成语音；仍受频道过滤限制。",
+      "description": "开启后即使会话名单为空也允许私聊。指定群仍须列入名单，! 排除和通道限制始终优先。",
       "default": false
+    },
+    "conversation_whitelist": {
+      "type": "string",
+      "title": "启用的会话 ID",
+      "maxLength": 20000,
+      "default": "",
+      "description": "关闭允许所有私聊后，空为全部禁用，* 为全部启用。逗号、空格或换行分隔，如 web:xxx, napcatqq:group:123, napcatqq:private:456。! 排除优先，如 *, !web:xxx。",
+      "x-line-separated": true
     },
     "channels": {
       "type": "string",
-      "title": "允许的输入频道",
-      "description": "逗号分隔的 RawInput.channel，例如 qq,napcatqq,l2dviewerex。填 * 表示所有频道。WebUI 测试时可加入 web、cli。",
+      "title": "输入/输出通道白名单",
+      "description": "空为全部禁用，* 为全部启用。填写通道 ID，如 web, napcatqq。! 排除优先，如 *, !napcatqq。",
       "default": "web,cli,qq,napcatqq,l2dviewerex",
       "maxLength": 200
     },
@@ -278,9 +272,7 @@
   },
   "required": [
     "enabled",
-    "whitelist_groups",
-    "whitelist_users",
-    "allow_all_private",
+    "conversation_whitelist",
     "channels",
     "gsv_path",
     "gsv_python",

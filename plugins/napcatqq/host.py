@@ -13,12 +13,13 @@ import re
 import time
 import uuid
 import aiohttp
+from core.sdk.whitelist import permits, session_id
 from core.contracts import Attachment, RawInput, Receipt, TrustedInvocation, conversation_of
 from core.observability import register_secrets, redact
 LOG=logging.getLogger('napcatqq')
 
 def whitelist(value):
-    """Current config uses newline-separated QQ IDs only."""
+    """Parse newline-separated trigger words."""
     if not isinstance(value, str):
         raise ValueError('Whitelist must be newline-separated text')
     return [line.strip() for line in value.splitlines() if line.strip()]
@@ -442,8 +443,11 @@ class NapCat:
         cid = str(conversation_id).removeprefix(conversation_type + ':')
         if not cid.isdigit():
             return False
-        allowed = whitelist(self.cfg('groups' if conversation_type == 'group' else 'users', ''))
-        return (conversation_type == 'private' and not allowed) or cid in allowed
+        private = conversation_type == 'private'
+        entries = self.cfg('users' if private else 'groups', '')
+        return permits(entries, session_id('napcatqq', conversation_type, cid),
+                       prefix=f'napcatqq:{conversation_type}:',
+                       included=private and self.cfg('allow_all_private', False))
 
     def require_allowed(self, conversation_type, conversation_id):
         if not self.allowed(conversation_type, conversation_id):

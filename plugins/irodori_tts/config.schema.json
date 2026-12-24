@@ -261,28 +261,24 @@
       "maximum": 2147483647
     },
     "channels": {
-      "title": "通道",
+      "title": "输入/输出通道白名单",
       "type": "string",
-      "default": "*"
+      "default": "*",
+      "description": "空为全部禁用，* 为全部启用。填写通道 ID，如 web, napcatqq。! 排除优先，如 *, !napcatqq。"
     },
-    "groups": {
-      "title": "群白名单",
-      "x-line-separated": true,
-      "maxLength": 20000,
-      "type": "string",
-      "default": ""
-    },
-    "all_private": {
-      "title": "允许全部私聊",
+    "allow_all_private": {
       "type": "boolean",
-      "default": true
+      "title": "允许所有私聊",
+      "description": "开启后即使会话名单为空也允许私聊。指定群仍须列入名单，! 排除和通道限制始终优先。",
+      "default": false
     },
-    "users": {
-      "title": "用户白名单",
-      "x-line-separated": true,
-      "maxLength": 20000,
+    "conversation_whitelist": {
       "type": "string",
-      "default": ""
+      "title": "启用的会话 ID",
+      "maxLength": 20000,
+      "default": "",
+      "description": "关闭允许所有私聊后，空为全部禁用，* 为全部启用。逗号、空格或换行分隔，如 web:xxx, napcatqq:group:123, napcatqq:private:456。! 排除优先，如 *, !web:xxx。",
+      "x-line-separated": true
     },
     "max_pending": {
       "title": "队列上限",

@@ -1,12 +1,25 @@
 {
   "type": "object",
   "properties": {
-    "channels": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "default": ["*"], "title": "输出通道（每行一个，* 全部）", "x-line-separated": true},
-    "whitelist_groups": {"type": "string", "default": "*", "title": "群聊 ID 白名单（每行一个，* 全部，空为禁用）", "x-line-separated": true},
-    "whitelist_users": {"type": "string", "default": "*", "title": "私聊用户 ID 白名单（每行一个，Web 为 local，* 全部，空为禁用）", "x-line-separated": true},
+    "channels": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true,
+      "default": [
+        "*"
+      ],
+      "title": "输入/输出通道白名单",
+      "x-line-separated": true,
+      "description": "空为全部禁用，* 为全部启用。填写通道 ID，如 web, napcatqq。! 排除优先，如 *, !napcatqq。"
+    },
     "conversation_whitelist": {
-      "type": "array", "items": {"type": "string"}, "uniqueItems": true,
-      "default": ["*"], "title": "会话白名单"
+      "type": "string",
+      "title": "启用的会话 ID",
+      "default": "*",
+      "description": "空为全部禁用，* 为全部启用。逗号、空格或换行分隔，如 web:xxx, napcatqq:group:123, napcatqq:private:456。! 排除优先，如 *, !web:xxx。",
+      "x-line-separated": true
     },
     "willingness": {
       "type": "integer",
@@ -19,15 +32,6 @@
       "type": "boolean",
       "default": true,
       "title": "跟随会话人设同名配置"
-    },
-    "mode": {
-      "type": "string",
-      "enum": [
-        "随机",
-        "固定"
-      ],
-      "default": "随机",
-      "title": "衣装模式"
     },
     "format": {
       "type": "string",
@@ -96,10 +100,6 @@
       "type": "string",
       "default": ""
     },
-    "active_costume": {
-      "type": "string",
-      "default": ""
-    },
     "profiles": {
       "type": "object",
       "default": {},
@@ -107,6 +107,8 @@
       "additionalProperties": {
         "type": "object",
         "properties": {
+          "mode": {"type":"string","enum":["随机","固定"],"default":"随机","title":"衣装模式"},
+          "active_costume": {"type":"string","default":"","title":"固定衣装"},
           "source_path": {
             "type": "string",
             "default": ""

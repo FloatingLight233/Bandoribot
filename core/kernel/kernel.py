@@ -181,6 +181,8 @@ class Kernel:
             protocol = ctx.state.get('capabilities',{}).get('core:reply')
             if protocol and spec.name=='llm.invoke':
                 result = protocol().extract(result,ctx)
+            if spec.name == 'llm.invoke' and isinstance(result.text, str) and result.text.strip() == 'NO_SPEAK':
+                ctx.state['no_speak'] = True
             if spec.name!='commit' and ctx.state.get('is_current') and not ctx.state['is_current']():raise asyncio.CancelledError()
             check_type(result, spec.output_type)
             for h in hooks:
@@ -405,7 +407,9 @@ class Kernel:
                           level=logging.INFO if receipt.status == 'delivered' else logging.WARNING,
                           turn=ctx.turn_id, channel=part.channel, status=receipt.status,
                           text=part.text if receipt.status == 'delivered' else '', error=receipt.error)
-            if ctx.outcome in ('blocked', 'empty'):
+            if ctx.state.get('no_speak') and ctx.outcome == 'empty':
+                event('按回复指令静默', turn=ctx.turn_id, source=ctx.state['source'])
+            elif ctx.outcome in ('blocked', 'empty'):
                 event('输出未发送', level=logging.WARNING, turn=ctx.turn_id, outcome=ctx.outcome)
             event('回合结束', turn=ctx.turn_id, outcome=ctx.outcome)
             return TurnResult(ctx.turn_id, ctx.outcome, committed, ctx.trace_id, error)

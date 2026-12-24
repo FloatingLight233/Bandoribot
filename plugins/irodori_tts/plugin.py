@@ -10,6 +10,7 @@ import time
 from types import SimpleNamespace
 from uuid import uuid4
 from core.sdk.voice_terms import VoiceTerms
+from core.sdk.whitelist import permits_turn
 from core.contracts import ConversationKey, PromptSection, digest, plain
 
 HERE = Path(__file__).resolve().parent
@@ -48,14 +49,7 @@ def japanese(value):
 
 
 def allowed(cfg, raw):
-    def matches(key, value):
-        tokens = re.split(r'[\s,，]+', cfg[key].strip())
-        return '*' in tokens or bool(value and str(value) in tokens)
-    if not matches('channels', raw.channel):
-        return False
-    if raw.conversation_type == 'group':
-        return matches('groups', raw.conversation_id.removeprefix('group:'))
-    return raw.conversation_type == 'private' and (cfg['all_private'] or matches('users', raw.user_id))
+    return permits_turn(raw, cfg['channels'], cfg['conversation_whitelist'], cfg['allow_all_private'])
 
 
 def save_record(directory, meta, data):

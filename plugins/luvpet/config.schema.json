@@ -47,13 +47,20 @@
         "string",
         "array"
       ],
-      "title": "触发镜像的输入频道（逗号分隔，* 为全部）",
+      "title": "输入/输出通道白名单",
       "default": "web,cli",
       "x-options-source": "channels",
-      "description": "仅镜像这些输入频道已成功发送的回复；不是 EX 的声音频道。",
+      "description": "空为全部禁用，* 为全部启用。填写通道 ID，如 web, napcatqq。! 排除优先，如 *, !napcatqq。",
       "items": {
         "type": "string"
       }
+    },
+    "conversation_whitelist": {
+      "type": "string",
+      "title": "启用的会话 ID",
+      "default": "*",
+      "description": "空为全部禁用，* 为全部启用。逗号、空格或换行分隔，如 web:xxx, napcatqq:group:123, napcatqq:private:456。! 排除优先，如 *, !web:xxx。",
+      "x-line-separated": true
     },
     "duration_ms": {
       "type": "integer",

@@ -15,6 +15,7 @@ export function mount(ctx) {
   }
   function schemaField(parent,key,definition,value,path,readers){
     const label=definition.title||key;
+    if(definition.description)parent.append(node('p',definition.description,'muted'));
 
     let input,read;
     if(key==='seed'){

@@ -76,7 +76,7 @@ async def test_full_turn_json_and_gsv_matrix(app,gsv,translate,json_actions,sche
     cfg=app.config.values['plugins']
     cfg['napcatqq']['config']['json_actions']=json_actions
     cfg['gptsovits_voice']={'enabled':gsv,'config':{'auto_start_gsv':False,'translate_enabled':translate,
-        'channels':'napcatqq','whitelist_groups':'123','output_dir':str(app.root/'data/voice')}}
+        'channels':'napcatqq','conversation_whitelist':'napcatqq:group:123','output_dir':str(app.root/'data/voice')}}
     app.plugins.reload(cfg)
     for item in app.plugins.items:
         assert item['state'] in ('enabled','disabled'), item
@@ -140,7 +140,7 @@ async def test_join_welcome(app):
     cfg.update(welcome_mode='主回复')
     plugins=app.config.values['plugins']
     plugins['gptsovits_voice']={'enabled':True,'config':{'auto_start_gsv':False,'translate_enabled':False,
-        'channels':'napcatqq','whitelist_groups':'123','output_dir':str(app.root/'data/voice')}}
+        'channels':'napcatqq','conversation_whitelist':'napcatqq:group:123','output_dir':str(app.root/'data/voice')}}
     app.plugins.reload(plugins)
     speech=[]
     app.plugins.capabilities['expression:gsv_audio']()._schedule=lambda meta,text:speech.append(text)
@@ -511,8 +511,8 @@ def test_stringified_action_object_is_diagnosed(caplog):
     assert 'expected object' in caplog.text
 
 @pytest.mark.parametrize('users',['','  \n\t'])
-async def test_empty_private_whitelist_allows_input_reply_and_poke(app,users):
-    cfg=app.config.values['plugins']['napcatqq']['config'];cfg.update(users=users,groups='')
+async def test_private_switch_allows_input_reply_and_poke(app,users):
+    cfg=app.config.values['plugins']['napcatqq']['config'];cfg.update(groups='',users=users,allow_all_private=True)
     bot=HOST.NapCat(app)
     e=event();e.pop('group_id');e['user_id']=43
     assert bot.decode(e).conversation_type=='private'
@@ -526,9 +526,10 @@ async def test_empty_private_whitelist_allows_input_reply_and_poke(app,users):
     await channel.send_user('43','hi')
     await channel.poke('private','43','43')
     assert calls==['send_private_msg','friend_poke']
-    cfg['users']='42'
+    cfg['users']='!43'
     assert not bot.allowed('private','43')
-    cfg['users']=''
+    cfg.update(groups='',users='',allow_all_private=False)
+    assert not bot.allowed('private','43')
     app.config.values['plugins']['napcatqq']['enabled']=False
     assert not bot.allowed('private','43')
 
@@ -589,3 +590,17 @@ async def test_short_ids_target_distinct_group_members(app):
     assert result.outcome=='ok'
     assert {'type':'at','data':{'qq':'77'}} in calls[0][1]['message']
     assert calls[-1]==('group_poke',{'user_id':88,'group_id':123})
+
+
+def test_number_filters_are_independent(app):
+    bot = HOST.NapCat(app)
+    cfg = app.config.values['plugins']['napcatqq']['config']
+    cfg.update(groups='*, !123', users='123, 42, !42')
+    assert not bot.allowed('group', 'group:123')
+    assert bot.allowed('group', '42')
+    assert bot.allowed('private', 'private:123')
+    assert not bot.allowed('private', '42')
+    cfg.update(groups='', users='*, ！123')
+    assert not bot.allowed('group', '42')
+    assert not bot.allowed('private', '123')
+    assert bot.allowed('private', '42')

@@ -27,7 +27,7 @@ const schema=JSON.parse(fs.readFileSync(path.join(__dirname,'../config.schema.js
   assert(!bar.hidden);
   assert(find('下载 torch 12.5 / 50.0 MB · 25.0%'));
   assert(!field('python'));
-  for(const k of ['groups','users']){
+  for(const k of ['conversation_whitelist']){
     assert.equal(field(k).tag,'textarea');
     field(k).value='123\n456';
   }
@@ -52,8 +52,7 @@ const schema=JSON.parse(fs.readFileSync(path.join(__dirname,'../config.schema.js
   row.children[1].children[0].value='P';row.children[1].children[0].events.input();
   await find('保存设置').click();
   assert.equal(saved.active,'P');
-  assert.equal(saved.users,'123\n456');
-  assert.equal(saved.groups,'123\n456');
+  assert.equal(saved.conversation_whitelist,'123\n456');
   assert.equal(saved.profiles['默认'].weights,'合并');
   assert(!('num_steps' in saved.profiles.P));
   assert.equal(saved.num_steps,24);

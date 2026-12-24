@@ -65,7 +65,7 @@ def default_config(**overrides):
         auto_start_gsv=False,
         ref_audio_path=str(TEST_ROOT / "reference.wav"),
         channels="qq",
-        whitelist_groups="123",
+        conversation_whitelist="qq:group:123, napcatqq:group:123",
         output_dir=str(TEST_ROOT / uuid.uuid4().hex),
     )
     profile_keys = SCHEMA['properties']['voice_profiles']['additionalProperties']['properties']
@@ -337,7 +337,7 @@ async def test_private_whitelist(monkeypatch):
         return httpx.Response(200, content=AUDIO)
 
     install_transport(monkeypatch, handler)
-    plugin, ctx = make_plugin(whitelist_groups="", whitelist_users="42")
+    plugin, ctx = make_plugin(conversation_whitelist="qq:42")
 
     await run_hooks(
         plugin,

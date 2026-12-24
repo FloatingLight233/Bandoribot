@@ -26,7 +26,7 @@ async def test_stickers(tmp_path, channel, groups, chance, requested, expected, 
     images.mkdir(parents=True)
     (images/'one.png').write_bytes(b'\x89PNGtest')
     app = Application(tmp_path)
-    cfg = {'local_stickers': {'enabled':True, 'config':{'whitelist_groups':groups,'willingness':chance, 'channels':'cli' if groups == 'blocked' else '*'}}}
+    cfg = {'local_stickers': {'enabled':True, 'config':{'conversation_whitelist':'web:123' if channel=='web' else 'napcatqq:group:'+groups,'willingness':chance, 'channels':'cli' if groups == 'blocked' else '*'}}}
     if channel == 'napcatqq':
         cfg['napcatqq'] = {'enabled':True,'config':{'groups':'123'}}
     app.config.values['plugins'] = cfg
@@ -173,7 +173,7 @@ async def test_background_collection(tmp_path, decision, expected):
 
     try:
         app.media.router = app.defaults.router = app.agent.router = Router()
-        cfg = {'local_stickers': {'enabled':True, 'config':{'directory':str(library),'willingness':0}}}
+        cfg = {'local_stickers': {'enabled':True, 'config':{'conversation_whitelist':'web:123','directory':str(library),'willingness':0}}}
         app.config.values['plugins'] = cfg
         app.plugins.reload(cfg)
         await app.hosts.refresh()

@@ -31,7 +31,7 @@ vm.createContext(sandbox);vm.runInContext(fs.readFileSync(path.join(__dirname,'.
    if(args[0].endsWith('/editor'))return {motions:{'ui_motion_body:motion_000':{}},expressions:{smile:0}};
    return {ok:true};
  };
- await sandbox.mount({host,plugin:{id:'l2d_stickers',state:'disabled',config_schema:schema,config:{active_profile:'a',active_costume:'1',profiles:{a:{costumes:{'1':{name:'衣装1',model_path:'model.json',mappings:{default:{}},resource_meanings:''}}}}}},signal:controller.signal,onCleanup:fn=>cleanups.push(fn),node,api,notice(){},state:{},assetURL:p=>'/assets/'+p,button:(text,fn,cls)=>Object.assign(node('button',text,cls),{click:fn})});
+ await sandbox.mount({host,plugin:{id:'l2d_stickers',state:'disabled',config_schema:schema,config:{active_profile:'a',profiles:{a:{costumes:{'1':{name:'衣装1',model_path:'model.json',mappings:{default:{}},resource_meanings:''}}}}}},signal:controller.signal,onCleanup:fn=>cleanups.push(fn),node,api,notice(){},state:{},assetURL:p=>'/assets/'+p,button:(text,fn,cls)=>Object.assign(node('button',text,cls),{click:fn})});
  await new Promise(setImmediate);
  assert(core.hidden);
  assert.equal(timers.size,1);
@@ -46,20 +46,25 @@ vm.createContext(sandbox);vm.runInContext(fs.readFileSync(path.join(__dirname,'.
  const all=[];function walk(n){all.push(n);n.children.forEach(walk);}walk(host);
  for(const label of ['按服装分类','截图 PNG','录制 GIF','用 LLM 生成 JSON 预览'])assert(all.some(n=>n.textContent===label),label);
  await all.find(n=>n.tag==='button'&&n.textContent==='保存设置并应用').click();
- const saved=requests.find(r=>r[0]==='/plugins'&&r[1]==='PUT')[2];assert.equal(saved.config.active_profile,'a');assert.equal(saved.config.active_costume,'1');assert.equal(saved.config.profiles.a.costumes['1'].model_path,'model.json');
+ const saved=requests.find(r=>r[0]==='/plugins'&&r[1]==='PUT')[2];assert.equal(saved.config.active_profile,'a');assert.equal(saved.config.active_costume,undefined);assert.equal(saved.config.profiles.a.costumes['1'].model_path,'model.json');
 
  assert.equal(saved.config.profiles.a.costumes['1'].enabled,true);
- assert.equal(saved.config.mode,'随机');
+ assert.equal(saved.config.mode,undefined);
+ assert.equal(saved.config.profiles.a.mode,'随机');
+ const mode=all.find(n=>n.tag==='select'&&n.parentElement.textContent==='衣装模式');
+ const outfit=all.find(n=>n.tag==='select'&&n.parentElement.textContent==='固定衣装');
+ assert(outfit.parentElement.hidden);
+ mode.value='固定';mode.listeners.change();
+ assert(!outfit.parentElement.hidden);
+ assert.equal(outfit.value,'1');
  assert.equal(saved.config.willingness,30);
  assert.equal(saved.config.follow,true);
  assert.deepEqual(all.filter(n=>n.tag==='legend').map(n=>n.textContent),['私有设置','公共设置']);
  assert.equal(saved.config.channels.join(),'*');
- assert.equal(saved.config.whitelist_groups,'*');
- assert.equal(saved.config.whitelist_users,'*');
+ assert.equal(saved.config.conversation_whitelist,'*');
  const lines=key=>all.find(n=>n.tag==='textarea'&&n.dataset.configKey===key);
  lines('channels').value='web\nnapcatqq';
- lines('whitelist_groups').value='123\n456';
- lines('whitelist_users').value='local\n789';
+ lines('conversation_whitelist').value='web:123\n!web:456';
  assert.equal(saved.config.framing,'全身');
  assert.equal(saved.config.gif_size,384);
  assert.equal(saved.config.gif_frames,undefined);
@@ -97,9 +102,11 @@ vm.createContext(sandbox);vm.runInContext(fs.readFileSync(path.join(__dirname,'.
  assert.equal(updated.profiles.a.costumes['1'].mappings.pending.motion,'original');
  assert.equal(updated.active_profile,'a');
  assert.equal(updated.channels.join(),'web,napcatqq');
- assert.equal(updated.whitelist_groups,'123\n456');
- assert.equal(updated.whitelist_users,'local\n789');
- assert.equal(updated.active_costume,'1');
+ assert.equal(updated.conversation_whitelist,'web:123\n!web:456');
+ assert.equal(updated.profiles.a.active_costume,'1');
+ assert.equal(updated.profiles.a.mode,'固定');
+ assert.equal(updated.profiles.b.mode,'随机');
+ assert.equal(updated.profiles.b.active_costume,'7');
  assert.equal(updated.willingness,30);
  for(const name of ['a（LuvPet）','a（LuvPet 2）','b']){
    const imported=updated.profiles[name];

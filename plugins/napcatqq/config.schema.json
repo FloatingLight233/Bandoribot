@@ -28,34 +28,41 @@
       "type": "string"
     },
     "groups": {
-      "title": "允许的群号（每行一个，空为禁止接入）",
-      "default": "",
-      "maxLength": 20000,
-      "x-line-separated": true,
       "type": "string",
-      "pattern": "^\\s*(?:[0-9]+[ \\t]*(?:\\r?\\n\\s*[0-9]+[ \\t]*)*)?\\s*$"
+      "title": "群号白名单",
+      "default": "",
+      "description": "只填数字，逗号、空格或换行分隔。空为禁用，* 为全部，排除优先，如 *, !123。",
+      "x-line-separated": true,
+      "maxLength": 20000,
+      "pattern": "^[\\s,，]*(?:(?:\\*|[!！]?[0-9]+)(?:[\\s,，]+|$))*$"
+    },
+    "users": {
+      "type": "string",
+      "title": "私聊 QQ 号白名单",
+      "default": "",
+      "description": "只填数字，逗号、空格或换行分隔。空为禁用，* 为全部，排除优先，如 *, !123。",
+      "x-line-separated": true,
+      "maxLength": 20000,
+      "pattern": "^[\\s,，]*(?:(?:\\*|[!！]?[0-9]+)(?:[\\s,，]+|$))*$"
+    },
+    "allow_all_private": {
+      "type": "boolean",
+      "title": "允许所有私聊",
+      "default": false,
+      "description": "开启后允许所有私聊，即使私聊名单为空。! 排除仍生效，不影响群号名单。"
     },
     "welcome_mode": {
       "type": "string",
       "title": "入群欢迎（当前核心）",
       "enum": ["关闭", "固定文案", "主回复"],
       "default": "关闭",
-      "description": "仅对白名单群生效。主回复模式可触发已启用的语音、表情等插件动作。"
+      "description": "仅对已启用的群会话生效。主回复模式可触发已启用的语音、表情等插件动作。"
     },
     "welcome_text": {
       "type": "string",
       "title": "固定欢迎文案（[nickname] 代表新人昵称）",
       "default": "[nickname]，欢迎入群！",
       "maxLength": 2000
-    },
-    "users": {
-      "title": "允许的私聊 QQ 号（每行一个，留空允许全部私聊）",
-      "default": "",
-      "maxLength": 20000,
-      "x-line-separated": true,
-      "type": "string",
-      "pattern": "^\\s*(?:[0-9]+[ \\t]*(?:\\r?\\n\\s*[0-9]+[ \\t]*)*)?\\s*$",
-      "description": "留空或仅有空白时允许所有私聊接入及回复；填写后仅允许名单中的用户。群聊白名单留空仍禁止接入。"
     },
     "at_wake": {
       "type": "boolean",

@@ -2,11 +2,11 @@ import asyncio
 from collections import OrderedDict
 from dataclasses import replace
 import json
-import re
 import os
 from pathlib import Path
 import random
 
+from core.sdk.whitelist import permits_turn
 from core.contracts import Attachment, DeliveryPart, PromptPacket, digest
 from types import SimpleNamespace
 from tempfile import NamedTemporaryFile
@@ -73,11 +73,6 @@ def load_image(root, path):
     return data
 
 
-def allowed(value, entries):
-    tokens = re.split(r'[,，\s]+', entries.strip())
-    return '*' in tokens or bool(value and value in tokens)
-
-
 def register(ctx):
     services = {}
     root = (Path(__file__).parent / ctx.get_plugin_config('directory', 'stickers')).resolve()
@@ -86,11 +81,8 @@ def register(ctx):
     pending = OrderedDict()
 
     def eligible(raw):
-        if not allowed(raw.channel, ctx.get_plugin_config('channels', '*')):
-            return False
-        if raw.conversation_type == 'group':
-            return allowed(raw.conversation_id, ctx.get_plugin_config('whitelist_groups', ''))
-        return allowed(raw.user_id, ctx.get_plugin_config('whitelist_users', 'local'))
+        return permits_turn(raw, ctx.get_plugin_config('channels', '*'),
+                            ctx.get_plugin_config('conversation_whitelist', ''))
 
     async def collect(media, key, description, config, turn_id):
         info = await asyncio.to_thread(media.info, key)

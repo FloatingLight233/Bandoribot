@@ -2,6 +2,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),asse
 class Element{
   constructor(tag,text=''){this.tag=tag;this.textContent=text??'';this.children=[];this.events={};this.value='';this.checked=false;}
   append(...children){this.children.push(...children);}
+  replaceChildren(...children){this.children=children;}
   setAttribute(){}
   addEventListener(name,fn){this.events[name]=fn;}
 }
@@ -22,6 +23,17 @@ const all=e=>[e,...e.children.flatMap(all)];
   context.provider({id:'legacy',model:'m',base_url:'https://test.invalid/v1'});
   context.provider({id:'off',model:'m',base_url:'https://test.invalid/v1',thinking_enabled:false,thinking_parameter:'thinking'});
   const [legacy,off]=list.children;
+  context.searchList=node('div');
+  context.provider({id:'web',roles:['search'],model:'deepseek-flash'});
+  const [web]=context.searchList.children;
+  assert.equal(list.children.length,2);
+  assert.equal(web.roleInputs,undefined);
+  assert.equal(web.nativeSearch,undefined);
+  assert.equal(web.multimodal,undefined);
+  assert.deepEqual([...context.readProvider(web).roles],['search']);
+  legacy.nativeSearch.checked=true;
+  assert.equal(context.readProvider(legacy).native_search,true);
+  assert.deepEqual([...context.readProvider(legacy).roles],['main','auxiliary']);
   assert.equal(legacy.thinking.indeterminate,true);
   assert.equal(legacy.thinkingStatus.textContent,'接口默认');
   assert.ok(!('thinking_enabled' in context.readProvider(legacy)));
@@ -39,5 +51,17 @@ const all=e=>[e,...e.children.flatMap(all)];
   all(off).find(e=>e.tag==='button'&&e.textContent==='恢复接口默认思考设置').click();
   assert.ok(!('thinking_enabled' in context.readProvider(off)));
   assert.equal(off.thinkingStatus.textContent,'接口默认');
+  context.api=async (url,method,body)=>{
+    assert.equal(body.search,true);
+    assert.equal(body.provider.search_protocol,'gemini');
+    return {ok:true,verified:true,elapsed_ms:1230,protocol:'gemini',text:'NASA news',sources:[{url:'https://www.nasa.gov/'}]};
+  };
+  for(const card of [web,legacy]){
+    card.searchProtocol.value='gemini';
+    await all(card).find(e=>e.textContent==='测试联网搜索').click();
+    assert.ok(all(card).some(e=>e.textContent.includes('已验证联网搜索 · gemini · 1.23 秒')));
+    assert.ok(all(card).some(e=>e.textContent==='NASA news'));
+    assert.ok(all(card).some(e=>e.href==='https://www.nasa.gov/'));
+  }
   console.log('Provider thinking UI checks passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

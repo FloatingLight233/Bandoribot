@@ -69,7 +69,16 @@ class ReplyProtocol:
             generation_params={**packet.generation_params,'response_format':{'type':'json_object'}})
 
     def extract(self,response,frame):
-        if frame.turn_id not in self.fields:return response
+        if frame.turn_id not in self.fields:
+            # A task may request JSON silence even when no plugin registered fields.
+            if response.text.lstrip().startswith('{') and 'NO_SPEAK' in response.text:
+                try:
+                    reply = json.loads(response.text).get('reply')
+                except ValueError:
+                    return response
+                if isinstance(reply, str) and reply.strip() == 'NO_SPEAK':
+                    return replace(response, text='NO_SPEAK')
+            return response
         self.fields.pop(frame.turn_id,None)
         examples=self.examples.pop(frame.turn_id,{})
         defaults = self.defaults.pop(frame.turn_id,{})
@@ -106,6 +115,9 @@ class ReplyProtocol:
                     except ValueError:pass
                 return replace(response,text=text)
         if not data['reply'].strip():return replace(response,text='')
+        if data['reply'].strip() == 'NO_SPEAK':
+            self.results.pop(frame.turn_id, None)
+            return replace(response, text='NO_SPEAK')
         parsed = {'reply':data['reply']}
         for key,example in examples.items():
             value = data.get(key,defaults.get(key,MISSING))

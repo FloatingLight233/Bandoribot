@@ -169,21 +169,24 @@ def create_app(runtime):
         return json_response({'generation': runtime.config.generation})
 
     async def provider_test(request):
-        from core.services.provider_probe import probe_provider
+        from core.services.provider_probe import probe_provider, probe_search
         body = await request.json()
         Draft202012Validator({
             'type': 'object', 'required': ['provider'], 'additionalProperties': False,
             'properties': {'provider': {'type': 'object'},
+                           'search': {'type': 'boolean'},
                            'timeout': SCHEMA['properties']['llm']['properties']['timeout']},
         }).validate(body)
         candidate = copy.deepcopy(runtime.config.values)
         candidate['llm']['providers'] = [body['provider']]
+        candidate['llm']['primary'] = ''
         # Auxiliary references are unrelated to this isolated test.
         candidate['aux'] = {key: '' for key in candidate['aux']}
         checked = runtime.config.validate(runtime.config.prepare_update(candidate))
-        return json_response(await probe_provider(checked['llm']['providers'][0],
+        probe = probe_search if body.get('search') else probe_provider
+        return json_response(await probe(checked['llm']['providers'][0],
                                                  body.get('timeout', checked['llm']['timeout']),
-                                                 report=lambda usage, status: runtime.services.usage.report(usage, source='provider-test', purpose='probe', provider=body['provider']['id'], status=status)))
+                                                 report=lambda usage, status: runtime.services.usage.report(usage, source='provider-test', purpose='search-probe' if body.get('search') else 'probe', provider=body['provider']['id'], status=status)))
 
     async def personas(request):
         if request.method=='POST':

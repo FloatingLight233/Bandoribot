@@ -39,6 +39,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 import yaml
 from core.sdk.voice_terms import VoiceTerms
+from core.sdk.whitelist import permits, session_id
 from core.contracts import ConversationKey
 
 
@@ -144,21 +145,6 @@ def as_text(value) -> str:
     if value is None:
         return ""
     return str(value).strip()
-
-
-def parse_list(value) -> tuple[str, ...]:
-    return tuple(item for item in re.split(r"[,，;；\s]+", as_text(value)) if item)
-
-
-def match_id(config_value: str, actual: str) -> bool:
-    """Match ``123`` / ``group:123`` against ``group:123`` / ``123``."""
-    token = as_text(config_value)
-    value = as_text(actual)
-    if not token or not value:
-        return False
-    token_ids = {token, token.rsplit(":", 1)[-1]}
-    actual_ids = {value, value.rsplit(":", 1)[-1]}
-    return bool(token_ids & actual_ids)
 
 
 def detect_text_language(text: str):
@@ -445,10 +431,9 @@ class Settings(VoiceProfile):
         self.root = _find_bot_root(self.plugin_dir).resolve()
 
         self.enabled = as_bool(get("enabled", True), True)
-        self.whitelist_groups = parse_list(get("whitelist_groups", ""))
-        self.whitelist_users = parse_list(get("whitelist_users", ""))
         self.allow_all_private = as_bool(get("allow_all_private", False), False)
-        self.channels = parse_list(get("channels", "web,cli,qq,napcatqq,l2dviewerex"))
+        self.conversations = get("conversation_whitelist", "")
+        self.channels = get("channels", "web,cli,qq,napcatqq,l2dviewerex")
 
         self.gsv_path = as_text(get("gsv_path", ""))
         self.gsv_root = (
@@ -894,7 +879,7 @@ class GptsovitsVoicePlugin:
         if not self._allowed(meta):
             self._log(f"跳过语音 turn={turn_id} channel={meta['channel']} "
                       f"type={meta['conversation_type']} conversation={meta['conversation_id']}："
-                      "频道未允许或会话不在白名单，请检查 channels/whitelist_groups/whitelist_users/allow_all_private")
+                      "频道未允许或会话不在白名单，请检查 channels/conversation_whitelist")
             return
         parts = getattr(plan, "parts", ()) or ()
         text = "\n".join(
@@ -909,23 +894,10 @@ class GptsovitsVoicePlugin:
 
     def _allowed(self, meta: dict) -> bool:
         channel = as_text(meta.get("channel", "")).lower()
-        allowed_channels = {item.lower() for item in self.settings.channels}
-        if allowed_channels and "*" not in allowed_channels and channel not in allowed_channels:
-            return False
-        conversation_type = as_text(meta.get("conversation_type", ""))
-        if conversation_type == "group":
-            return any(
-                match_id(token, meta.get("conversation_id", ""))
-                for token in self.settings.whitelist_groups
-            )
-        if conversation_type == "private":
-            if self.settings.allow_all_private:
-                return True
-            return any(
-                match_id(token, meta.get("user_id", ""))
-                for token in self.settings.whitelist_users
-            )
-        return False
+        identifier = session_id(channel, meta.get("conversation_type", ""), meta.get("conversation_id", ""))
+        return permits(self.settings.channels, channel) and permits(
+            self.settings.conversations, identifier,
+            included=self.settings.allow_all_private and meta.get("conversation_type") == "private")
 
     def _schedule(self, meta: dict, text: str) -> None:
         if len(self._tasks) >= self.settings.max_pending:

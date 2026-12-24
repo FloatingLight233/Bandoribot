@@ -26,7 +26,7 @@ export function mount(ctx) {
     }else if(['object','array'].includes(definition.type)){
       const l=node('label',label);input=node('textarea');input.value=JSON.stringify(value,null,2);l.append(input);parent.append(l);read=()=>JSON.parse(input.value);
     }else{
-      const l=node('label',label);input=node((definition.maxLength||0)>200?'textarea':'input');input.value=value??'';if(definition.maxLength)input.maxLength=definition.maxLength;l.append(input);parent.append(l);read=()=>input.value;
+      const l=node('label',label);input=node(definition['x-line-separated']||(definition.maxLength||0)>200?'textarea':'input');input.value=value??'';if(definition.maxLength)input.maxLength=definition.maxLength;l.append(input);parent.append(l);read=()=>input.value;
     }
     input.dataset.configKey=key;readers.push({path,read});
   }

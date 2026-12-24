@@ -627,6 +627,10 @@ class TaskService:
             output_attachments=tuple(Attachment(**a) for a in action.get('attachments', [])), current=lambda: self.current(item)))
         committed = result.committed
         statuses = [r.status for r in committed.receipts] if committed else []
+        if (result.outcome == 'empty' and committed and committed.accepted
+                and 'NO_SPEAK' in committed.accepted.notes and not statuses):
+            return {'state': 'skipped', 'reason': 'no_speak', 'turn_id': result.turn_id,
+                    'trace_id': result.trace_id, 'value': '', 'receipts': []}
         if result.outcome == 'ok' and statuses and all(s == 'delivered' for s in statuses): state = 'success'
         elif result.outcome == 'commit_failed' or 'unknown' in statuses or 'delivered' in statuses: state = 'unknown'
         elif result.outcome == 'interrupted': state = 'skipped'

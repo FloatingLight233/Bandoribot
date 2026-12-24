@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from collections import OrderedDict
 from types import SimpleNamespace
+from core.sdk.whitelist import permits_turn
 from core.contracts import conversation_of
 
 LOG = logging.getLogger(__name__)
@@ -312,6 +313,8 @@ def register(ctx):
 
     @ctx.hook('ingress', 'observe', phase='post', priority=10000)
     async def remember_input(raw, frame):
+        if not permits_turn(raw, bridge.cfg('channels', 'web,cli'), bridge.cfg('conversation_whitelist', '*')):
+            return
         pending[frame.turn_id] = SimpleNamespace(turn_id=frame.turn_id,
             raw=SimpleNamespace(channel=raw.channel), conversation=conversation_of(raw),
             accepted=None, plan=None, state={})
@@ -338,12 +341,8 @@ def register(ctx):
         turn = pending.pop(frame.turn_id, None)
         if turn is None:
             return
-        channels = bridge.cfg('channels', 'web,cli')
-        if isinstance(channels, str):
-            channels = [c.strip() for c in re.split(r'[,，]', channels) if c.strip()]
         if (turn.accepted and turn.accepted.outcome == 'ok' and turn.plan and turn.plan.parts
-            and receipts and all(r.status == 'delivered' for r in receipts)
-            and ('*' in channels or turn.raw.channel in channels)):
+            and receipts and all(r.status == 'delivered' for r in receipts)):
             capabilities = {}
             for capability in ('expression:irodori_audio', 'expression:gsv_audio'):
                 try:

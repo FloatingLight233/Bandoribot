@@ -111,16 +111,12 @@ function selectField(parent,label,options,value){const l=node('label',label);con
   function luvpetEditor(parent,personal,schema,values,readers,prefix){
     const rows=[];const group=node('div',undefined,'stack luvpet-config-editor');
     group.append(node('strong','人设与衣装库'),node('p','配置名称请填写人设显示名。预览使用已保存的运行库设置。','muted'));
-    const selected=selectField(personal,'人设（跟随未匹配时使用）',[],values.active_profile||'');
-    const outfit=selectField(personal,'固定衣装（跟随时按衣装编号）',[],values.active_costume||'');
+    const selected=selectField(personal,'回退人设（关闭跟随时直接使用）',[],values.active_profile||'');
     function refresh(){
       const previous=selected.value;selected.replaceChildren();
       for(const row of rows){const o=node('option',row.name.value);o.value=row.id;selected.append(o);}
       selected.value=rows.some(r=>r.id===previous)?previous:(rows[0]?.id||'');
-      outfits();
     }
-    function outfits(){const previous=outfit.value;outfit.replaceChildren();const row=rows.find(r=>r.id===selected.value);for(const c of row?.costumes||[]){const o=node('option',c.id+' · '+c.name);o.value=c.id;outfit.append(o);}outfit.value=[...outfit.options].some(o=>o.value===previous)?previous:(row?.costumes[0]?.id||'');}
-    selected.addEventListener('change',outfits);
     const sources=node('div',undefined,'stack');
     const importStatus=node('p','','muted');
     function appendProfiles(entries){
@@ -164,14 +160,32 @@ function selectField(parent,label,options,value){const l=node('label',label);con
     }),importStatus,sources);
     function add(name,config){
       const row={id:String(rows.length+1)+Math.random(),costumes:[]};const box=node('details',undefined,'card');const summary=node('summary',name);box.append(summary);row.name=field(box,'配置名称',name);row.name.addEventListener('input',()=>{summary.textContent=row.name.value;refresh();});
+      const mode=selectField(box,'衣装模式',['随机','固定'],config.mode||'随机');
+      const outfit=selectField(box,'固定衣装',[],'');
+      function refreshOutfits(){
+        const previous=outfit.value||config.active_costume;
+        const available=row.costumes.filter(c=>c.enabled());
+        outfit.replaceChildren();
+        for(const c of available){
+          const option=node('option',c.id+' · '+c.name);
+          option.value=c.id;
+          outfit.append(option);
+        }
+        outfit.value=available.some(c=>c.id===previous)?previous:(available[0]?.id||'');
+        outfit.disabled=!available.length;
+        outfit.parentElement.hidden=mode.value!=='固定';
+      }
+      mode.addEventListener('change',refreshOutfits);
       const imports=node('details');imports.append(node('summary','导入界面'));const source=field(imports,'LPK / WPK / 模型 JSON 本机路径',config.source_path||'');const workshop=field(imports,'LPK 配套 config.json（可选）',config.workshop_config||'');box.append(imports);
       const categorized=node('details');categorized.append(node('summary','按服装分类'));const list=node('div');categorized.append(list);box.append(categorized);
       function show(costumes){list.replaceChildren();row.costumes=[];for(const[id,c]of Object.entries(costumes)){
         const panel=node('details');panel.append(node('summary',c.name||'服装 '+id));const inner=node('div',undefined,'luvpet-l2d-mapping-fields');const cr=[];
         const defs=schema.properties.profiles.additionalProperties.properties.costumes.additionalProperties.properties;
         for(const k of ['enabled','model_path','mappings','resource_meanings'])schemaField(inner,k,defs[k],c[k]??defs[k].default??'',k,cr);
-        modelMappingEditor(panel,inner,'l2d_stickers');list.append(panel);row.costumes.push({id,name:c.name||'服装 '+id,read:()=>({...readValues(cr),name:c.name||'服装 '+id})});
-      }outfits();}
+        const enabled=cr.find(item=>item.path==='enabled').read;
+        inner.addEventListener('change',refreshOutfits);
+        modelMappingEditor(panel,inner,'l2d_stickers');list.append(panel);row.costumes.push({id,enabled,name:c.name||'服装 '+id,read:()=>({...readValues(cr),name:c.name||'服装 '+id})});
+      }refreshOutfits();}
       imports.append(button('解析并分类',async()=>{const result=await api('/plugins/l2d_stickers/editor','POST',{operation:'parse',source_path:source.value,workshop_config:workshop.value});if(row.removed||signal.aborted)return;const previous=Object.fromEntries(row.costumes.map(c=>[c.id,c.read()]));for(const[id,c]of Object.entries(result.costumes)){if(previous[id]?.name===c.name){c.enabled=previous[id].enabled;c.mappings=previous[id].mappings;c.resource_meanings=previous[id].resource_meanings;}}show(result.costumes);notice('解析完成：'+result.directory+'；请选择配置和服装，保存设置并应用。');}));
       box.append(button('删除配置',()=>{
         const index=rows.indexOf(row);
@@ -180,33 +194,26 @@ function selectField(parent,label,options,value){const l=node('label',label);con
         state.dirty=true;
         notice('已删除配置「'+row.name.value+'」，点击保存设置并应用后生效；本地模型文件保留。');
       },'danger'));
-      row.read=()=>({source_path:source.value,workshop_config:workshop.value,costumes:Object.fromEntries(row.costumes.map(c=>[c.id,c.read()]))});rows.push(row);group.append(box);show(config.costumes||{});refresh();return row;
+      row.read=()=>({mode:mode.value,active_costume:outfit.value,source_path:source.value,workshop_config:workshop.value,costumes:Object.fromEntries(row.costumes.map(c=>[c.id,c.read()]))});rows.push(row);group.append(box);show(config.costumes||{});refresh();return row;
     }
     for(const[name,c]of Object.entries(values.profiles||{})){const row=add(name,c);if(name===values.active_profile)selected.value=row.id;}
-    if(!rows.length)add('默认配置',{});outfits();if(values.active_costume)outfit.value=values.active_costume;
-    group.append(button('新增配置',()=>{const row=add('新配置 '+(rows.length+1),{});selected.value=row.id;outfits();}));parent.append(group);
+    if(!rows.length)add('默认配置',{});
+    group.append(node('p','固定编号不可用时，选择同一人设的首件可用衣装；无人设匹配或没有可用衣装时使用回退人设。','muted'));
+    group.append(button('新增配置',()=>{const row=add('新配置 '+(rows.length+1),{});selected.value=row.id;}));parent.append(group);
     function collect(){const result=Object.create(null);for(const row of rows){const name=row.name.value.trim();if(!name||Object.hasOwn(result,name))throw Error('配置名称不能为空或重复');result[name]=row.read();}return result;}
     const path=k=>prefix?prefix+'.'+k:k;
-    readers.push({path:path('profiles'),read:collect},{path:path('active_profile'),read:()=>rows.find(r=>r.id===selected.value)?.name.value.trim()||''},{path:path('active_costume'),read:()=>outfit.value});
+    readers.push({path:path('profiles'),read:collect},{path:path('active_profile'),read:()=>rows.find(r=>r.id===selected.value)?.name.value.trim()||''});
   }
   function readValues(readers){const result={};for(const item of readers){const parts=item.path.split('.');let target=result;for(const part of parts.slice(0,-1))target=target[part]=target[part]||{};target[parts[parts.length-1]]=item.read();}return result;}
 
   const readers=[],schema=plugin.config_schema,values={...plugin.config};
   if(values.gif_fps==null&&values.gif_frames)values.gif_fps=Math.round(values.gif_frames/2);
-  const legacy=values.conversation_whitelist;
-  if(Array.isArray(legacy)&&!legacy.includes('*')){
-    for(const [key,type] of [['whitelist_groups','group'],['whitelist_users','private']]){
-      values[key]=legacy.filter(id=>{
-        try{return JSON.parse(id)[2]===type;}catch{return false;}
-      }).join('\n');
-    }
-  }
   function section(title,hint){
     const box=node('fieldset',undefined,'stack l2d-section'),fields=node('div',undefined,'fields');
     box.append(node('legend',title),node('p',hint,'muted'),fields);host.append(box);
     return fields;
   }
-  const personal=section('私有设置','仅对当前核心生效。输出通道和对应白名单须同时匹配。支持换行、逗号或空格分隔。旧版会话标识按整行精确匹配。');
+  const personal=section('私有设置','仅对当前核心生效。输出通道和对应白名单须同时匹配。支持换行、逗号或空格分隔。空为禁用，* 全部，! 排除优先。通道如 *, !napcatqq，会话如 web:xxx, napcatqq:group:123。');
   const shared=section('公共设置','所有核心共用以下输出参数、模型和衣装配置。');
   const runtime=node('section',undefined,'stack luvpet-config-editor');
   const runtimeStatus=node('p','正在读取运行环境…'),components=node('small','','muted');
@@ -247,7 +254,7 @@ function selectField(parent,label,options,value){const l=node('label',label);con
   }
   refreshEnvironment();
   for(const [key,definition] of Object.entries(schema.properties)){
-    if(['profiles','active_profile','active_costume','gif_frames','conversation_whitelist'].includes(key))continue;
+    if(['profiles','active_profile','gif_frames'].includes(key))continue;
     const value=values[key]??definition.default??'';
     if(definition['x-line-separated']){
       const label=node('label',definition.title),input=node('textarea');
@@ -258,7 +265,7 @@ function selectField(parent,label,options,value){const l=node('label',label);con
         ?[...new Set(input.value.split(/[,，\s]+/).filter(Boolean))]:input.value});
       continue;
     }
-    const parent=['mode','follow','willingness'].includes(key)?personal:shared;
+    const parent=['follow','willingness'].includes(key)?personal:shared;
     schemaField(parent,key,definition,value,key,readers);
   }
   luvpetEditor(shared,personal,schema,values,readers,'');
