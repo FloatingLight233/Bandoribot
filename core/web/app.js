@@ -291,7 +291,7 @@ function retrievalPanel(group,response){
   },'primary'));
   return panel;
 }
-const personaModes={legacy:'A/soul',unitized:'单元化',compact:'精简单元化'};
+const personaModes={legacy:'A/soul',unitized:'单元化',compact:'精简单元化',lora:'LoRA 模式'};
 function unitSection(body,persona,info,kind,budget,changed){
   const help=node('details');help.append(node('summary','人设单元怎么用（必读）'));
   help.append(node('p','baseline：核心身份，至少一个，必须全局可见、无时效、不可被替代，也不会被预算裁掉；resident：长期设定；trait：性格/行为倾向；value：价值观与关系立场；speech：说话风格；boundary：硬边界；state：只在某场景或时间段有效的状态；event：剧情事件（正文用过去时写，避免被当成当前事实）。','muted'));
@@ -337,6 +337,11 @@ function personaEditorBody(body,persona,info){
   const budget=field(fields,'单元预算（token，留空沿用全局）',info.unit_budget_override??'','number');
   const trig=field(fields,'触发名字（逗号分隔）',(info.trigger_names||[]).join(','));
   const mode=selectField(fields,'保存后生效的模式',Object.entries(personaModes).map(([value,label])=>({value,label})),info.persona_mode);
+  const loraLabel=node('label','LoRA 人设（最多 500 字，用于激活微调模型的角色与说话方式）');
+  const lora=node('textarea');lora.className='persona-text';lora.value=info.lora_persona||'';lora.maxLength=500;lora.setAttribute('aria-label','LoRA 人设，最多 500 字');
+  const loraCount=node('small',lora.value.length+' / 500 字','muted');lora.addEventListener('input',()=>{loraCount.textContent=lora.value.length+' / 500 字';markEdited();});
+  loraLabel.append(lora,loraCount);fields.append(loraLabel);loraLabel.hidden=mode.value!=='lora';
+  mode.addEventListener('change',()=>{loraLabel.hidden=mode.value!=='lora';markEdited();});
   const sections={},units={},dirty=new Set();
   function markEdited(){body.dataset.edited='true';state.dirty=true;}
   fields.addEventListener('input',markEdited);
@@ -383,9 +388,10 @@ function personaEditorBody(body,persona,info){
       unit_sets[kind]=rows;
     }
     const files=Object.fromEntries(Object.entries(editors).map(([name,area])=>[name,area.value]));
+    if(lora.value.length>500)throw Error('LoRA 人设最多 500 字');
     const trigger_names=trig.value.split(/[,，]/).map(x=>x.trim()).filter(Boolean);
     const saved=await api('/personas/'+encodeURIComponent(persona.id),'PUT',{
-      files,trigger_names,source_version:info.source_version,persona_mode:mode.value,
+      files,trigger_names,source_version:info.source_version,persona_mode:mode.value,lora_persona:lora.value,
       unit_budget:budget.value.trim()===''?'':Number(budget.value),unit_sets
     });
     body.replaceChildren();
@@ -621,7 +627,15 @@ composer.append(text,files,controls);main.append(toolbar,messages,composer);layo
     }
     await api('/config','PUT',next);state.dirty=false;await render();notice('配置已保存，新回合生效。');
   },'primary');
-  stack.addEventListener('input',()=>state.dirty=true);stack.append(models,searchModels,embeddings.panel,settings,access,advanced,save);host.append(stack);commandPanel=refreshCommands;refreshCommands(response.plugin_revision);
+  const cleanup=card('本地数据自动清理','所有核心共用。可设置每日清理时间，以及聊天记录、追踪、媒体原件和解析缓存的保留天数。');
+  cleanup.append(button('打开清理设置',()=>{
+    const panel=document.querySelector('#retention');
+    document.querySelector('#core-switcher').click();
+    panel.open=true;
+    panel.querySelector('summary').focus();
+    panel.scrollIntoView({block:'start'});
+  }));
+  stack.addEventListener('input',()=>state.dirty=true);stack.append(cleanup,models,searchModels,embeddings.panel,settings,access,advanced,save);host.append(stack);commandPanel=refreshCommands;refreshCommands(response.plugin_revision);
  },
  async personas(host){
   host.className='stack';personaCreateForm(host);

@@ -235,7 +235,7 @@ def create_app(runtime):
         if body.get('source_version') and body['source_version'] != runtime.personas.details(pid)['source_version']:
             raise PublicError('人设已被修改，请重新加载后审核')
         public_call(runtime.personas.save, pid, files, trigger_names, body.get('persona_mode'),
-                    body.get('units'), body.get('unit_budget'), body.get('unit_sets'))
+                    body.get('units'), body.get('unit_budget'), body.get('unit_sets'), body.get('lora_persona'))
         runtime.store.audit('persona.update', {
             'id': pid, 'files': sorted(files), 'hash': digest(files),
             'trigger_names': trigger_names if trigger_names is not None else 'unchanged',

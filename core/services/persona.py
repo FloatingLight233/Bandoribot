@@ -234,11 +234,16 @@ class PersonaRegistry:
             if not isinstance(raw_aliases, list) or any(not isinstance(item, str) for item in raw_aliases):
                 raise ValueError('人设别名格式无效')
             mode = meta.get('persona_mode', 'legacy')
-            if mode not in ('legacy', 'unitized', 'compact'):
+            if mode not in ('legacy', 'unitized', 'compact', 'lora'):
                 raise ValueError('人设模式无效')
+            lora_persona = meta.get('lora_persona', '')
+            if not isinstance(lora_persona, str) or chr(0) in lora_persona or len(lora_persona) > 500:
+                raise ValueError('LoRA 人设文本无效（最多 500 字）')
             files = sorted(folder.glob('A_*.md'))
             units = ()
-            if mode == 'legacy':
+            if mode == 'lora':
+                text = lora_persona
+            elif mode == 'legacy':
                 if not files:
                     raise ValueError('人设缺少 A_*.md')
                 text = ''.join(read(p.name) for p in files) + read('soul.md')
@@ -328,6 +333,10 @@ class PersonaRegistry:
         """Render one persona snapshot. Legacy personas ignore scene/time."""
         if read_mode not in ('all', 'on_demand'):
             raise ValueError('人设读取方式必须为 all 或 on_demand')
+        if persona.persona_mode == 'lora':
+            text = self.metas[persona.id].get('lora_persona', '')
+            return PersonaRender(persona.id, persona.name, persona.version, 'lora', text,
+                                 scene=scene, render_hash=digest(['lora', persona.id, persona.version, text]))
         if persona.persona_mode == 'legacy':
             return PersonaRender(persona.id, persona.name, persona.version, 'legacy', persona.text,
                                  scene=scene,
@@ -412,6 +421,8 @@ class PersonaRegistry:
             normalize_units(units)
             imported = {}
         else:
+            if mode not in ('legacy', 'lora'):
+                raise ValueError('无效的人设模式')
             if not isinstance(files,dict) or not files:raise ValueError('请导入 .md 或填写人设内容')
             imported={}
             for filename,text in files.items():
@@ -436,6 +447,11 @@ class PersonaRegistry:
         try:
             for filename,text in imported.items():(staging/filename).write_bytes(text.encode('utf-8'))
             meta={'id':pid,'name':name,'version':'1.0.0','aliases':[],'trigger_names':triggers,'files':sorted(imported)}
+            if mode == 'lora':
+                lora_text = ''.join(imported.get(filename, '') for filename in sorted(imported))
+                if len(lora_text) > 500:
+                    raise ValueError('LoRA 人设文本最多 500 字')
+                meta.update(persona_mode='lora', lora_persona=lora_text)
             if units is not None:
                 meta['persona_mode'] = mode
                 (staging/unit_file(mode)).write_text(json.dumps(units, ensure_ascii=False), 'utf-8')
@@ -486,8 +502,8 @@ class PersonaRegistry:
                 drafts[mode] = plain(normalize_units(json.loads(path.read_text('utf8')))) if path.exists() else []
             except ValueError:
                 drafts[mode] = []
-        return {'unit_sets': drafts, 'source_version': digest([drafts, sorted((p.name,p.read_text('utf8')) for p in folder.glob('*.md') if p.name.startswith('A_') or p.name=='soul.md')]), 'id': persona.id, 'name': persona.name, 'version': persona.version,
-                'persona_mode': persona.persona_mode,
+        return {'unit_sets': drafts, 'source_version': digest([drafts, self.metas[pid].get('lora_persona', ''), sorted((p.name,p.read_text('utf8')) for p in folder.glob('*.md') if p.name.startswith('A_') or p.name=='soul.md')]), 'id': persona.id, 'name': persona.name, 'version': persona.version,
+                'persona_mode': persona.persona_mode, 'lora_persona': self.metas[pid].get('lora_persona', ''),
                 'read_mode': read_mode, 'match_threshold': match_threshold,
                 'units': [plain(unit) for unit in persona.units],
                 'aliases': list(persona.aliases), 'trigger_names': list(persona.trigger_names),
@@ -503,7 +519,7 @@ class PersonaRegistry:
                 **self.length_info(persona)}
 
     def save(self, pid, files=None, trigger_names=None, persona_mode=None, units=None,
-             unit_budget=None, unit_sets=None):
+             unit_budget=None, unit_sets=None, lora_persona=None):
         if pid not in self.personas:
             raise ValueError('未知人设')
         files = {} if files is None else files
@@ -513,8 +529,10 @@ class PersonaRegistry:
         allowed = ({p.name for p in folder.glob('A_*.md')} or {'A_persona.md'}) | {'soul.md'}
         if any(name not in allowed for name in files):
             raise ValueError('不支持的人设文件')
-        if persona_mode is not None and persona_mode not in ('legacy', 'unitized', 'compact'):
+        if persona_mode is not None and persona_mode not in ('legacy', 'unitized', 'compact', 'lora'):
             raise ValueError('人设模式无效')
+        if lora_persona is not None and (not isinstance(lora_persona, str) or '\0' in lora_persona or len(lora_persona) > 500):
+            raise ValueError('LoRA 人设文本最多 500 字')
         if unit_sets is None:
             unit_sets = {}
         if not isinstance(unit_sets, dict) or set(unit_sets) - {'unitized', 'compact'}:
@@ -530,7 +548,7 @@ class PersonaRegistry:
                 isinstance(unit_budget, bool) or not isinstance(unit_budget, int)
                 or not 1 <= unit_budget <= 1000000):
             raise ValueError('单元预算无效')
-        if not files and trigger_names is None and persona_mode is None and not normalized_sets and unit_budget is None:
+        if not files and trigger_names is None and persona_mode is None and not normalized_sets and unit_budget is None and lora_persona is None:
             raise ValueError('没有可保存的修改')
         for name, text in files.items():
             if not isinstance(text, str) or '\x00' in text:
@@ -559,6 +577,8 @@ class PersonaRegistry:
             # Saving units never changes the mode implicitly; only an explicit mode
             # choice switches legacy/unitized.
             meta['persona_mode'] = persona_mode
+        if lora_persona is not None:
+            meta['lora_persona'] = lora_persona
         if clear_budget:
             meta.pop('unit_budget', None)
         elif unit_budget is not None:

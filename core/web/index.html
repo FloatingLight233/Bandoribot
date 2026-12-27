@@ -42,6 +42,18 @@
     <div class="row between"><h2 id="core-dialog-title">核心管理</h2><button id="core-close" aria-label="关闭核心管理">✕</button></div>
     <p class="muted">切换仅影响本标签页。</p>
     <div id="core-list"></div>
+    <details id="retention">
+      <summary>本地数据自动清理 · 所有核心</summary>
+      <p class="muted">管理服务每次启动及每天指定的本地时间清理。保留天数填 0 表示永久。记忆和插件文件不参与。</p>
+      <form id="retention-form" hidden>
+        <div class="fields">
+          <label>每日清理时间<input type="time" name="at" required></label>
+        </div>
+        <p class="muted">聊天仅清除消息和附件关联，保留摘要。所有核心仍有引用的媒体原件受保护，解析结果独立过期。</p>
+        <button class="primary" type="submit">保存清理设置</button>
+      </form>
+      <p id="retention-status" role="status"></p>
+    </details>
     <form id="core-form" hidden>
       <h3 id="core-form-title"></h3>
       <div class="fields">

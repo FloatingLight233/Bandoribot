@@ -356,7 +356,7 @@ class PersonaRender(Contract):
     persona_id: str
     name: str
     version: str
-    mode: Literal['legacy', 'unitized', 'compact']
+    mode: Literal['legacy', 'unitized', 'compact', 'lora']
     text: str
     unit_ids: tuple[str, ...] = ()
     filtered: tuple[tuple[str, str], ...] = ()
@@ -373,7 +373,7 @@ class PersonaText(Contract):
     text: str
     aliases: tuple[str, ...] = ()
     trigger_names: tuple[str, ...] = ()
-    persona_mode: Literal['legacy', 'unitized', 'compact'] = 'legacy'
+    persona_mode: Literal['legacy', 'unitized', 'compact', 'lora'] = 'legacy'
     units: tuple[PersonaUnit, ...] = ()
 
 

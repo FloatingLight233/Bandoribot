@@ -5,6 +5,20 @@ from core.contracts import RawInput, LLMResponse
 from test_v2 import app
 
 
+@pytest.mark.parametrize('raw', ['[]', '{"reply":""}', '{"reply":"列表为空"}'])
+async def test_task_list_structured_expression(app, raw):
+    class Router:
+        async def generate(self, packet, ctx, **kwargs):
+            protocol = app.plugins.capabilities['core:reply']()
+            protocol.request_field(ctx.turn_id, 'pose', 'pose', example=False)
+            return LLMResponse(raw)
+
+    app.defaults.router = Router()
+    result = await app.kernel.handle(RawInput('web', 'list', 'private', 'r', 'alice', 'hoka, /task list'))
+    assert result.outcome == 'ok'
+    assert result.committed.accepted.text == ('列表为空' if '列表为空' in raw else '[]')
+
+
 @pytest.mark.parametrize('expression',['refuse','fail','empty'])
 async def test_command_commits_without_persona_before_persona_expression(app,expression):
     seen=[]

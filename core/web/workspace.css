@@ -15,3 +15,9 @@
 #core-form .row{margin-top:12px}
 #core-feedback:not(:empty){margin:12px 0;overflow-wrap:anywhere}
 #core-actions{margin-top:16px}
+#retention{margin-top:16px;border-block:1px solid #9995;padding:12px 0}
+#retention summary{cursor:pointer;font-weight:600}
+#retention .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px}
+#retention label{display:grid;gap:4px}
+#retention input{width:100%;min-width:0}
+#retention-status:empty{display:none}

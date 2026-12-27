@@ -9,11 +9,25 @@ from core.contracts import PublicError, RawInput, TrustedInvocation, plain
 from core.launch import workspace_id
 from core.multicore import CoreUnavailable
 from core.http import boundary, create_app
+from core.retention import Retention, DEFAULTS
 
 
 def create_workspace_app(manager):
     app = web.Application(middlewares=[boundary], client_max_size=30 * 1024 * 1024)
     webroot = Path(__file__).parent / 'web'
+    retention = Retention(manager.root)
+    app.cleanup_ctx.append(retention.lifecycle)
+
+    async def retention_settings(request):
+        if request.method == 'PUT':
+            try:
+                retention.save(await request.json())
+            except ValueError as exc:
+                raise PublicError(str(exc)) from exc
+        return web.json_response(dict(policy=retention.policy or DEFAULTS, status=retention.status))
+
+    app.router.add_get('/api/v1/workspace/retention', retention_settings)
+    app.router.add_put('/api/v1/workspace/retention', retention_settings)
 
     async def index(request):
         return web.FileResponse(webroot / 'index.html')

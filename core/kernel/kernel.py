@@ -181,6 +181,10 @@ class Kernel:
             protocol = ctx.state.get('capabilities',{}).get('core:reply')
             if protocol and spec.name=='llm.invoke':
                 result = protocol().extract(result,ctx)
+                # Decoding can empty a nonempty command response after the router fallback.
+                if ctx.state.get('command_executed') and not result.text.strip() and not result.tool_calls:
+                    ctx.trace.append({'event':'command.expression_fallback','error':'EmptyDecodedReply'})
+                    result = LLMResponse(ctx.state['command_reply_fallback'], model='command')
             if spec.name == 'llm.invoke' and isinstance(result.text, str) and result.text.strip() == 'NO_SPEAK':
                 ctx.state['no_speak'] = True
             if spec.name!='commit' and ctx.state.get('is_current') and not ctx.state['is_current']():raise asyncio.CancelledError()

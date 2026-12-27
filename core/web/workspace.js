@@ -2,6 +2,36 @@
 (function(){
  const q=s=>document.querySelector(s), dialog=q('#core-dialog');
  const state={id:null,cores:[],revision:null,epoch:0};
+ if(q('#retention-form')) setupRetention();
+ function setupRetention(){
+ const retention=q('#retention-form'), notice=q('#retention-status');
+ const retentionPath='/workspace/retention';
+ const days={chat:'聊天消息保留',interval:'聊天清理间隔',trace:'Trace 文件',details:'数据库追踪详情',tools:'工具调用历史',
+   media:'媒体原件和元数据',success:'解析成功缓存',failed:'解析失败缓存',temp:'解析临时文件'};
+ for(const [name,title] of Object.entries(days)){
+   const label=document.createElement('label'),input=document.createElement('input');
+   label.textContent=title+'（天）';
+   Object.assign(input,{type:'number',name,min:name==='interval'?1:0,max:36500,required:true});
+   label.append(input);retention.querySelector('.fields').append(label);
+ }
+ q('#retention').ontoggle=async e=>{
+   if(!e.target.open)return;
+   retention.hidden=true;notice.textContent='正在读取…';
+   try{
+     const {policy,status}=await call(retentionPath);
+     for(const [key,value] of Object.entries(policy))retention.elements.namedItem(key).value=value;
+     notice.textContent=status;retention.hidden=false;
+   }catch(err){notice.textContent=err.message;}
+ };
+ retention.onsubmit=async e=>{
+   e.preventDefault();
+   const policy=Object.fromEntries(new FormData(retention));
+   for(const key of Object.keys(days))policy[key]=Number(policy[key]);
+   if(policy.chat && !confirm('所有核心超过 '+policy.chat+' 天的聊天消息将在清理时永久删除。确认保存？'))return;
+   try{await call(retentionPath,'PUT',policy);notice.textContent='已保存，下次清理生效。';}
+   catch(err){notice.textContent=err.message;}
+ };
+ }
  const label={running:'运行中',stopped:'已停止',starting:'启动中',stopping:'停止中',failed:'失败'};
  label.deleting='删除中';
  const idPath=id=>'/cores/'+encodeURIComponent(id);

@@ -1,5 +1,6 @@
 """Durable media originals and derived text; ASR is deliberately optional."""
 import asyncio
+from threading import RLock
 from functools import lru_cache
 from uuid import uuid4
 from weakref import WeakValueDictionary
@@ -10,6 +11,8 @@ import json
 import time
 from pathlib import Path
 from core.contracts import PromptPacket, digest, is_self_speaker
+
+MEDIA_LOCK = RLock()
 
 
 def perceived_media(text, kind, own=False):
@@ -49,13 +52,23 @@ class MediaService:
             raise ValueError('Only nonempty image/audio up to 20 MiB is accepted')
         media_id = hashlib.sha256(mime.encode() + b'\0' + data).hexdigest()
         target = self._path(media_id, '.bin')
-        if not target.exists():
-            target.write_bytes(data)
-            self._path(media_id, '.json').write_text(json.dumps({'id': media_id, 'mime': mime, 'size': len(data), 'created_at': time.time()}), encoding='utf-8')
-        return self.info(media_id)
+        with MEDIA_LOCK:
+            meta = self._path(media_id, '.json')
+            if not target.exists() or not meta.exists():
+                target.write_bytes(data)
+                meta.write_text(json.dumps({'id': media_id, 'mime': mime, 'size': len(data), 'created_at': time.time()}), encoding='utf-8')
+            else:
+                target.touch()
+            return self.info(media_id)
 
     def info(self, media_id):
-        return json.loads(self._path(media_id, '.json').read_text(encoding='utf-8'))
+        # Protect attachments validated after the retention worker scanned the DB.
+        with MEDIA_LOCK:
+            path = self._path(media_id, '.json')
+            info = json.loads(path.read_text(encoding='utf-8'))
+            if path.stat().st_mtime < time.time() - 3600:
+                path.touch()
+            return info
 
     def read(self, media_id):
         return self._path(media_id, '.bin').read_bytes()
@@ -104,7 +117,8 @@ class MediaService:
             temp = path.with_suffix('.' + uuid4().hex + '.tmp')
             try:
                 temp.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
-                temp.replace(path)
+                with MEDIA_LOCK:
+                    temp.replace(path)
             finally:
                 temp.unlink(missing_ok=True)
             ctx.trace.append({'event': 'media.parse', 'media_id': media_id, 'result': result})

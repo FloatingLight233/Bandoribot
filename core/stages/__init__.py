@@ -338,7 +338,7 @@ class DefaultStages:
         legacy_chars = self.personas.legacy_chars(ctx.persona.id)
         unit_cap = self.personas.unit_budget(ctx.persona.id, b['persona'])
         over_legacy = bool(self.personas.legacy_tokens(ctx.persona.id) > b['persona'])
-        over_unit = bool(ctx.persona.persona_mode != 'legacy' and tokens(render.text) > unit_cap)
+        over_unit = bool(ctx.persona.persona_mode in ('unitized', 'compact') and tokens(render.text) > unit_cap)
         if over_legacy:
             reasons.append('persona.legacy_exceeds_cap')
         if over_unit:
