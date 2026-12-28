@@ -1,7 +1,7 @@
 """Public plugin SDK. Trusted plugins must import only this and contracts."""
 from dataclasses import dataclass, field
 from typing import Any, Protocol
-from core.contracts import freeze
+from core.contracts import ContextSnapshot, freeze
 
 
 class PluginHost(Protocol):
@@ -67,3 +67,17 @@ class PluginContext:
         if name=='expression:reply_json':
             raise RuntimeError('插件 '+self.plugin_id+' 需要迁移到 core:reply，详见 PLUGIN_GUIDE.md')
         return self._capabilities[name]
+
+
+@dataclass(frozen=True)
+class ReplyInput:
+    persona_id: str
+    persona_name: str
+    conversation_type: str
+    speaker: str
+    text: str
+    context: ContextSnapshot
+    safety: str
+    profile: str = ''
+    command: str = ''
+    reference: str = ''

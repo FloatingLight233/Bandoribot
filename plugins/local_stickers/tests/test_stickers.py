@@ -197,3 +197,24 @@ async def test_background_collection(tmp_path, decision, expected):
     finally:
         await app.hosts.stop()
         app.close()
+
+
+async def test_sticker_sender_follows_reloaded_napcat():
+    from types import SimpleNamespace
+    from core.contracts import DeliveryPart
+    from plugins.local_stickers.host import Host
+    from plugins.napcatqq.plugin import Channel
+
+    old, new = Channel(), Channel()
+    app = SimpleNamespace(defaults=SimpleNamespace(senders={}),
+                          plugins=SimpleNamespace(capabilities={'channel:napcatqq': lambda: old}))
+    host = Host(app, bindings=({}, None, None))
+    assert host.prepare_sender('napcatqq')
+
+    async def deliver(part, ctx, index):
+        return 'new adapter'
+
+    new.adapter = SimpleNamespace(sender=deliver)
+    app.plugins.capabilities = {'channel:napcatqq': lambda: new}
+    part = DeliveryPart('hello', 'napcatqq')
+    assert await app.defaults.senders['napcatqq'](part, None, 0) == 'new adapter'

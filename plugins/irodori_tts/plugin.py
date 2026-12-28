@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 LOG = logging.getLogger('bandoribot.plugin.irodori_tts')
 SCHEMA = json.loads((HERE / 'config.schema.json').read_text('utf-8'))['properties']
 PROFILE = SCHEMA['profiles']['additionalProperties']['properties']
-TRANSLATE = '将回复全文翻译成自然的日语口语，每句含假名，可保留拉丁字母、昵称和缩写，不含标签、注释或原文。'
+TRANSLATE = '将回复全文翻译成自然的日语口语，每句含假名，可保留拉丁字母、昵称和缩写，不含标签、注释或原文。聊天中的@译为メンション，作品名使用日文和「」。'
 STYLE = '用简短日语描述回复的说话语气、情绪、停顿及转折，不复述正文。'
 EXAMPLES = {'irodori_ja': 'こんにちは！', 'irodori_style': '明るく、親しみを込めて'}
 
@@ -36,6 +36,8 @@ def japanese(value):
     if not isinstance(value, str):
         raise ValueError('日译缺失')
     text = value.replace('<split>', '。').strip()
+    # Normalize chat notation before checking both shared and fallback translations.
+    text = text.translate(str.maketrans({'@': 'メンション', '＠': 'メンション', '《': '「', '》': '」'}))
     if not 0 < len(text) <= 1000 or re.search(
         r'[^ぁ-ゖァ-ヺー一-鿿々〇〆a-zA-Zａ-ｚＡ-Ｚ0-9０-９\s。、，！？…「」『』（）〜～・：―—.,!?~♪♡％%“”\-]', text
     ):

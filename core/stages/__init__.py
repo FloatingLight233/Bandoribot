@@ -235,6 +235,7 @@ class DefaultStages:
             {k: b[k] for k in ('persona', 'history', 'dynamic', 'tools')}), tuple(block.source for block in blocks), tuple(dict.fromkeys(reasons)))
 
     async def prompt(self, snapshot, ctx):
+        ctx.state['reply_context'] = snapshot
         b = ctx.config.values['budget']
         subjects = ctx.config.values['subjects']
         current = ctx.state.get('media_text', ctx.state['message'].text)
@@ -418,6 +419,12 @@ class DefaultStages:
         return packet
 
     async def llm(self, packet, ctx):
+        if 'llm:reply_generator' in ctx.state.get('capabilities', {}):
+            from core.services.reply_generation import generate_reply
+            return await generate_reply(self, packet, ctx, SAFETY)
+        return await self.default_generate(packet, ctx)
+
+    async def default_generate(self, packet, ctx):
         if ctx.state.get('command_executed'):
             try:
                 response=await self.router.generate(packet,ctx,role='main')
@@ -438,7 +445,7 @@ class DefaultStages:
             if ctx.state.get('command_hide_receipt'):
                 text=text.split('[指令结果]',1)[0].replace(ctx.state['command_result'],'').strip()
             response=replace(response,text=text or ctx.state.get('command_reply_fallback','指令已处理。'))
-        return self.safety.apply(AcceptedOutput(response.text), ctx)
+        return self.safety.apply(AcceptedOutput(response.text, emotion=ctx.state.get('reply_emotion', '')), ctx)
 
     async def delivery(self, accepted, ctx):
         conf = ctx.config.values['delivery']
@@ -485,7 +492,11 @@ class DefaultStages:
                     receipts.append(Receipt(part.channel, ctx.turn_id + ':' + str(i), 'unknown', time.time(), 'interrupted'))
                     ctx.receipts = tuple(receipts)
                     raise
-                except Exception:
+                except Exception as exc:
+                    import traceback
+                    site = traceback.extract_tb(exc.__traceback__)[-1]
+                    event('发送器异常', level=logging.WARNING, turn=ctx.turn_id, channel=part.channel,
+                          error=type(exc).__name__, function=site.name, line=site.lineno)
                     receipt = Receipt(part.channel, ctx.turn_id + ':' + str(i), 'unknown', time.time(), 'sender_exception')
                 if not isinstance(receipt, Receipt) or receipt.status not in ('delivered', 'failed', 'unknown'):
                     raise ValueError('Invalid sender receipt')
@@ -611,7 +622,7 @@ class DefaultStages:
             payload = self.safety.apply(payload, ctx)
             if self.m2 and payload.outcome=='ok':
                 signal=self.m2.relationships.update(ctx,payload)
-                if signal:payload=replace(payload,emotion=signal.emotion)
+                if signal and not ctx.state.get('reply_emotion'):payload=replace(payload,emotion=signal.emotion)
         if stage == 'delivery':
             if re.sub(r'\s', '', ''.join(p.text for p in payload.parts)) != re.sub(r'<split>|\s', '', ctx.accepted.text):
                 # Regex splitting can remove punctuation; reject semantic removal.

@@ -168,6 +168,7 @@ class CommandService:
         result=await self._dispatch(message,neutral,allow_command=command_text is not None)
         if result is None:return None
         fallback=result
+        express_command = False
         if not ctx.state['is_current']():
             import asyncio
             raise asyncio.CancelledError()
@@ -191,10 +192,11 @@ class CommandService:
                     'intents':neutral.state.get('task_intents',[]),'execution_persona':''})
                 self.runtime.store.db.execute('INSERT INTO command_executions(input_key,result,fallback) VALUES(?,?,?)',
                     (input_key,result.replace('（本轮提交后生效）','（已提交）'),fallback))
+            express_command = bool(intents or binding)
         except PublicError as exc:result=fallback=exc.public_message
         result=result.replace('（本轮提交后生效）','（已提交）')
         ctx.state.update(command_executed=True,command_result=result,command_reply_fallback=fallback,
-                         command_hide_receipt=fallback!=result)
+                         command_hide_receipt=fallback!=result, express_command=express_command)
         ctx.trace.append({'event':'command.execute','execution_persona':'','reply_persona':ctx.persona.id,
                           'intents':plain(neutral.state.get('task_intents',[])),'result':result})
         return result

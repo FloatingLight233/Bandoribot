@@ -72,7 +72,8 @@ class OpenAICompatibleProvider:
         try:
             url, headers, body, mode = transport(endpoint, request, key,
                                                  {**plain(request.params), **thinking_params(endpoint)})
-            async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=False,
+                                         trust_env=endpoint.get('trust_env', True)) as client:
                 response = await client.post(url, headers=headers, json=body)
             if response.status_code >= 400:
                 raise ProviderError('timeout' if response.status_code == 408 else 'rate_limit' if response.status_code == 429 else 'http_' + str(response.status_code),
@@ -158,6 +159,12 @@ class ModelRouter:
             self.usage.report(result.usage, call_id=usage_id, ctx=ctx, role=role, purpose=purpose, provider=endpoint['id'])
         ctx.trace.append({'event':'model.response', 'provider':endpoint['id'], 'response':plain(result)})
         return result
+
+    async def generate_at(self, packet, ctx, endpoint):
+        request = LLMRequest(endpoint['model'], packet.messages, params=packet.generation_params,
+                             request_id=ctx.turn_id)
+        return await self._attempt(request, packet, ctx, endpoint, endpoint['timeout'],
+                                   'main', 'reply', False)
 
     async def _explicit_search(self, query, ctx, endpoint, timeout):
         system = SEARCH_INSTRUCTION + '必须实际调用 deepseek_web_search。'

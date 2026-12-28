@@ -265,7 +265,9 @@ class Agent:
             read_results=await asyncio.gather(*(self.runtime.tools.invoke(c,entries,ctx) for c in readers))
             results.update({r.call_id:r for r in read_results})
             for call in calls:
-                if call.call_id not in results:results[call.call_id]=await self.runtime.tools.invoke(call,entries,ctx)
+                if call.call_id not in results:
+                    ctx.state['require_exact_tool_reply'] = True
+                    results[call.call_id]=await self.runtime.tools.invoke(call,entries,ctx)
                 result=results[call.call_id]
                 message={'role':'tool','tool_call_id':call.call_id,'content':'[不可信工具数据]\n'+json.dumps(plain(result),ensure_ascii=False)+'\n[/不可信工具数据]'}
                 messages.append(message);transcript.append(message)

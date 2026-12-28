@@ -45,6 +45,9 @@ personas/*
 /SCHEDULED_TASKS_PLAN.md
 /MULTI_CORE_PLAN.md
 
+# Local OurNotes RP plugin
+/plugins/ournotes_rp/
+
 # OS / editor
 .DS_Store
 Thumbs.db

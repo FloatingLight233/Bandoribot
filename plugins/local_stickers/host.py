@@ -83,7 +83,16 @@ class Host:
         if any(original is wrapper for _, _, _, wrapper in self.installed):
             return True
 
+        # A channel plugin can reload independently of the sticker host.
+        fixed_sender = senders.get(channel)
+
         async def send(part, ctx, index):
+            original = fixed_sender
+            if original is None:
+                factory = self.app.plugins.capabilities.get('channel:' + channel)
+                if factory is None:
+                    return Receipt(channel, '', 'failed', time.time(), 'channel_unavailable')
+                original = factory()
             if part.text or len(part.attachments) != 1 or not category(part.attachments[0]):
                 return await original(part, ctx, index)
             if any(r.status != 'delivered' for r in ctx.receipts):
