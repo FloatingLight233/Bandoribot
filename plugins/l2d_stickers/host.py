@@ -72,8 +72,9 @@ def create_editor(application):
                     data.get('framing', config.get('framing', '全身')),
                     data.get('size', config.get(fmt.lower() + '_size')),
                     render.timing_config(lambda key, default: data.get(key, config.get(key, default))))
-                return dict(cached=cached, url='data:image/' + path.suffix[1:] + ';base64,' +
-                            base64.b64encode(path.read_bytes()).decode())
+                content = path.read_bytes()
+                return dict(cached=cached, bytes=len(content), url='data:image/' + path.suffix[1:] + ';base64,' +
+                            base64.b64encode(content).decode())
         except subprocess.TimeoutExpired:
             raise EditorError('渲染超时，请检查浏览器和模型资源') from None
         except ImportError:

@@ -165,7 +165,8 @@ def test_cache_reuse_and_invalidation(tmp_path, monkeypatch):
     monkeypatch.setattr(render, 'runtime', lambda directory: {})
     calls = []
     monkeypatch.setattr(render, 'capture', lambda files: calls.append(files['options']))
-    monkeypatch.setattr(render, 'encode', lambda frames, gif, framing, size, duration: b'gif' if gif else b'png')
+    monkeypatch.setattr(render, 'encode', lambda frames, gif, framing, size, duration, compression:
+                        (b'gif' if compression == '高清' else compression.encode()) if gif else b'png')
     png, cached = render._render(actor, {}, 'PNG', '', worker=True)
     assert not cached and png.read_bytes() == b'png'
     assert render.render(actor, {}, 'PNG') == (png, True)
@@ -179,6 +180,13 @@ def test_cache_reuse_and_invalidation(tmp_path, monkeypatch):
     asset.write_bytes(b'updated')
     assert render._render(actor, {}, 'PNG', '', worker=True)[0] != png
     assert len(calls) == 4
+    compact = render.timing_config({'gif_compression': '均衡'}.get)
+    compressed, hit = render._render(actor, {}, 'GIF', '', timing=compact, worker=True)
+    assert not hit and compressed.read_bytes() == '均衡'.encode()
+    assert render.render(actor, {}, 'GIF', timing=compact) == (compressed, True)
+    assert render._render(actor, {}, 'GIF', '', worker=True)[0] != compressed
+    with pytest.raises(ValueError, match='压缩等级'):
+        render.render(actor, {}, 'GIF', timing=dict(timing, compression='未知'))
     upper, _ = render._render(actor, {}, 'PNG', '', '上半身', 512, worker=True)
     small, _ = render._render(actor, {}, 'PNG', '', '上半身', 256, worker=True)
     assert len({upper, small, png, render.render(actor, {}, 'PNG')[0]}) == 4
@@ -204,6 +212,27 @@ def test_recording_plan(tmp_path):
     for bad in [dict(fps=31), dict(fps=0), dict(maximum=-1), dict(fixed=11)]:
         with pytest.raises(ValueError):
             plan(dict(timing, **bad), tmp_path, row)
+
+
+@pytest.mark.parametrize('level,colors', [('无损', 255), ('高清', 127), ('均衡', 63), ('极致压缩', 31)])
+def test_gif_compression(level, colors):
+    import io
+    from PIL import Image, ImageSequence
+
+    frames = []
+    for x in (0, 16):
+        frame = Image.new('RGBA', (128, 128))
+        for y in range(128):
+            frame.paste((y, 0, 0, 255), (x, y, x + 112, y + 1))
+        frames.append(frame)
+    image = Image.open(io.BytesIO(render.encode(frames, True, '全身', 128, 20, level)))
+    assert image.size == (128, 128) and image.n_frames == 2
+    assert image.info['transparency'] == colors
+    for original, decoded in zip(frames, ImageSequence.Iterator(image)):
+        assert decoded.info['duration'] == 100
+        rgba = decoded.convert('RGBA')
+        assert rgba.getchannel('A').tobytes() == original.getchannel('A').tobytes()
+        assert len(rgba.getcolors()) <= colors + 1
 
 
 @pytest.mark.parametrize('count', [1, 2, 20, 31, 60])

@@ -17,6 +17,8 @@ from plugins.l2d_stickers.environment import launch
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / 'data/l2d_stickers'
+GIF_COLORS = {'无损': 255, '高清': 127, '均衡': 63, '极致压缩': 31}
+DEFAULT_COMPRESSION = '高清'
 PLAYER = Path(__file__).with_name('player.js')
 SOURCE_MTIME = Path(__file__).stat().st_mtime_ns
 LOCK = globals().get('LOCK') or threading.Lock()
@@ -86,7 +88,7 @@ def capture(files):
     return CapturedFrames(data)
 
 
-def encode(frames, gif, framing, size, duration_cs=200):
+def encode(frames, gif, framing, size, duration_cs=200, compression=DEFAULT_COMPRESSION):
     from PIL import Image
 
     bounds = [box for frame in frames if (box := frame.getbbox())]
@@ -106,15 +108,17 @@ def encode(frames, gif, framing, size, duration_cs=200):
     resized = (frame.crop(crop).resize(output, Image.Resampling.LANCZOS) for frame in frames)
     out = io.BytesIO()
     if gif:
+        # Reserve the last index of each power-of-two palette for transparency.
+        colors = GIF_COLORS[compression]
         palette = []
         for frame in resized:
-            image = frame.convert('RGB').quantize(255)
-            image.paste(255, mask=frame.getchannel('A').point(lambda a: 255 if a < 100 else 0))
+            image = frame.convert('RGB').quantize(colors)
+            image.paste(colors, mask=frame.getchannel('A').point(lambda a: 255 if a < 100 else 0))
             palette.append(image)
         # GIF delays use centiseconds. Round boundaries to avoid cumulative drift.
         ticks = [round(i * duration_cs / len(palette)) for i in range(len(palette) + 1)]
         delays = [(b - a) * 10 for a, b in zip(ticks, ticks[1:])]
-        palette[0].save(out, 'GIF', save_all=True, append_images=palette[1:], transparency=255,
+        palette[0].save(out, 'GIF', save_all=True, append_images=palette[1:], transparency=colors,
                         duration=delays, disposal=2, loop=0, optimize=False)
     else:
         next(resized).save(out, 'PNG')
@@ -124,6 +128,7 @@ def encode(frames, gif, framing, size, duration_cs=200):
 def timing_config(get):
     return {
         'mode': get('gif_mode', '自动时长'),
+        'compression': get('gif_compression', DEFAULT_COMPRESSION),
         'fps': get('gif_fps', (get('gif_frames', 20) + 1) // 2),
         'fallback': get('gif_default_duration', 2),
         'fixed': get('gif_fixed_duration', 2),
@@ -223,7 +228,12 @@ def _render(path, pair, fmt, directory, framing='全身', size=None, timing=None
     options = dict(model=path.name, motion=index, expression=exp, gif=fmt == 'GIF', framing=framing, size=size)
     if options['gif']:
         row = groups[index[0]][index[1]] if index else {}
-        options.update(recording_plan(timing or timing_config({}.get), path.parent, row))
+        timing = timing or timing_config({}.get)
+        compression = timing.get('compression', DEFAULT_COMPRESSION)
+        if not isinstance(compression, str) or compression not in GIF_COLORS:
+            raise ValueError('请选择有效的 GIF 压缩等级')
+        options.update(recording_plan(timing, path.parent, row))
+        options['compression'] = compression
     files = {path.name: model, 'options': json.dumps(options).encode(), 'player.js': PLAYER.read_bytes()}
     # LuvPet exports flat, numbered files. Never serve arbitrary paths or hit layers.
     resources = sorted(set(re.findall(rb'"(resource-\d+\.[a-zA-Z0-9.]+)"', model)))
@@ -259,7 +269,8 @@ def _render(path, pair, fmt, directory, framing='全身', size=None, timing=None
         files['index.html'] = ('<!doctype html><body>' + ''.join(
             f'<script src="{name}"></script>' for name in [*scripts, 'player.js'])).encode()
         files.update({raw.decode(): (path.parent / raw.decode()).read_bytes() for raw in resources})
-        data = encode(capture(files), options['gif'], framing, size, options.get('duration_cs', 200))
+        data = encode(capture(files), options['gif'], framing, size, options.get('duration_cs', 200),
+                      options.get('compression', DEFAULT_COMPRESSION))
         with tempfile.NamedTemporaryFile(dir=CACHE, delete=False) as temp:
             temp.write(data)
         Path(temp.name).replace(target)

@@ -37,6 +37,7 @@ config_scope:
     - /config/gif_frames
     - /config/gif_mode
     - /config/gif_fps
+    - /config/gif_compression
     - /config/gif_default_duration
     - /config/gif_fixed_duration
     - /config/gif_max_duration

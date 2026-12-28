@@ -79,12 +79,15 @@ function selectField(parent,label,options,value){const l=node('label',label);con
         if(!Number.isInteger(size)||size<128||size>limit)throw Error(format+' 长边像素须为 128–'+limit+' 的整数');
         const timing={};
         if(format==='GIF'){
-          for(const key of ['gif_mode','gif_fps','gif_default_duration','gif_fixed_duration','gif_max_duration'])
+          for(const key of ['gif_mode','gif_fps','gif_compression','gif_default_duration','gif_fixed_duration','gif_max_duration'])
             timing[key]=read(key);
         }
         const result=await request('preview',{motion:motion.value,expression:expression.value,format,framing,size,...timing});
         image.src=result.url;image.hidden=false;
-        status.textContent=framing+' · '+format+' 长边 '+size+' px · '+(timing.gif_fps?timing.gif_fps+' FPS · ':'')+(result.cached?'已复用缓存':'已生成并保存');
+        const details=[framing,format+' 长边 '+size+' px'];
+        if(format==='GIF')details.push(timing.gif_fps+' FPS',timing.gif_compression);
+        if(result.bytes)details.push(result.bytes>=1048576?(result.bytes/1048576).toFixed(2)+' MiB':(result.bytes/1024).toFixed(1)+' KiB');
+        status.textContent=[...details,result.cached?'已复用缓存':'已生成并保存'].join(' · ');
       }catch(e){status.textContent=e.message;throw e;}
     };
     side.append(button('截图 PNG',()=>previewSticker('PNG')),button('录制 GIF',()=>previewSticker('GIF')),image,listing);

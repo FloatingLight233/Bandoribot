@@ -69,6 +69,8 @@ vm.createContext(sandbox);vm.runInContext(fs.readFileSync(path.join(__dirname,'.
  assert.equal(saved.config.gif_size,384);
  assert.equal(saved.config.gif_frames,undefined);
  assert.equal(saved.config.gif_mode,'自动时长');
+ assert.equal(saved.config.gif_compression,'高清');
+ all.find(n=>n.tag==='select'&&n.parentElement.textContent?.startsWith('GIF 压缩等级')).value='均衡';
  assert.equal(saved.config.gif_default_duration,2);
  assert.equal(saved.config.gif_max_duration,6);
  all.find(n=>n.tag==='input'&&n.parentElement.textContent?.startsWith('GIF 帧率')).value='16';
@@ -81,7 +83,8 @@ vm.createContext(sandbox);vm.runInContext(fs.readFileSync(path.join(__dirname,'.
    const preview=requests.filter(r=>r[2]?.operation==='preview').at(-1)[2];
    assert.equal(preview.framing,'上半身');
    assert.equal(preview.size,size);
-   assert.equal(preview.gif_fps,label==='录制 GIF'?16:undefined);
+    assert.equal(preview.gif_fps,label==='录制 GIF'?16:undefined);
+    assert.equal(preview.gif_compression,label==='录制 GIF'?'均衡':undefined);
    assert.equal(preview.gif_mode,label==='录制 GIF'?'固定时长':undefined);
  }
  assert(requests.some(r=>r[0]==='/plugins/l2d_stickers/editor'&&r[2].operation==='catalog'));

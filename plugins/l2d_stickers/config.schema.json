@@ -57,6 +57,11 @@
       "type":"integer","minimum":1,"maximum":30,"default":10,
       "title":"GIF 帧率（1–30 FPS）"
     },
+    "gif_compression": {
+      "type":"string","enum":["无损","高清","均衡","极致压缩"],"default":"高清",
+      "title":"GIF 压缩等级",
+      "description":"无损沿用原来的 255 色。高清 127 色、均衡 63 色、极致压缩 31 色。色数越少，渐变越容易出现色带。分辨率和帧率保持不变。"
+    },
     "gif_default_duration": {
       "type":"number","minimum":0.1,"maximum":10,"default":2,
       "title":"纯表情或动作时长未知时的默认秒数（0.1–10）"
